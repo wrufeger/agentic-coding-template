@@ -2009,6 +2009,31 @@ def _write_text_file(
     return f"{label}: created", True
 
 
+def _write_copilot_hooks_file(root: Path, plan: bool, tools: list[str]) -> tuple[str | None, bool]:
+    """`.github/hooks/act.json` (actlib.COPILOT_HOOKS_FILE): the template's hooks for Copilot, made from
+    .act/bridges/settings.hooks.json by actlib.copilot_hooks_text() -- the same text update.py renews and
+    doctor.py compares against. Written only when `tools` has `copilot` and not `claude-code` (with both,
+    Copilot would also read .claude/settings.json and run every hook twice), and not while that file still
+    carries the template's hooks. Never overwrites an existing file. Returns (message, created); the message
+    is None when `tools` does not call for the file."""
+    if not actlib.copilot_hooks_wanted(tools):
+        return None, False
+    dest = root / actlib.COPILOT_HOOKS_FILE
+    label = _relative_label(dest, root)
+    if dest.is_file():
+        return f"{label}: already present, left unchanged", False
+    if actlib.claude_settings_carry_hooks(root):
+        return f"{label}: {actlib.COPILOT_HOOKS_HELD_BACK}", False
+    if plan:
+        return f"{label}: would create", False
+    try:
+        text = actlib.copilot_hooks_text(root)
+    except (OSError, ValueError) as exc:
+        return f"{label}: not created, the hook source .act/bridges/{actlib.HOOKS_BRIDGE_NAME} is unusable ({exc})", False
+    actlib.write_text_lf(dest, text)  # LF regardless of platform, like every generated file
+    return f"{label}: created", True
+
+
 def _merge_settings_hooks(
     src: Path, dest: Path, plan: bool, root: Path | None = None, pending_booking: dict | None = None,
 ) -> tuple[str, bool]:
@@ -3228,6 +3253,15 @@ def step_materialize(
         messages.append(message)
         if created or (root / dest_rel).is_file():
             touched.append(root / dest_rel)
+
+    # Copilot without Claude Code: the template's hooks as .github/hooks/act.json, next to the role files.
+    # Recorded as generated (cache.json) and committed only when this run wrote it, never a foreign file.
+    hooks_message, hooks_created = _write_copilot_hooks_file(root, plan, cfg["tools"])
+    if hooks_message:
+        messages.append(hooks_message)
+        if hooks_created:
+            generated[actlib.COPILOT_HOOKS_FILE] = root / actlib.COPILOT_HOOKS_FILE
+            touched.append(root / actlib.COPILOT_HOOKS_FILE)
 
     return messages, generated, touched, copies
 
@@ -4599,6 +4633,8 @@ def _step_own_files_in_place(root: Path, plan: bool, interactive: bool, cfg: Pro
     own_set = {p.relative_to(root).as_posix() for p in own_root_files}
     # the Copilot agent files step 6 wrote under .github/agents/ are the project's bridges, committed with them
     own_set |= set(agent_bridge_targets(root, cfg["tools"])) | set(agent_bridge_variant_targets(root, cfg["tools"]))
+    if actlib.copilot_hooks_wanted(cfg["tools"]):
+        own_set.add(actlib.COPILOT_HOOKS_FILE)  # step 6 wrote the template's hooks for Copilot (.github/hooks/act.json)
     tracked_now = set(_git(["ls-files", "-z", "--", ".github"], cwd=root, check=False).stdout.split("\0"))
     unmarked = sorted(
         p.relative_to(root).as_posix() for p in (root / ".github").rglob("*")

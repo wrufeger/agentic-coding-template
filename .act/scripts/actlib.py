@@ -1878,6 +1878,117 @@ def merge_settings_hooks(current: dict, bridge_data: dict) -> tuple[dict, list[s
 
 
 # ---------------------------------------------------------------------------
+# .github/hooks/act.json — the template's hooks for a project that uses Copilot and not Claude Code
+#
+# One generated file, made from the same source as .claude/settings.json's hook entries
+# (.act/bridges/settings.hooks.json), by one function that init.py, update.py and doctor.py share.
+# Copilot reads every file under .github/hooks/; a project's own hooks go into another file there.
+# Written only with `copilot` and without `claude-code` in `tools`: Copilot also reads
+# .claude/settings.json, so with both tools the hooks would run twice. A file the owner changed is
+# told from an untouched one by the hash .act-local/cache.json records for it (§ generated).
+# ---------------------------------------------------------------------------
+
+COPILOT_HOOKS_FILE = ".github/hooks/act.json"
+HOOKS_BRIDGE_NAME = "settings.hooks.json"
+CLAUDE_SETTINGS_FILE = ".claude/settings.json"
+# The report line for a hooks file that is not written because .claude/settings.json still carries the template's hooks
+COPILOT_HOOKS_HELD_BACK = (
+    "not written: .claude/settings.json still carries the template's hooks, which Copilot runs as well "
+    "\u2014 remove them there, then run update.py --catch-up"
+)
+
+
+def copilot_hooks_wanted(tools: Sequence[str]) -> bool:
+    """Whether a project with these `tools` gets COPILOT_HOOKS_FILE: `copilot` in, `claude-code` out."""
+    wanted = {normalize_tool(tool) for tool in tools}
+    return "copilot" in wanted and "claude-code" not in wanted
+
+
+def render_copilot_hooks(bridge_data: Any) -> str:
+    """The text of COPILOT_HOOKS_FILE from the parsed .act/bridges/settings.hooks.json: `version: 1`, the
+    events as the source names them, one flat entry per hook with `type`, `bash` (the source's `command`,
+    unchanged), `powershell`, `timeoutSec` (the source's `timeout`) and the `matcher` of its group. The
+    source's `shell`, `async` (the hook then runs synchronously), `env` and `statusLine` are left out.
+    Raises ValueError for a source that does not have the shape the template ships."""
+    hooks = bridge_data.get("hooks") if isinstance(bridge_data, dict) else None
+    if not isinstance(hooks, dict):
+        raise ValueError("no `hooks` object in the hook source")
+    events: dict[str, list[dict[str, Any]]] = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            raise ValueError(f"event '{event}' in the hook source is not a list")
+        for group in groups:
+            members = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(members, list):
+                raise ValueError(f"an entry of event '{event}' in the hook source has no `hooks` list")
+            for hook in members:
+                if not isinstance(hook, dict) or not isinstance(hook.get("command"), str):
+                    raise ValueError(f"a hook of event '{event}' in the hook source has no `command` text")
+                entry: dict[str, Any] = {"type": hook.get("type", "command"), "bash": hook["command"]}
+                if isinstance(hook.get("powershell"), str):
+                    entry["powershell"] = hook["powershell"]
+                if "timeout" in hook:
+                    entry["timeoutSec"] = hook["timeout"]
+                if "matcher" in group:
+                    entry["matcher"] = group["matcher"]
+                events.setdefault(event, []).append(entry)
+    return json.dumps({"version": 1, "hooks": events}, indent=2, ensure_ascii=False) + "\n"
+
+
+def copilot_hooks_text(root: Path) -> str:
+    """The generated text of COPILOT_HOOKS_FILE for the project at `root`, from its own
+    .act/bridges/settings.hooks.json. Raises OSError (source unreadable) or ValueError (not valid JSON, or
+    not the expected shape)."""
+    source = root / ".act" / "bridges" / HOOKS_BRIDGE_NAME
+    return render_copilot_hooks(json.loads(source.read_text(encoding="utf-8")))
+
+
+def claude_settings_carry_hooks(root: Path) -> bool:
+    """Whether .claude/settings.json under `root` holds a hook of the template: one whose `command` is a
+    command of .act/bridges/settings.hooks.json, or one is_ours_hook() recognizes (an earlier form of it).
+    Copilot reads that file as well as COPILOT_HOOKS_FILE, so with both every hook would run twice. A file
+    that is missing, is not a JSON object or has no hooks carries none."""
+    settings = _read_json(root / CLAUDE_SETTINGS_FILE)
+    hooks = settings.get("hooks") if settings else None
+    if not isinstance(hooks, dict):
+        return False
+    source = _read_json(root / ".act" / "bridges" / HOOKS_BRIDGE_NAME) or {}
+    source_hooks = source.get("hooks")
+    template_commands = {
+        hook["command"]
+        for groups in (source_hooks.values() if isinstance(source_hooks, dict) else ())
+        for group in (groups if isinstance(groups, list) else ()) if isinstance(group, dict)
+        for hook in (group.get("hooks") if isinstance(group.get("hooks"), list) else ())
+        if isinstance(hook, dict) and isinstance(hook.get("command"), str)
+    }
+    for event, groups in hooks.items():
+        for group in (groups if isinstance(groups, list) else ()):
+            for hook in (group.get("hooks") if isinstance(group, dict) and isinstance(group.get("hooks"), list) else ()):
+                if is_ours_hook(hook, event) or (isinstance(hook, dict) and hook.get("command") in template_commands):
+                    return True
+    return False
+
+
+def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
+    """Where COPILOT_HOOKS_FILE under `root` stands against `reference` (copilot_hooks_text(), or None
+    when it cannot be made): "missing" (no file), "current" (it equals `reference`, line endings aside),
+    "stale" (it differs, but is still what .act-local/cache.json recorded when it was written, so nobody
+    edited it: the template moved on) or "changed" (it differs and has no matching record: the owner's)."""
+    path = root / COPILOT_HOOKS_FILE
+    if not path.is_file():
+        return "missing"
+    try:
+        data = fold_crlf(path.read_bytes())
+    except OSError:
+        return "changed"
+    if reference is not None and data == reference.encode("utf-8"):
+        return "current"
+    if generated_unchanged(path, read_cache()["generated"].get(COPILOT_HOOKS_FILE, "")):
+        return "stale"
+    return "changed"
+
+
+# ---------------------------------------------------------------------------
 # statusLine — Claude Code's persistent status line, one small script
 # (.act/hooks/statusline.py) the same bridge (settings.hooks.json) now also carries as a top-level
 # "statusLine" key. Unlike a hook, a statusLine entry is a single dict, not a per-event list, so it

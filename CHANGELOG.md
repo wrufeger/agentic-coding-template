@@ -30,6 +30,9 @@ false alarms and a truer `update.py --plan`.
 ### Added
 - The update offers the package `teach` to a project that used the teaching skills (`.act-local/learn/`,
   `docs/learn/`, `docs/presentation/*.md` or `teach-lessons: docs`); it only reads the project for that.
+- A project with `copilot` and without `claude-code` in `tools` gets the template's hooks as
+  `.github/hooks/act.json`; `update.py` renews and removes it, and `doctor.py` reports it missing, outdated,
+  changed or running twice.
 
 ### Changed
 - The setting `teach-lessons` (`local` | `docs`, default `local`) moved into the package `teach`, which asks for it at

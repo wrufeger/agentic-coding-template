@@ -2312,6 +2312,54 @@ def _render_tool_bridge(new_init, root: Path, key: str, spec: dict) -> Optional[
         return None
 
 
+def _apply_copilot_hooks(
+    root: Path, wanted: bool, generated: dict, why_gone: str = "", copilot_stays: bool = False,
+) -> tuple[Optional[str], list[Path]]:
+    """Brings .github/hooks/act.json (actlib.COPILOT_HOOKS_FILE) to what `tools` calls for, `wanted` being
+    actlib.copilot_hooks_wanted(): the file is a whole generated file (no merge), and the hash recorded for it in
+    `generated` (cache.json, updated here, written by the caller) tells the owner's changes from an untouched copy.
+    Wanted: written when missing, rewritten when an untouched earlier generation (template moved on), left and
+    reported when the owner changed it; neither written nor renewed (and reported) while .claude/settings.json
+    still carries the template's hooks, which Copilot runs as well; an existing current file is not deleted for
+    that. Not wanted: removed when it is the generated form or an untouched earlier one, left and reported when
+    the owner changed it (`why_gone` names the tools change in the message; `copilot_stays` adds that its hooks
+    now run twice). Returns (message or None when nothing happened, touched paths)."""
+    rel = actlib.COPILOT_HOOKS_FILE
+    dest = root / rel
+    try:
+        reference = actlib.copilot_hooks_text(root)
+    except (OSError, ValueError):
+        reference = None  # source unreadable: nothing can be written; an untouched copy can still be removed by its hash
+    state = actlib.copilot_hooks_state(root, reference)
+    try:
+        if wanted:
+            if reference is None:
+                return (f"{rel}: not written, .act/bridges/{actlib.HOOKS_BRIDGE_NAME} is unusable"
+                        if state == "missing" else None), []
+            if state == "current":
+                if generated.get(rel) != actlib.generated_hash(dest):
+                    generated[rel] = actlib.generated_hash(dest)  # records an untracked copy, so a later renewal is safe
+                return None, []
+            if state == "changed":
+                return f"{rel}: kept, changed by the owner (differs from the form generated for Copilot)", []
+            if actlib.claude_settings_carry_hooks(root):
+                return f"{rel}: {actlib.COPILOT_HOOKS_HELD_BACK}", []
+            actlib.write_text_lf(dest, reference)
+            generated[rel] = actlib.generated_hash(dest)
+            return f"{rel}: {'created' if state == 'missing' else 'renewed'}", [dest]
+        if state == "missing":
+            generated.pop(rel, None)
+            return None, []
+        if state == "changed":
+            twice = "; its hooks now run twice under Copilot" if copilot_stays else ""
+            return f"{rel}: kept, changed by the owner ({why_gone}){twice}", []
+        dest.unlink()
+        generated.pop(rel, None)
+        return f"{rel}: removed ({why_gone})", [dest]
+    except (OSError, ValueError) as exc:
+        return f"{rel}: failed ({exc.__class__.__name__}), left as it was", []
+
+
 def _sync_tool_bridges(
     new_init, root: Path, old_tools: list[str], new_tools: list[str],
 ) -> tuple[list[str], list[Path]]:
@@ -2372,6 +2420,17 @@ def _sync_tool_bridges(
                     parts.append(f"{dest_rel}: kept, edited ({tool} left tools)")
         except (OSError, ValueError) as exc:
             parts.append(f"{dest_rel}: failed ({exc.__class__.__name__}), left as it was")
+    # .github/hooks/act.json follows `tools` as a whole: there while `copilot` is in and `claude-code` is not
+    wanted_before, wanted_now = actlib.copilot_hooks_wanted(old_tools), actlib.copilot_hooks_wanted(new_tools)
+    if wanted_before != wanted_now:
+        # the reason names every change of `tools` behind the removal; "run twice" only where copilot stays
+        reasons = (["copilot left tools"] if "copilot" in old_tools and "copilot" not in new_tools else []) \
+            + (["claude-code joined tools"] if "claude-code" in new_tools and "claude-code" not in old_tools else [])
+        message, hooks_touched = _apply_copilot_hooks(
+            root, wanted_now, generated, ", ".join(reasons), copilot_stays="copilot" in new_tools)
+        if message:
+            parts.append(message)
+        touched.extend(hooks_touched)
     if generated != cache.get("generated", {}):
         actlib.write_cache({"generated": generated})
     return parts, touched
@@ -2975,8 +3034,8 @@ def step_hooks_and_gitfiles(root: Path, plan: bool) -> tuple[str, list[Path]]:
     touched_paths)."""
     if plan:
         return (
-            "would reconcile .claude/settings.json hook entries and the "
-            ".gitattributes/.gitignore template blocks and the IDE exclusions for .act-local/",
+            "would reconcile .claude/settings.json hook entries, .github/hooks/act.json (Copilot without Claude Code) "
+            "and the .gitattributes/.gitignore template blocks and the IDE exclusions for .act-local/",
             [],
         )
 
@@ -3005,6 +3064,18 @@ def step_hooks_and_gitfiles(root: Path, plan: bool) -> tuple[str, list[Path]]:
         parts.append(message)
         if changed:
             touched.append(dest)
+
+    # The hooks for Copilot without Claude Code (.github/hooks/act.json) are renewed from the same source; a
+    # project with `claude-code` or without `copilot` gets none here (removal on a change of `tools` is
+    # _sync_tool_bridges', doctor reports a file that is there anyway)
+    if actlib.copilot_hooks_wanted(tools):
+        cache_generated = dict(actlib.read_cache().get("generated", {}))
+        hooks_message, hooks_touched = _apply_copilot_hooks(root, True, cache_generated)
+        if hooks_message:
+            parts.append(hooks_message)
+        touched.extend(hooks_touched)
+        if cache_generated != actlib.read_cache().get("generated", {}):
+            actlib.write_cache({"generated": cache_generated})
 
     # Not new_init.step_git_files(): its own touched-list also includes an *unchanged* existing
     # file (right for init.py's own first-ever commit, where the whole file is new either way),

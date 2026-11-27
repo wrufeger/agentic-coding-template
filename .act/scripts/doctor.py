@@ -1188,7 +1188,9 @@ def check_archive_fences(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# 8. Missing hook entries (only when "claude-code" is a configured tool)
+# 8. Missing hook entries (only when "claude-code" is a configured tool), and the hooks file for
+#    Copilot (.github/hooks/act.json: with `copilot` and without `claude-code` it is compared
+#    against the form generated from the same source; with both tools its presence is reported)
 # ---------------------------------------------------------------------------
 
 def _configured_tools(config: dict[str, str]) -> list[str]:
@@ -1196,7 +1198,83 @@ def _configured_tools(config: dict[str, str]) -> list[str]:
     return [part.strip().strip("`").lower() for part in raw.split(",") if part.strip()]
 
 
+def _check_copilot_hooks(root: Path, tools: set[str]) -> list[Finding]:
+    """.github/hooks/act.json against `tools`: with `claude-code` in them a file there means every hook runs
+    twice under Copilot (it also reads .claude/settings.json); so does a file there in a project with `copilot`
+    and without `claude-code` whose .claude/settings.json still carries the template's hooks. Otherwise, with
+    `copilot` and without `claude-code`, the file must equal the form generated from
+    .act/bridges/settings.hooks.json (actlib.copilot_hooks_text()): missing, outdated (an untouched earlier
+    generation) or changed (not the generated form, no matching record: the owner's); not reported missing while
+    .claude/settings.json carries the hooks (Copilot runs them from there). Reports only; update.py writes,
+    renews and removes the file."""
+    path = root / actlib.COPILOT_HOOKS_FILE
+    advice = "delete this file: Copilot already runs the template's hooks from .claude/settings.json"
+    if "claude-code" in tools:
+        if not path.is_file():
+            return []
+        return [Finding(
+            path=_rel(path, root), line=None, kind="hook",
+            message=(
+                "hooks run twice under Copilot: it reads this file and also .claude/settings.json "
+                f"(`claude-code` is in `tools`) -- {advice}"
+            ),
+        )]
+    if "copilot" not in tools:
+        return []
+    if actlib.claude_settings_carry_hooks(root):
+        if not path.is_file():
+            return []
+        return [Finding(
+            path=_rel(path, root), line=None, kind="hook",
+            message=(
+                "hooks run twice under Copilot: it reads this file and also .claude/settings.json, which still "
+                f"carries the template's hooks -- {advice}"
+            ),
+        )]
+    source = root / ".act" / "bridges" / actlib.HOOKS_BRIDGE_NAME
+    if not source.is_file():
+        return []
+    try:
+        reference = actlib.copilot_hooks_text(root)
+    except (OSError, ValueError) as exc:
+        return [Finding(path=_rel(source, root), line=None, kind="hook",
+                        message=f"cannot generate {actlib.COPILOT_HOOKS_FILE} from it: {exc}")]
+    state = actlib.copilot_hooks_state(root, reference)
+    path_rel = _rel(path, root)
+    if state == "missing":
+        return [Finding(
+            path=path_rel, line=None, kind="hook",
+            message=(
+                "hooks file for Copilot missing: none of the template's hooks run there "
+                "(source: .act/bridges/settings.hooks.json) -- run update.py --catch-up to write it"
+            ),
+        )]
+    if state == "stale":
+        return [Finding(
+            path=path_rel, line=None, kind="hook",
+            message=(
+                "hooks file for Copilot outdated against the template "
+                "(source: .act/bridges/settings.hooks.json) -- run update.py --catch-up to renew it"
+            ),
+        )]
+    if state == "changed":
+        return [Finding(
+            path=path_rel, line=None, kind="hook",
+            message=(
+                "hooks file for Copilot changed: it differs from the form generated from "
+                ".act/bridges/settings.hooks.json, so update.py leaves it alone -- keep your own hooks in "
+                "another file under .github/hooks/, then delete this one and run update.py --catch-up"
+            ),
+        )]
+    return []
+
+
 def check_hooks(root: Path) -> list[Finding]:
+    tools = {actlib.normalize_tool(tool) for tool in _configured_tools(actlib.read_config())}
+    return _check_copilot_hooks(root, tools) + _check_claude_hooks(root)
+
+
+def _check_claude_hooks(root: Path) -> list[Finding]:
     if "claude-code" not in _configured_tools(actlib.read_config()):
         return []
     bridge_path = root / ".act" / "bridges" / "settings.hooks.json"

@@ -36,6 +36,14 @@ means no command is set up for that slot, and the matching check is skipped (`R-
 `run` is the command that starts the application; `(not set)` means none is recorded, and so does a
 config.md without the row.
 
+`tools` names the AI tools the project is set up for; the template's checks run as their hooks. With
+`claude-code` they come from `.claude/settings.json`; with `copilot` and without `claude-code` from
+`.github/hooks/act.json`, generated from the template and renewed by `update.py` (keep hooks of your own in
+another file under `.github/hooks/`). Copilot reads `.claude/settings.json` too, so while that file still
+carries the template's hooks (`claude-code` left `tools`, the file kept) `act.json` is not written. Under
+Copilot the protection has gaps: no quick capture (see `quick-capture`), its `apply_patch` tool is not
+checked, and on macOS and Linux a refusal reaches Copilot without its reason (the reason goes to stderr only).
+
 `mode` is `solo` or `team`, and it changes **one** thing: when an entry gets its short ID. In
 `solo` the assistant assigns it right away and carries on. In `team` only
 whoever files the entry on the default branch assigns it, so two people can never hand out the
