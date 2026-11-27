@@ -61,6 +61,8 @@ false alarms and a truer `update.py --plan`.
   <absolute folder outside> commit` is no longer refused; a variable before it still is.
 - `worker-git-write` no longer refuses `git apply -h` (it only prints the usage) for a worker; a bare `git apply` and
   `-h` next to other words stay refused.
+- Windows extended `\\?\` real paths no longer count as outside the project, so parallel worker starts and
+  `.act-local` writes are no longer refused at random.
 
 ### Security
 - Git in a PowerShell call is read with PowerShell's own reader: a backslash path, backtick continuation, `.`, `&`, a

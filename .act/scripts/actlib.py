@@ -202,13 +202,24 @@ def _blocking_component(root: "str | os.PathLike[str]", path: "str | os.PathLike
     return None, False
 
 
+def _plain_real_path(value: str) -> str:
+    """Drop the Windows extended prefix a real path may keep on one side only: `\\\\?\\UNC\\h\\s\\x` becomes
+    `\\\\h\\s\\x`, `\\\\?\\X:\\x` (or `\\\\?\\X:`) becomes `X:\\x`; any other value stays as it is."""
+    if value[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + value[8:]
+    if value.startswith("\\\\?\\") and value[5:6] == ":" and value[4:5].isalpha() and value[6:7] in ("", "\\"):
+        return value[4:]
+    return value
+
+
 def outside_project(root: "str | os.PathLike[str]", path: "str | os.PathLike[str]") -> bool:
     """True when the real path of `path` (every link resolved, a missing tail kept as spelled) does not
     lie under the real path of `root`, or cannot be resolved. The check that catches a redirect
-    `link_on_path` did not name."""
+    `link_on_path` did not name. On Windows `realpath` may keep the extended `\\\\?\\` prefix on one of the
+    two paths; it is stripped from both, and a `..` it kept is collapsed, before they are compared."""
     try:
-        real_root = os.path.normcase(os.path.realpath(root))
-        real = os.path.normcase(os.path.realpath(path))
+        real_root = os.path.normcase(os.path.normpath(_plain_real_path(os.path.realpath(root))))
+        real = os.path.normcase(os.path.normpath(_plain_real_path(os.path.realpath(path))))
         return os.path.commonpath([real_root, real]) != real_root
     except (OSError, ValueError):  # unresolvable is unsafe; ValueError: another drive
         return True
