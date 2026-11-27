@@ -520,8 +520,12 @@ drive `<X>:` (on Windows). The wsl words stand in the prefix of the git call. `w
 whose prefix holds `wsl --cd <dir>` or `env -C`/`--chdir <dir>`: the folder it runs in is not followed (`git -C
 <literal folder>` is the way); the `--cd` folder never holds for a command after the wsl call. `git-discard` refuses
 a `reset --hard` or `clean` behind `wsl --cd <dir>` as not determinable, like `env -C`, and a `cd`, `pushd` or `chdir` inside
-the wsl line counts as `--cd` for the git calls of that line. Limits: `git-<name>` behind `wsl` is not read; only the readers of a git call look into a wsl line; every other check reads it as before (`outside-root` and
-`write-guard` read it themselves, `secret-scan`, `danger-scan` and `deps-scan` do not follow it).
+the wsl line counts as `--cd` for the git calls of that line. The commands of the line are read the same way
+(`Parse.wsl_lines`, options dropped, `/mnt/<x>/…` the drive) by four more checks, Bash and PowerShell: `recursive-delete`
+(`wsl rm -rf build`), `secret-read` (`wsl cat .env`), `worker-run-watch` (`wsl python x.py` is a script run) and
+`worker-git-write` for a program `git-<name>` (`wsl git-lfs pull`, the wsl words in its prefix). Limits: `outside-root` and
+`write-guard` read the line themselves, `secret-scan`, `danger-scan`, `deps-scan` and `cd-git` do not follow it (`cd-git`
+sees a command `wsl`).
 
 `worker-run-watch` (`warn` default, `off` skips it, `block` counts as `warn`; it never refuses and never resets)
 reports what a worker's script or program changed, because the other checks read the text of a call and cannot see what

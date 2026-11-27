@@ -113,8 +113,8 @@
 #          stands in, so the commit stays one command, and the commands inside it come in front of the command
 #          around it, as those of a backtick span do (bash runs them first); _simple_commands,
 #          command_words._join_substitutions says when it is left as cut. A `cd` inside such a substitution
-#          moves the directory only for the commands inside it (bash runs it in a subshell); one in a backtick
-#          span still moves the directory of the whole chain.
+#          or inside a backtick span moves the directory only for the commands inside it (bash runs both in a
+#          subshell); every span has a scope of its own, like every `$(...)`.
 #
 #          A file's own diff section over 2MB is skipped (named in the "not fully checked" note),
 #          every other file in the same diff is still scanned — the 2MB line is per file, not per
@@ -1317,9 +1317,9 @@ def _nested_command(words: list[str]) -> Optional[str]:
 
 
 class _Command(list):
-    """The words of one simple command. `scope` names the `$(...)` substitutions the command stands in, the
-    outermost first (one number each, never reused): bash runs a substitution in a subshell, so a `cd` in it
-    does not move the directory of the commands around it (_git_commit_invocations)."""
+    """The words of one simple command. `scope` names the `$(...)` substitutions and backtick spans the command
+    stands in, the outermost first (one number each, never reused): bash runs both in a subshell, so a `cd` in
+    one does not move the directory of the commands around it (_git_commit_invocations)."""
 
     scope: tuple = ()
 
@@ -1379,12 +1379,13 @@ def _with_span_commands(commands: list[list[str]], depth: int = 0) -> list[list[
             outer = getattr(words, "scope", ())  # a span in a `$(...)`: its commands stand in it too
             for word in words:
                 for span in getattr(word, "subs", ()):
+                    in_span = outer + (next(_SCOPE_IDS),)  # a span runs in a subshell of its own, like a `$(...)`
                     span_tokens = Parse("Bash", span).chain_tokens()
                     if span_tokens is not None:
                         for command in _with_span_commands(_simple_commands(span_tokens, span), depth + 1):
-                            expanded.append(_in_scope(command, outer))
+                            expanded.append(_in_scope(command, in_span))
                     elif _GIT_COMMIT_FALLBACK_RE.search(span):
-                        expanded.append(_in_scope(["git", "commit", "-a"], outer))
+                        expanded.append(_in_scope(["git", "commit", "-a"], in_span))
         expanded.append(words)
     return expanded
 

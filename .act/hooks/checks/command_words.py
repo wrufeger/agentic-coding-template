@@ -88,18 +88,27 @@
 #     a pattern closes nothing. A case this count does not follow (a `case` after another construct) leaves
 #     the substitution unjoined or its `)` too early, as before. A
 #     joined word in the place of a command name is skipped like a word of backtick spans (_strip_command_prefix),
-#     so what follows it is still read as the command (`$(echo env) rm -rf d`). `<(...)`/`>(...)` stay as the
-#     lexer reads them. The commands inside stand behind the command around them, never between its words; so a
-#     script piped out of such a command (`echo 'git commit' $(true) | sh`) is not read, the stage before the pipe
-#     being the last command inside the substitution - the same gap as when the lexer cut the call at the `$`.
+#     so what follows it is still read as the command (`$(echo env) rm -rf d`); when it starts with literal text that
+#     is no variable (`git$(echo) commit`), the words are also read once more with that start as the command name
+#     (_joined_start_reading): bash runs `git` when the substitution prints nothing. `<(...)`/`>(...)` stay as the
+#     lexer reads them. The commands inside stand behind the command around them, never between its words; the
+#     pairs of a command line carry the depth of the substitutions they stand in, so the stage before a pipe is the
+#     last command at the depth of the stage behind it (`echo 'git commit' $(true) | sh`: the echo, not the `true`
+#     inside the substitution); the source of the pipe is that stage and every command inside its substitutions,
+#     up to the pair right before the pipe, and a script piped out of any of them is read
+#     (`echo $(echo 'git commit') | sh`; _stage_before).
 #   - a write made from inside a program (`python -c "...git..."`, a script file) is invisible,
 #     same limit shell_targets.py's own docstring states for its write-target scan.
 #   - a command behind `wsl`/`wsl.exe` is not in `_command_word_lists` (and `wsl` is no prefix word of
 #     `_strip_command_prefix`): the git readers (`_git_invocations_with_prefix` and, for a PowerShell call,
 #     powershell_targets._ps_git_invocations) look into it themselves (`_wsl_git_invocations`: the line is read
 #     anew like an `eval`, or the words as they stand after `--exec`; the wsl words go into the git call's prefix).
-#     Not covered, as before: `git-<name>` behind wsl. A `cd`/`pushd`/`popd`/`chdir` anywhere in the wsl line puts
-#     a `--cd` word into the prefix of its git calls (the folder is not followed, as with `wsl --cd`).
+#     A `cd`/`pushd`/`popd`/`chdir` anywhere in the wsl line puts a `--cd` word into the prefix of its git calls (the
+#     folder is not followed, as with `wsl --cd`). The commands of the line, not only its git calls, are read by
+#     _wsl_line_lists (Parse.wsl_lines: the same reading of the line, wsl's options dropped into the prefix, a
+#     `/mnt/<x>/...` word the drive <X>:) for the checks that look at a command of their own: recursive_delete,
+#     secret_read, worker_run_watch and worker_git_write (`git-<name>`). `_command_word_lists` itself does not hold the
+#     line, so outside_root and write_guard, which read it themselves, never read it twice.
 #   - `find -exec ... {} \;` / `+`: the escaped `\;` form is recognized as shlex would hand it
 #     back (a literal `;` token, since shlex's own backslash handling already strips the escape in
 #     POSIX mode) as well as a raw `\;` string (seen from a whole-command fallback tokenization,
@@ -138,7 +147,7 @@ __all__ = [
     "_PS_NAMES", "_SEGMENT_SPLIT_RE_FALLBACK", "_command_word_lists_new", "_command_word_lists",
     "_nested_word_lists", "_strip_command_prefix",
     "_stripped_word_lists", "_git_invocations_with_prefix", "_git_invocations",
-    "_wsl_git_invocations", "_wsl_git_word",
+    "_wsl_git_invocations", "_wsl_git_word", "_wsl_line_lists", "_wsl_lines",
     "_JoinedWord", "_SubOpen", "_SubClose", "_join_substitutions",
 ]
 
@@ -638,6 +647,36 @@ def _join_substitutions(
     return join(0, len(tokens))
 
 
+def _joined_start_reading(words: list[str]) -> Optional[list[str]]:
+    """The words read once more with a joined word in the place of the command name replaced by its literal start:
+    bash glues `git$(echo)` into one word, and with a substitution that prints nothing that word is `git`
+    (_strip_command_prefix skips a joined word, which reads the command behind it as the command). The word is the one
+    that stands where the command name does: everything in front of it is a prefix (assignments, wrappers and their
+    flags). Needs a start that is text before the first substitution and does not begin with `$` (a variable);
+    None when there is no such word. Bash only: PowerShell takes `git$(echo)` as one argument, not as a call."""
+    for index, word in enumerate(words):
+        if not isinstance(word, _JoinedWord):
+            continue
+        if _strip_command_prefix(list(words[:index])):
+            return None  # something that is a command name stands in front of it
+        start = str(word.parts[0])[:-1] if word.parts else ""
+        if start and not start.startswith("$"):
+            return [*words[:index], start, *words[index + 1:]]
+    return None
+
+
+def _stage_before(depths: list[int], index: int) -> int:
+    """The index of the first pair of the source of a pipe whose stage is pair `index`: the last pair before it
+    that stands at the same depth of joined substitutions (`depths`, counted in _command_word_lists_new), the
+    stage before the pipe; the pair right before it when there is none. The source runs from there up to the pair
+    right before `index`: the commands inside the substitutions of that stage print into the pipe too
+    (`echo $(echo 'cmd') | sh`), so every pair in that range is a source, not only the stage itself."""
+    for source in range(index - 1, -1, -1):
+        if depths[source] == depths[index]:
+            return source
+    return index - 1
+
+
 def _command_word_lists_new(
     command: str, depth: int = 0, print_only_text: bool = False, plain_only: bool = False,
 ) -> list[tuple[list[str], Optional[str]]]:
@@ -663,6 +702,8 @@ def _command_word_lists_new(
     tokens = _join_substitutions(tokens, command)
 
     pairs: list[tuple[list[str], Optional[str], bool, list[str]]] = []
+    depths: list[int] = []  # per pair: how many joined substitutions it stands in (_SubOpen +1, _SubClose -1)
+    depth_now = 0
     words: list[str] = []
     plain: list[str] = []  # the same words without the operands of redirections
     redirected = False
@@ -692,6 +733,11 @@ def _command_word_lists_new(
             continue
         if words:
             pairs.append((words, pending_sep, redirected, plain))
+            depths.append(depth_now)
+        if isinstance(text, _SubOpen):
+            depth_now += 1
+        elif isinstance(text, _SubClose):
+            depth_now -= 1
         words, plain, redirected, plain_word_last = [], [], False, False
         pending_sep = None if text == "\n" else text
 
@@ -711,6 +757,10 @@ def _command_word_lists_new(
                 variants = [plain]
             else:
                 variants.append(plain)
+        for variant in list(variants):
+            joined_start = _joined_start_reading(variant)
+            if joined_start is not None and joined_start not in variants:
+                variants.append(joined_start)  # `git$(echo) commit`: the literal start is the command name too
         result.extend((variant, sep) for variant in variants)
         nested: list[str] = []  # the texts of the commands this command runs, in the order found
         for word in words:
@@ -722,11 +772,19 @@ def _command_word_lists_new(
         for word in words:
             nested.extend(getattr(word, "subs", ()))
         if sep in _PIPE_OPS and pair_index > 0:
-            source = pair_index - 1
-            # a `cat` without a file hands its input on unchanged: `echo 'cmd' | cat | bash`
-            while source > 0 and pairs[source][1] in _PIPE_OPS and _is_bare_cat(pairs[source][0]):
-                source -= 1
-            nested.extend(_piped_script_texts(pairs[source][0], words))
+            # the source of the pipe is the stage before it (the last command at the depth of this one: the
+            # commands inside a substitution stand behind the command that holds it, `echo 'cmd' $(true) | sh`:
+            # the echo) and every command inside the substitutions of that stage, up to the pair right before
+            # the pipe: their output flows into the pipe too (`echo $(echo 'cmd') | sh`)
+            first = _stage_before(depths, pair_index)
+            # a `cat` without a file hands its input on unchanged: `echo 'cmd' | cat | bash`; the source then
+            # starts at the stage before the `cat`, and reaches up to the pair right before the pipe as well
+            while first > 0 and pairs[first][1] in _PIPE_OPS and _is_bare_cat(pairs[first][0]):
+                first = _stage_before(depths, first)
+            for source in range(first, pair_index):
+                if source != first and pairs[source][1] in _PIPE_OPS and _is_bare_cat(pairs[source][0]):
+                    continue  # a `cat` that hands its input on prints nothing of its own
+                nested.extend(_piped_script_texts(pairs[source][0], words))
         found_exec: list[list[str]] = []
         for variant in variants:
             stripped = _strip_command_prefix(variant)
@@ -831,6 +889,90 @@ def _wsl_git_word(word: str) -> str:
     return word
 
 
+def _wsl_texts(rest: list[str], exec_mode: bool) -> list[str]:
+    """The command line texts WSL runs for the words `rest` behind its options (shell_targets._wsl_command_line):
+    with `--exec`/`-e` the words as they stand (joined with quoting, so that reading the text gives them back);
+    without, the words joined with blanks as wsl hands them to the distribution's shell, and the same with every word
+    that holds a blank quoted as the one word it was."""
+    if exec_mode:
+        return [shlex.join(str(word) for word in rest)]
+    texts = [" ".join(str(word) for word in rest)]
+    quoted = " ".join(shlex.quote(str(word)) if any(c.isspace() for c in word) else str(word) for word in rest)
+    if quoted not in texts:
+        texts.append(quoted)
+    return texts
+
+
+def _wsl_line_lists(
+    prefix: list[str], args: list[str], depth: int = 0,
+) -> list[tuple[list[str], list[str], Optional[str]]]:
+    """The commands of the line a `wsl`/`wsl.exe` call runs, as (prefix, argv, separator) triples, read the way
+    _wsl_git_invocations reads it: `prefix` is everything up to and including the wsl word, `args` the words behind
+    it; the options (`-d Ubuntu`, `--cd <dir>`, `-u <user>`, `--exec`, `--`) are dropped from the line and stand in the
+    prefix of every command, with a `--cd` word more when the line changes the folder itself (`cd`, `pushd`, ...: the
+    folder is not followed). Without `--exec`/`-e` the words are read anew like the text of an `eval` (one nesting
+    level, _nested_word_lists, in Bash rules also for a call that came from PowerShell), with it they stand as they are
+    (_wsl_texts). `argv` is one simple command of the line with its own prefix words (assignments, wrappers) still
+    in it, `/mnt/<x>/...` words as the drive <X>: (_wsl_git_word); `separator` as in _command_word_lists. A wsl call
+    inside the line is followed, one with its options and words in the prefix; a management command (`--list`, ...)
+    or no word behind the options is no line. The git readers have their own, richer reading
+    (_wsl_git_invocations); the checks that read the commands of a line (recursive_delete, secret_read,
+    worker_run_watch, worker_git_write) take this one."""
+    parsed = _wsl_command_line(args)
+    if parsed is None:
+        return []
+    rest, _cd_dir, exec_mode = parsed
+    lead = list(prefix) + list(args[: len(args) - len(rest)])
+    found: list[tuple[list[str], list[str], Optional[str]]] = []
+    seen: set[tuple[tuple[str, ...], tuple[str, ...], Optional[str]]] = set()
+    for text in _wsl_texts(rest, exec_mode):
+        lines = []
+        changes_folder = False
+        for words, separator in _nested_word_lists(text, depth):
+            stripped = _strip_command_prefix(words)
+            if stripped and _command_name(stripped[0]) in _WSL_LINE_CD_NAMES:
+                changes_folder = True
+            lines.append((words, stripped, separator))
+        line_lead = lead + (["--cd"] if changes_folder else [])
+        for words, stripped, separator in lines:
+            if not stripped:
+                continue
+            if _command_name(stripped[0]) == "wsl":
+                inner_prefix = line_lead + words[: len(words) - len(stripped)]
+                if depth + 1 >= _MAX_SCAN_DEPTH:
+                    peeled = _peel_wsl_line(inner_prefix, stripped)
+                    items = [(peeled[0], peeled[1], None)] if peeled is not None else []
+                else:
+                    items = _wsl_line_lists(inner_prefix + [stripped[0]], stripped[1:], depth + 1)
+            else:
+                items = [(line_lead, [_wsl_git_word(word) for word in words], separator)]
+            for item_prefix, item_words, item_separator in items:
+                key = (tuple(str(w) for w in item_prefix), tuple(str(w) for w in item_words), item_separator)
+                if key not in seen:
+                    seen.add(key)
+                    found.append((item_prefix, item_words, item_separator))
+    return found
+
+
+def _wsl_lines(
+    calls: list[tuple[list[str], list[str]]],
+) -> list[tuple[list[str], list[str], Optional[str]]]:
+    """The commands of the lines run behind the wsl calls among `calls` ((prefix words, call from its command word
+    on) pairs, as Parse.bash_calls_as_written and Parse.ps_calls hand them out): _wsl_line_lists of each, the same
+    triple once."""
+    found: list[tuple[list[str], list[str], Optional[str]]] = []
+    seen: set[tuple[tuple[str, ...], tuple[str, ...], Optional[str]]] = set()
+    for prefix, call in calls:
+        if not call or _command_name(call[0]) != "wsl":
+            continue
+        for item_prefix, item_words, separator in _wsl_line_lists([*prefix, call[0]], list(call[1:])):
+            key = (tuple(str(w) for w in item_prefix), tuple(str(w) for w in item_words), separator)
+            if key not in seen:
+                seen.add(key)
+                found.append((item_prefix, item_words, separator))
+    return found
+
+
 def _wsl_git_invocations(
     prefix: list[str], args: list[str], depth: int = 0,
 ) -> list[tuple[list[str], list[str]]]:
@@ -850,17 +992,9 @@ def _wsl_git_invocations(
         return []
     rest, _cd_dir, exec_mode = parsed
     lead = list(prefix) + list(args[: len(args) - len(rest)])
-    texts: list[str] = []
-    if exec_mode:
-        texts.append(shlex.join(str(word) for word in rest))
-    else:
-        texts.append(" ".join(str(word) for word in rest))
-        quoted = " ".join(shlex.quote(str(word)) if any(c.isspace() for c in word) else str(word) for word in rest)
-        if quoted not in texts:
-            texts.append(quoted)
     found: list[tuple[list[str], list[str]]] = []
     seen: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
-    for text in texts:
+    for text in _wsl_texts(rest, exec_mode):
         lists = []
         changes_folder = False
         for words, _separator in _nested_word_lists(text, depth):
@@ -896,28 +1030,35 @@ def _wsl_git_invocations(
 _WSL_LINE_CD_NAMES = frozenset({"cd", "pushd", "popd", "chdir"})
 
 
-def _peel_nested_wsl(prefix: list[str], words: list[str]) -> list[tuple[list[str], list[str]]]:
-    """The git call behind a chain of `wsl` calls that starts with `words[0]` (a wsl word), read by index and not by
+def _peel_wsl_line(prefix: list[str], words: list[str]) -> Optional[tuple[list[str], list[str]]]:
+    """The command behind a chain of `wsl` calls that starts with `words[0]` (a wsl word), read by index and not by
     recursion: from _MAX_SCAN_DEPTH on every nested wsl call would otherwise join and lex the whole text anew (and
     `wsl wsl wsl ...` a thousand times deep would run out of stack). The words stand as they are, with no further
-    quoting rules; `prefix` is the prefix of the first wsl word's call, the wsl words and options go in front of the
-    git call's own. At most one call."""
+    quoting rules. Returns `prefix` and the wsl words, options and prefix words up to the command, and the command's
+    words from its name on; None when the chain ends in no command or in a management call."""
     index = 0
     while True:
         tail = words[index:]
         stripped = _strip_command_prefix(tail)
         if not stripped:
-            return []
+            return None
         index += len(tail) - len(stripped)
-        name = _command_name(stripped[0])
-        if name == "git":
-            return [(prefix + words[:index], [_wsl_git_word(word) for word in stripped[1:]])]
-        if name != "wsl":
-            return []
+        if _command_name(stripped[0]) != "wsl":
+            return prefix + words[:index], stripped
         parsed = _wsl_command_line(stripped[1:])
         if parsed is None:
-            return []
+            return None
         index += len(stripped) - len(parsed[0])
+
+
+def _peel_nested_wsl(prefix: list[str], words: list[str]) -> list[tuple[list[str], list[str]]]:
+    """The git call behind a chain of `wsl` calls that starts with `words[0]` (a wsl word), found by _peel_wsl_line:
+    `prefix` is the prefix of the first wsl word's call, the wsl words and options go in front of the git call's own.
+    At most one call."""
+    peeled = _peel_wsl_line(prefix, words)
+    if peeled is None or _command_name(peeled[1][0]) != "git":
+        return []
+    return [(peeled[0], [_wsl_git_word(word) for word in peeled[1][1:]])]
 
 
 def _pair_key(pair: tuple[list[str], list[str]]) -> tuple[tuple[str, ...], tuple[str, ...]]:

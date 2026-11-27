@@ -47,6 +47,8 @@ false alarms and a truer `update.py --plan`.
   at `docs/ai/local/skeleton/README.md` and tells you to move it by hand; nothing is moved.
 - The dispatcher's hook time limit refusal and note now also give the seconds since the hook started and when its
   first check began, to tell a slow start from a slow check.
+- The refusal of a recursive delete in a shell now names the ready form: `python -c "import shutil;
+  shutil.rmtree(r'<literal path>')"`, or file by file.
 
 ### Fixed
 - When a migration fails after it changed files, the update names those paths and keeps them in
@@ -107,6 +109,9 @@ false alarms and a truer `update.py --plan`.
 - An unquoted `$(…)` or `@(…)` in a git call no longer cuts it short for the word readers: `git -C $(pwd) commit` is
   read whole, so worker-git-write, git-discard, git-metadata-guard, commit-pathspec, commit-hashes and secret-scan see
   the commit.
+- Word readers see a script piped out of `echo '…' $(…) | sh` and the command in `git$(…) commit` or `rm$(…) -rf`;
+  `wsl rm -rf`, `wsl cat .env`, `wsl python x.py`, `wsl git-lfs pull` are checked; secret-scan keeps a backtick
+  span's `cd` in it.
 
 ## [2.7.0] - 2026-11-25
 

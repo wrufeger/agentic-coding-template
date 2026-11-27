@@ -35,6 +35,9 @@
 #          this stage's segmenting (a bare operator-character regex split) was wrong and got
 #          replaced (review, 2026-09-23); this check is also the one that needs
 #          the separator information of `Parse.words` directly, for the pipeline pattern above.
+#          The commands of a line behind `wsl`/`wsl.exe` are read too (`Parse.wsl_lines`: the line anew like an
+#          `eval`, or the words as they stand after `--exec`; wsl's options are dropped, `/mnt/<x>/...` is the drive
+#          <X>:): `wsl rm -rf build` is the same delete as `rm -rf build`, in Bash and in PowerShell.
 #
 # Known limits:
 #   - `-r`/`-rec`/... as a PowerShell `-Recurse` abbreviation is matched only when it stands as
@@ -74,7 +77,10 @@ __all__ = [
     "_is_delete_sink", "check_recursive_delete",
 ]
 
-_RECURSIVE_DELETE_MESSAGE = "[act] delete with shutil.rmtree or file by file (R-safe-no-shell-delete)"
+_RECURSIVE_DELETE_MESSAGE = (
+    "[act] delete with Python, e.g. `python -c \"import shutil; shutil.rmtree(r'<literal path>')\"`, "
+    "or file by file (R-safe-no-shell-delete)"
+)
 
 # cmd.exe-style delete commands, where "/s" (recurse into subdirectories) is the marker; they are
 # ALSO valid PowerShell aliases for Remove-Item, so a "-Recurse"-style flag counts too.
@@ -174,9 +180,10 @@ def check_recursive_delete(payload: dict) -> int:
         return 0
     _, command = shell
 
-    stripped = [
-        (_strip_command_prefix(words), sep) for words, sep in parse_for(payload, command).words()
-    ]
+    parse = parse_for(payload, command)
+    # the commands of a line behind `wsl` come after the others, each line with its own separators
+    stripped = [(_strip_command_prefix(words), sep) for words, sep in parse.words()]
+    stripped += [(_strip_command_prefix(words), sep) for _prefix, words, sep in parse.wsl_lines()]
     stripped = [(words, sep) for words, sep in stripped if words]
 
     hit = False

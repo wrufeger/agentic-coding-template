@@ -92,8 +92,8 @@
 #     checked normally.
 #   - a write made from inside a program (`python -c "...git..."`, a script file) is invisible,
 #     same limit as shell_targets.py's own docstring states.
-#   - behind `wsl` only `git` is read, not `git-<name>` (_git_program_invocations reads the command around the wsl
-#     call); a `cd` inside the wsl line takes the exemption away from the git calls of that line.
+#   - a program `git-<name>` behind `wsl` is read like one behind no wsl (_git_program_invocations: Parse.wsl_lines,
+#     the wsl words in the prefix); a `cd` inside the wsl line takes the exemption away from the calls of that line.
 #   - an alias from the repository's or the user's git configuration is invisible: the check reads the words
 #     typed, so `git zz` with `alias.zz = commit` in a config file passes (only a `-c alias.<name>=` typed on the
 #     call itself is caught). A word is read as typed: a variable that expands to an option is not seen.
@@ -923,7 +923,8 @@ def _git_program_invocations(parse: Parse) -> list[tuple[list[str], list[str]]]:
     script block (`ForEach-Object { .\\git-lfs.exe pull }`) or a group (`(git-lfs pull)`), behind `cmd /c`, and with
     its backslashes (`.\\git-lfs.exe`, `& ..\\bin\\git-lfs.exe pull`). The calls the Bash reader gives with every word
     as written in the text (Parse.bash_calls_as_written) come on top; a line that does not tokenize is read by the
-    Bash reader alone."""
+    Bash reader alone. The commands of a line behind `wsl` come on top of both (Parse.wsl_lines), with the wsl words
+    in the prefix."""
     if parse.tool_name == "PowerShell" and parse.ps_words():
         calls = parse.ps_calls() + parse.bash_calls_as_written()
     else:
@@ -932,6 +933,10 @@ def _git_program_invocations(parse: Parse) -> list[tuple[list[str], list[str]]]:
             stripped = _strip_command_prefix(words)
             if stripped:
                 calls.append((words[: len(words) - len(stripped)], stripped))
+    for line_prefix, words, _separator in parse.wsl_lines():  # behind wsl, the wsl words in the prefix
+        stripped = _strip_command_prefix(words)
+        if stripped:
+            calls.append((line_prefix + words[: len(words) - len(stripped)], stripped))
     found = []
     for prefix, call in calls:
         name = _git_program_name(call[0])

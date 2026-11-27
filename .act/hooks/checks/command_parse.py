@@ -55,6 +55,11 @@ def _copy_invocations(found: list) -> list:
     return [(list(prefix), list(args)) for prefix, args in found]
 
 
+def _copy_lines(found: list) -> list:
+    """(prefix words, argv, separator) triples, both lists copied."""
+    return [(list(prefix), list(words), sep) for prefix, words, sep in found]
+
+
 def _plain_words(words: list) -> list:
     """The words with every backslash and backtick taken off: how a call of the PowerShell reading and one of the
     Bash reading (which drops a backslash and reads a backtick as a substitution) are told to be the same call."""
@@ -190,6 +195,23 @@ class Parse:
             if stripped:
                 found.append((words[:len(words) - len(stripped)], stripped))
         return found
+
+    def wsl_lines(self) -> list:
+        """(prefix words, argv, separator) triples of the commands in the lines run behind a `wsl`/`wsl.exe` call
+        (command_words._wsl_lines): the calls of bash_calls_as_written and, for a PowerShell call, of ps_calls, so a
+        call behind `$r =`, `&` or in a script block is found too. The line behind wsl is a line of the
+        distribution's shell, read in Bash rules also for a PowerShell call: without `--exec`/`-e` anew like an
+        `eval`, with it the words as they stand; wsl's options are in the prefix, not in the argv, a `/mnt/<x>/...`
+        word is the drive <X>:. The argv still holds its own prefix words (assignments, wrappers). The words of the
+        wsl call itself stay in words() as before: outside_root and write_guard read the line themselves, so this is
+        for the checks that read the commands of words()/stripped() only."""
+        return self._once("wsl_lines", self._read_wsl_lines, _copy_lines)
+
+    def _read_wsl_lines(self) -> list:
+        calls = self.bash_calls_as_written()
+        if self._tool_name == "PowerShell" and self.ps_words():
+            calls = self.ps_calls() + calls
+        return _command_words._wsl_lines(calls)
 
     def ps_calls(self) -> list:
         """powershell_targets._ps_calls(ps_words): (prefix words, call) pairs for every call of a PowerShell

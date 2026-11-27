@@ -112,6 +112,7 @@ import actlib
 
 from .brace_expand import expand_braces as _expand_braces
 from .command_parse import Parse, parse_for
+from .command_words import _strip_command_prefix
 from .common import _check_mode, _note_hit, _shell_command, _target_class
 from .shell_targets import _GIT_GLOBAL_VALUE_FLAGS, _command_name, _to_native_path
 
@@ -633,6 +634,11 @@ def _command_label(
     word_lists = parse.stripped()  # a crash is not caught: check_secret_read refuses the call
     if powershell:
         word_lists = parse.ps_words() + word_lists
+    # the commands of a line behind `wsl`: `wsl cat .env` reads the file like `cat .env`
+    for _prefix, wsl_words, _separator in parse.wsl_lines():
+        wsl_stripped = _strip_command_prefix(wsl_words)
+        if wsl_stripped:
+            word_lists = word_lists + [wsl_stripped]
     for words in word_lists:
         # PowerShell `$x = Get-Content .env`: the assignment is not the command.
         while len(words) > 2 and _PS_ASSIGN_RE.match(words[0]) and words[1] == "=":

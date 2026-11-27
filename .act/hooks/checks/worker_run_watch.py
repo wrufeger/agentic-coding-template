@@ -92,6 +92,7 @@ import actlib
 
 from . import inline_code as _inline_code
 from .command_parse import parse_for
+from .command_words import _strip_command_prefix
 from .common import _check_mode, _hook_deadline, _is_worker, _shell_command
 from .shell_targets import _is_absolute_target, _to_native_path
 from .worker_scope_overlap import _running_entries
@@ -363,6 +364,10 @@ def _selected(payload: dict, tool_name: str, command: str) -> Optional[str]:
     parse = parse_for(payload, command)
     powershell = tool_name == "PowerShell"
     lists = (parse.ps_words() or parse.stripped()) if powershell else parse.stripped()
+    for _prefix, wsl_words, _separator in parse.wsl_lines():  # `wsl python x.py` runs the script behind wsl
+        wsl_stripped = _strip_command_prefix(wsl_words)
+        if wsl_stripped:
+            lists = lists + [wsl_stripped]
     stdin_calls = 0
     for words in lists:
         kind = _call_kind(list(words))
