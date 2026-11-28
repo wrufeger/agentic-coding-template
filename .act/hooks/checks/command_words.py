@@ -96,7 +96,14 @@
 #     last command at the depth of the stage behind it (`echo 'git commit' $(true) | sh`: the echo, not the `true`
 #     inside the substitution); the source of the pipe is that stage and every command inside its substitutions,
 #     up to the pair right before the pipe, and a script piped out of any of them is read
-#     (`echo $(echo 'git commit') | sh`; _stage_before).
+#     (`echo $(echo 'git commit') | sh`; _stage_before); so are the commands inside a backtick span of the
+#     stage (`` echo `echo 'git commit'` | sh ``). Only a stage that runs a script from standard input looks for
+#     a source at all (_reads_piped_script), which keeps a long chain of `cat` stages linear. A `cat` whose only
+#     arguments are options, `-` or substitutions that print nothing (`$(true)`, `$(:)`, `$()`: _is_empty_substitution)
+#     hands its input on; any other substitution may be a file name and stays an operand. The prefix in front of
+#     a joined word is measured once for all the words, not once per joined word (_joined_start_reading).
+#   - the text of `eval`, a shell's `-c` and the line behind `wsl` is read after the quotes of the outer line are
+#     resolved, so a `\$` the lexer kept inside double quotes is a plain `$` there (_drop_escaping_backslashes).
 #   - a write made from inside a program (`python -c "...git..."`, a script file) is invisible,
 #     same limit shell_targets.py's own docstring states for its write-target scan.
 #   - a command behind `wsl`/`wsl.exe` is not in `_command_word_lists` (and `wsl` is no prefix word of
@@ -106,7 +113,8 @@
 #     A `cd`/`pushd`/`popd`/`chdir` anywhere in the wsl line puts a `--cd` word into the prefix of its git calls (the
 #     folder is not followed, as with `wsl --cd`). The commands of the line, not only its git calls, are read by
 #     _wsl_line_lists (Parse.wsl_lines: the same reading of the line, wsl's options dropped into the prefix, a
-#     `/mnt/<x>/...` word the drive <X>:) for the checks that look at a command of their own: recursive_delete,
+#     `/mnt/<x>/...` word the drive <X>:; a first word `~` behind the options is the start folder like `--cd ~`,
+#     shell_targets._wsl_command_line) for the checks that look at a command of their own: recursive_delete,
 #     secret_read, worker_run_watch and worker_git_write (`git-<name>`). `_command_word_lists` itself does not hold the
 #     line, so outside_root and write_guard, which read it themselves, never read it twice.
 #   - `find -exec ... {} \;` / `+`: the escaped `\;` form is recognized as shlex would hand it
@@ -343,32 +351,54 @@ def _piped_text(words: list[str]) -> Optional[str]:
     return _literal_output(words, None)
 
 
+_EMPTY_SUBSTITUTION_RE = _re.compile(r"(?:\$\((?:true|:)?\))+")
+
+
+def _is_empty_substitution(word: str) -> bool:
+    """True for a word that is nothing but unquoted substitutions the reader can show to print nothing: `$(true)`,
+    `$(:)`, `$()`, also several in a row (`$(true)$(:)`). The shell drops such a word from the argument list (an
+    unquoted expansion to nothing is no argument at all). The lexer normalises `$( true )`, `$("true")`, `$('true')`,
+    `$( : )` and `$( )` to the same text, so they count as empty too (they print nothing). Any other substitution,
+    one with text glued to it, a backtick span and a quoted `"$(true)"` (an empty argument) answer False."""
+    return (
+        isinstance(word, _JoinedWord)
+        and not word.subs
+        and all(str(part) == "$" for part in word.parts)
+        and _EMPTY_SUBSTITUTION_RE.fullmatch(str(word)) is not None
+    )
+
+
 def _is_bare_cat(words: list[str]) -> bool:
-    """True for a `cat` stage with no file operand (only options, or `-`): it passes its input on."""
+    """True for a `cat` stage with no file operand (only options, or `-`, or a substitution that prints nothing
+    and so is no argument, _is_empty_substitution): it passes its input on."""
     stripped = _strip_command_prefix(words)
     return bool(stripped) and _command_name(stripped[0]) == "cat" and all(
-        str(arg) == "-" or str(arg).startswith("-") for arg in stripped[1:]
+        str(arg) == "-" or str(arg).startswith("-") or _is_empty_substitution(arg) for arg in stripped[1:]
     )
+
+
+def _reads_piped_script(words: list[str]) -> bool:
+    """True when this stage runs the text of the stage before it as a script: a POSIX shell that reads its script
+    from standard input, `powershell`/`pwsh` that does, or `Invoke-Expression`/`iex` without an argument."""
+    stripped = _strip_command_prefix(words)
+    if not stripped:
+        return False
+    name = _command_name(stripped[0])
+    if name in _SHELL_NAMES:
+        return _reads_script_from_stdin(words)
+    if name in ("powershell", "pwsh"):
+        return _ps_reads_stdin([str(arg) for arg in stripped[1:]])
+    if name in _IEX_NAMES:
+        return len(stripped) == 1
+    return False
 
 
 def _piped_script_texts(previous: list[str], words: list[str]) -> list[str]:
     """The text the stage before this one prints, when this stage runs it as a script: a POSIX shell that
     reads its script from standard input (`echo 'cmd' | bash`), `powershell`/`pwsh` that does (`| powershell
-    -`, `-Command -`), or `Invoke-Expression`/`iex` without an argument. Empty otherwise. The text is read as
-    a command line of its own, like the text behind `eval`."""
-    stripped = _strip_command_prefix(words)
-    if not stripped:
-        return []
-    name = _command_name(stripped[0])
-    if name in _SHELL_NAMES:
-        reads = _reads_script_from_stdin(words)
-    elif name in ("powershell", "pwsh"):
-        reads = _ps_reads_stdin([str(arg) for arg in stripped[1:]])
-    elif name in _IEX_NAMES:
-        reads = len(stripped) == 1
-    else:
-        return []
-    if not reads:
+    -`, `-Command -`), or `Invoke-Expression`/`iex` without an argument (_reads_piped_script). Empty
+    otherwise. The text is read as a command line of its own, like the text behind `eval`."""
+    if not _reads_piped_script(words):
         return []
     text = _piped_text(previous)
     return [text] if text else []
@@ -653,16 +683,39 @@ def _joined_start_reading(words: list[str]) -> Optional[list[str]]:
     (_strip_command_prefix skips a joined word, which reads the command behind it as the command). The word is the one
     that stands where the command name does: everything in front of it is a prefix (assignments, wrappers and their
     flags). Needs a start that is text before the first substitution and does not begin with `$` (a variable);
-    None when there is no such word. Bash only: PowerShell takes `git$(echo)` as one argument, not as a call."""
+    None when there is no such word. Bash only: PowerShell takes `git$(echo)` as one argument, not as a call.
+    The prefix is measured once over all the words (a joined word is always taken as part of a prefix, so the
+    words before the command name are the same ones a cut at each joined word would have found), which keeps the
+    work linear in the number of words."""
+    prefix_length = None
     for index, word in enumerate(words):
         if not isinstance(word, _JoinedWord):
             continue
-        if _strip_command_prefix(list(words[:index])):
+        if prefix_length is None:
+            prefix_length = len(words) - len(_strip_command_prefix(words))
+        if index >= prefix_length:
             return None  # something that is a command name stands in front of it
         start = str(word.parts[0])[:-1] if word.parts else ""
         if start and not start.startswith("$"):
             return [*words[:index], start, *words[index + 1:]]
     return None
+
+
+def _drop_escaping_backslashes(word: str) -> str:
+    """`word` without the backslash in front of every `$` the lexer marked "E" (`\\$` inside double quotes: the
+    lexer keeps the backslash so that the command around the word expands nothing there). Where the word is handed
+    on as the text of another command line (`eval`, a shell's `-c`, the line behind `wsl`) the quotes of the outer
+    line are resolved: `\\$` is a plain `$` there, which starts a substitution or a variable for the shell that reads
+    the text. A plain `str`, a word without `live` and a word without such a `$` come back as they are."""
+    live = getattr(word, "live", None)
+    if live is None or len(live) != len(word) or "E" not in live:
+        return word
+    drop = {at - 1 for at, mark in enumerate(live) if mark == "E" and at > 0 and word[at - 1] == "\\"}
+    if not drop:
+        return word
+    text = "".join(char for at, char in enumerate(word) if at not in drop)
+    marks = "".join(mark for at, mark in enumerate(live) if at not in drop)
+    return _Word(text, getattr(word, "subs", ()), text, marks)
 
 
 def _stage_before(depths: list[int], index: int) -> int:
@@ -771,7 +824,9 @@ def _command_word_lists_new(
                     nested.append(piece[piece.index("$(") + 2:])
         for word in words:
             nested.extend(getattr(word, "subs", ()))
-        if sep in _PIPE_OPS and pair_index > 0:
+        if sep in _PIPE_OPS and pair_index > 0 and _reads_piped_script(words):
+            # only a stage that runs the text before it as a script has a source to look for: the walk back over
+            # the stages in front of it (a long chain of `cat` stages) is not made for any other stage
             # the source of the pipe is the stage before it (the last command at the depth of this one: the
             # commands inside a substitution stand behind the command that holds it, `echo 'cmd' $(true) | sh`:
             # the echo) and every command inside the substitutions of that stage, up to the pair right before
@@ -785,6 +840,12 @@ def _command_word_lists_new(
                 if source != first and pairs[source][1] in _PIPE_OPS and _is_bare_cat(pairs[source][0]):
                     continue  # a `cat` that hands its input on prints nothing of its own
                 nested.extend(_piped_script_texts(pairs[source][0], words))
+                # a backtick span in a word of the source prints into the pipe like a `$(...)` does: the commands
+                # inside the span are a source as well (an echo whose argument is a span that echoes the script text)
+                for source_word in pairs[source][0]:
+                    for span in getattr(source_word, "subs", ()):
+                        for span_words, _span_sep in _nested_word_lists(span, depth, plain_only):
+                            nested.extend(_piped_script_texts(span_words, words))
         found_exec: list[list[str]] = []
         for variant in variants:
             stripped = _strip_command_prefix(variant)
@@ -804,7 +865,7 @@ def _command_word_lists_new(
                 if command_words:
                     nested.append(" ".join(command_words))
             if name == "eval":
-                nested.append(" ".join(_ansi_c_unquote(arg) for arg in args))
+                nested.append(" ".join(_ansi_c_unquote(_drop_escaping_backslashes(arg)) for arg in args))
             elif name in _IEX_NAMES:
                 # PowerShell's eval: the argument text is a command line; an optional leading
                 # -Command (or a prefix of it) names the parameter and is not part of it.
@@ -824,7 +885,7 @@ def _command_word_lists_new(
                     if is_c_flag:
                         nested.append(
                             " ".join(_ansi_c_unquote(rest) for rest in args[i + 1:]) if name in _PS_NAMES
-                            else _ansi_c_unquote(args[i + 1])
+                            else _ansi_c_unquote(_drop_escaping_backslashes(args[i + 1]))
                         )
                         break
             elif name == "find":
@@ -893,7 +954,9 @@ def _wsl_texts(rest: list[str], exec_mode: bool) -> list[str]:
     """The command line texts WSL runs for the words `rest` behind its options (shell_targets._wsl_command_line):
     with `--exec`/`-e` the words as they stand (joined with quoting, so that reading the text gives them back);
     without, the words joined with blanks as wsl hands them to the distribution's shell, and the same with every word
-    that holds a blank quoted as the one word it was."""
+    that holds a blank quoted as the one word it was. A `\\$` the lexer kept inside double quotes is a plain `$` in the
+    text (_drop_escaping_backslashes)."""
+    rest = [_drop_escaping_backslashes(word) for word in rest]
     if exec_mode:
         return [shlex.join(str(word) for word in rest)]
     texts = [" ".join(str(word) for word in rest)]

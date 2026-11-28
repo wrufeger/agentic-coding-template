@@ -49,6 +49,8 @@ false alarms and a truer `update.py --plan`.
   first check began, to tell a slow start from a slow check.
 - The refusal of a recursive delete in a shell now names the ready form: `python -c "import shutil;
   shutil.rmtree(r'<literal path>')"`, or file by file.
+- The hashes of generated files (`CLAUDE.md`, `AGENTS.md`, `docs/ai/local/rules.md`, `.github/hooks/act.json`) moved
+  from `.act-local/cache.json` into `.act-lock.json`, so a fresh clone renews a stale bridge; migration `014` moves them.
 
 ### Fixed
 - When a migration fails after it changed files, the update names those paths and keeps them in
@@ -125,6 +127,11 @@ false alarms and a truer `update.py --plan`.
 - Word readers see a script piped out of `echo '…' $(…) | sh` and the command in `git$(…) commit` or `rm$(…) -rf`;
   `wsl rm -rf`, `wsl cat .env`, `wsl python x.py`, `wsl git-lfs pull` are checked; secret-scan keeps a backtick
   span's `cd` in it.
+- The checks that read the words of a command no longer slow down with the square of its length on thousands of `$(…)` words or `| cat` stages.
+- A script piped into a shell is now seen when its text comes from a backtick span (`` echo `echo 'rm -rf d'` | sh ``) or passes `cat $(true)`; `cat` of any other substitution still reads a file.
+- A `\$` inside the text of `bash -c "…"`, `eval "…"` or `wsl "…"` is read as the `$` it becomes (secret-scan's `-c` reader too), so `bash -c "echo 'rm -rf d' \$(true) | sh"` is no longer missed.
+- `wsl ~ rm -rf build`, `wsl ~ -d Ubuntu rm -rf build`: a first word `~` is the start folder, as with `--cd ~`, and options may follow it, so the checks read the command behind it; `wsl ~` alone has no command.
+- `secret-scan` reads `git$(echo) commit` as the call `git commit`, so a staged secret is found there too.
 
 ## [2.7.0] - 2026-11-25
 

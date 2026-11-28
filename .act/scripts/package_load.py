@@ -856,7 +856,7 @@ def sync_packages(root: Path, write: bool = True, *, strict: bool = False) -> li
         if RULES_MD in plan.writes:
             try:
                 if Path(actlib.repo_root()).resolve() == root.resolve():
-                    was_generated = actlib.generated_unchanged(rules_path, actlib.read_cache()["generated"].get(RULES_MD, ""))
+                    was_generated = actlib.generated_unchanged(rules_path, actlib.read_generated().get(RULES_MD, ""))
             except (OSError, RuntimeError):
                 was_generated = False
         done: set[str] = set()
@@ -878,9 +878,9 @@ def sync_packages(root: Path, write: bool = True, *, strict: bool = False) -> li
             done.add(rel)
         if RULES_MD in plan.writes and was_generated:
             try:
-                generated = dict(actlib.read_cache()["generated"])
+                generated = actlib.read_generated()
                 generated[RULES_MD] = actlib.generated_hash(rules_path)
-                actlib.write_cache({"generated": generated})
+                actlib.write_generated(generated)
             except OSError:
                 pass
         _write_record(root, plan.record, {rel: entry for rel, entry in plan.restored.items() if rel in done})

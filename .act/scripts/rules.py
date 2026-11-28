@@ -1903,15 +1903,15 @@ def sync_core_cut(root: Path, write: bool = True) -> CoreCut:
         was_generated = False
         try:
             if Path(actlib.repo_root()).resolve() == root.resolve():
-                was_generated = actlib.generated_unchanged(path, actlib.read_cache()["generated"].get(rules_md, ""))
+                was_generated = actlib.generated_unchanged(path, actlib.read_generated().get(rules_md, ""))
         except (OSError, RuntimeError):
             was_generated = False
         _write_text_eol(path, "\n".join(fixed), eol)
         if was_generated:
             try:
-                generated = dict(actlib.read_cache()["generated"])
+                generated = actlib.read_generated()
                 generated[rules_md] = actlib.generated_hash(path)
-                actlib.write_cache({"generated": generated})
+                actlib.write_generated(generated)
             except OSError:
                 pass
     remaining = (recorded | add_record) - drop_record

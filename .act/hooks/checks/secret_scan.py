@@ -215,7 +215,13 @@ import actlib
 import feedback_privacy
 
 from .command_parse import Parse, parse_for
-from .command_words import _join_substitutions, _SubClose, _SubOpen
+from .command_words import (
+    _drop_escaping_backslashes,
+    _join_substitutions,
+    _joined_start_reading,
+    _SubClose,
+    _SubOpen,
+)
 from .common import (
     _HOOK_BUDGET, MAX_NESTING, _check_mode, _hook_deadline, _shell_command, _time_limit_note, _time_limit_refusal,
 )
@@ -1303,7 +1309,8 @@ def _nested_command(words: list[str]) -> Optional[str]:
     if name in _SHELL_NAMES:
         for idx, arg in enumerate(args):
             if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:] and idx + 1 < len(args):
-                return args[idx + 1]
+                # the quotes of the outer line are resolved: a `\$` the lexer kept inside double quotes is a plain `$`
+                return _drop_escaping_backslashes(args[idx + 1])
         return None
     if name in ("powershell", "pwsh"):
         for idx, arg in enumerate(args):
@@ -1508,6 +1515,13 @@ def _git_commit_invocations(
                 continue
 
         call = _git_call(words, cwd, deadline, alias_cache, powershell)
+        if call is None and not powershell:
+            # `git$(echo) commit`: bash glues the substitution to the name, and one that prints nothing leaves
+            # `git`; the word list holds one joined word, so the call is read once more from its literal start
+            # (PowerShell takes the same text as one argument, not as a call)
+            literal_start = _joined_start_reading(words)
+            if literal_start is not None:
+                call = _git_call(literal_start, cwd, deadline, alias_cache, powershell)
         if call is None:
             # A backtick span glued to the name (`` `echo x`cd ``) makes bash run a different command
             # (`xcd`), not `cd`; _command_name reads the name with the span cut out and would see

@@ -3,8 +3,8 @@
 #
 # Purpose: Shared library for every script under .act/scripts/ and .act/hooks/ — the single place that
 #          knows how to resolve template vs. project files, and how to read/write the small state files
-#          the template keeps outside of .act/ (lock file, per-checkout identity, generated-file cache,
-#          project config). Stdlib only, no third-party dependencies.
+#          the template keeps outside of .act/ (lock file with the hashes of the generated files, per-checkout
+#          identity and notes cache, project config). Stdlib only, no third-party dependencies.
 #
 # Usage: not run directly — imported, e.g. `import actlib` from a script in the same directory
 #        (.act/scripts/ or .act/hooks/, both add their own directory to sys.path automatically).
@@ -942,7 +942,7 @@ def set_identity(root: Path, name: str) -> tuple[str, dict]:
 
 
 # ---------------------------------------------------------------------------
-# .act-local/cache.json — generated-file cache, gitignored
+# .act-local/cache.json — per-checkout notes cache (once-only notes, known bridges), gitignored
 # ---------------------------------------------------------------------------
 
 def _cache_path() -> Path:
@@ -950,20 +950,79 @@ def _cache_path() -> Path:
 
 
 def read_cache() -> dict:
-    """Read .act-local/cache.json. Returns {"generated": {}} if the file is missing or unreadable,
-    and fills in a missing "generated" key so callers can always index into it directly."""
-    data = _read_json(_cache_path()) or {}
-    data.setdefault("generated", {})
-    return data
+    """Read .act-local/cache.json. Returns {} if the file is missing or unreadable. The hashes of the
+    generated files are not kept here any more: read_generated() reads them from .act-lock.json."""
+    return _read_json(_cache_path()) or {}
 
 
 def write_cache(data: dict) -> dict:
-    """Merge `data` (expected key: "generated", a dict mapping path -> sha256) onto
-    .act-local/cache.json, creating the .act-local/ directory if needed. Returns the merged dict
-    actually written."""
-    merged = _write_json_merged(_cache_path(), data, local_root=repo_root())
-    merged.setdefault("generated", {})
-    return merged
+    """Merge `data` onto .act-local/cache.json, creating the .act-local/ directory if needed. Returns
+    the merged dict actually written."""
+    return _write_json_merged(_cache_path(), data, local_root=repo_root())
+
+
+# ---------------------------------------------------------------------------
+# .act-lock.json § generated — the hash of each generated file (the bridges CLAUDE.md, AGENTS.md,
+# docs/ai/local/rules.md, the Copilot hooks file ...) as it was written, so a copy still equal to it is
+# known as untouched and may be renewed, and one that differs is the owner's. A flat map
+# {project-relative posix path: hash}, keys sorted. Versioned inside the lock, so a fresh clone or a second
+# machine knows what was generated: in a per-checkout file the hash was missing there and a stale, untouched
+# bridge counted as edited and was never renewed. Not part of _default_lock(): a lock without the key is
+# a project that has recorded none, and no lock gains an empty key on its next write. A map that an older
+# template left in .act-local/cache.json is read only while the lock has no `generated` key, and moves into the
+# lock on the first write; once the lock has the key, cache.json's map is ignored (its keys may be stale). With no
+# lock, or one that cannot be read (conflict marks), the map lives in cache.json: that is where write_generated()
+# records it then and where read_generated() reads it, so a bridge renewed at a session start stays known as untouched
+# without a lock being made or a conflicted one being touched.
+# ---------------------------------------------------------------------------
+
+GENERATED_KEY = "generated"
+
+
+def _generated_map(data: Optional[dict]) -> dict[str, str]:
+    """The `generated` map of a lock or cache dict; {} for a missing or malformed one."""
+    raw = (data or {}).get(GENERATED_KEY)
+    if not isinstance(raw, dict):
+        return {}
+    return {str(path): value for path, value in raw.items() if isinstance(value, str)}
+
+
+def read_generated(root: Optional[Path] = None) -> dict[str, str]:
+    """The recorded hash of every generated file under `root` (default: the project root). A readable lock that
+    has the key `generated` is the only source: its map, and .act-local/cache.json is ignored (an older
+    template kept a map there; keys it still holds may be stale). A readable lock without the key, or a lock
+    that is missing or cannot be read (conflict marks, corrupted bytes): cache.json's map."""
+    base = root or repo_root()
+    lock = _read_json(base / ".act-lock.json")
+    if lock is not None and GENERATED_KEY in lock:
+        return _generated_map(lock)
+    return _generated_map(_read_json(base / ".act-local" / "cache.json"))
+
+
+def write_generated(mapping: dict[str, str], root: Optional[Path] = None) -> bool:
+    """Record `mapping` as the `generated` map (keys sorted), replacing the one there. A readable lock gets it
+    (a map equal to the lock's leaves the file alone), and the first such write also takes the `generated`
+    key off cache.json (the move from the old place). For a lock that is missing or cannot be read (conflict
+    marks: writing would drop its other keys) the lock is left alone, and the map goes to
+    .act-local/cache.json, key `generated` -- where read_generated() reads it then -- unless local_write_ok
+    refuses that place. Returns whether the map was recorded in either place."""
+    base = root or repo_root()
+    path = base / ".act-lock.json"
+    cache_path = base / ".act-local" / "cache.json"
+    wanted = dict(sorted((str(key), str(value)) for key, value in mapping.items()))
+    lock = _read_json(path)
+    if lock is None:
+        if not local_write_ok(base, cache_path):
+            return False
+        _write_json_merged(cache_path, {GENERATED_KEY: wanted}, local_root=base)
+        return True
+    if lock.get(GENERATED_KEY, {}) != wanted:
+        _write_json_merged(path, {GENERATED_KEY: wanted})
+    cache = _read_json(cache_path)
+    if cache is not None and GENERATED_KEY in cache and local_write_ok(base, cache_path):
+        del cache[GENERATED_KEY]
+        write_text_lf(cache_path, json.dumps(cache, indent=2, ensure_ascii=False) + "\n")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1908,7 +1967,7 @@ def merge_settings_hooks(current: dict, bridge_data: dict) -> tuple[dict, list[s
 # Copilot reads every file under .github/hooks/; a project's own hooks go into another file there.
 # Written only with `copilot` and without `claude-code` in `tools`: Copilot also reads
 # .claude/settings.json, so with both tools the hooks would run twice. A file the owner changed is
-# told from an untouched one by the hash .act-local/cache.json records for it (§ generated).
+# told from an untouched one by the hash the lock's `generated` map records for it.
 # ---------------------------------------------------------------------------
 
 COPILOT_HOOKS_FILE = ".github/hooks/act.json"
@@ -1995,7 +2054,7 @@ def claude_settings_carry_hooks(root: Path) -> bool:
 def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
     """Where COPILOT_HOOKS_FILE under `root` stands against `reference` (copilot_hooks_text(), or None
     when it cannot be made): "missing" (no file), "current" (it equals `reference`, line endings aside),
-    "stale" (it differs, but is still what .act-local/cache.json recorded when it was written, so nobody
+    "stale" (it differs, but is still what the lock's `generated` map recorded when it was written, so nobody
     edited it: the template moved on) or "changed" (it differs and has no matching record: the owner's)."""
     path = root / COPILOT_HOOKS_FILE
     if not path.is_file():
@@ -2006,7 +2065,7 @@ def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
         return "changed"
     if reference is not None and data == reference.encode("utf-8"):
         return "current"
-    if generated_unchanged(path, read_cache()["generated"].get(COPILOT_HOOKS_FILE, "")):
+    if generated_unchanged(path, read_generated(root).get(COPILOT_HOOKS_FILE, "")):
         return "stale"
     return "changed"
 
@@ -2614,7 +2673,7 @@ def write_text_lf(path: Path, text: str) -> None:
     Every generated bridge and scaffold/docs file must come out the same way the template's
     `.gitattributes` block (`text eol=lf` on the bridges and the per-person board) checks the
     very same file out as — otherwise the "unchanged since
-    generated" hash comparison in .act-local/cache.json flips on nothing but the checkout's own
+    generated" hash comparison in the lock's `generated` map flips on nothing but the checkout's own
     line endings. `open()`'s own `newline` parameter has always accepted this value, unlike
     `Path.write_text(..., newline=...)` (Python 3.10+), which this project's floor (3.9) lacks."""
     overwrite_text(path, text, newline="\n")
@@ -2698,15 +2757,23 @@ def normalized_sha256(path: Path) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def generated_hash_of(data: bytes) -> str:
+    """What generated_hash() gives for a file that holds exactly `data` (a preview of the hash of a file not yet
+    written)."""
+    if b"\x00" not in data:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def generated_hash(path: Path) -> str:
-    """The hash to record in .act-local/cache.json's "generated" map right after (re)writing a
+    """The hash to record in the lock's "generated" map (write_generated()) right after (re)writing a
     generated file: normalized_sha256(), so the recorded value reads the same back regardless of
     which platform generated it."""
     return normalized_sha256(path)
 
 
 def generated_unchanged(path: Path, recorded_hash: str) -> bool:
-    """True if `path` still matches what .act-local/cache.json's "generated" map recorded for it
+    """True if `path` still matches what the lock's "generated" map recorded for it
     at generation time. Compared with line endings normalized first (normalized_sha256()), so a
     checkout's line endings alone never make an untouched generated file look "changed locally". A
     cache entry from before this fix recorded the raw-byte hash

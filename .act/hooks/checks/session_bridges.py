@@ -209,7 +209,7 @@ def _same_as_bridge(root: Path, dest_rel: str, source_text: str, dest_text: str)
 def _refresh_bridges(root: Path, write: bool, only_changed: bool = True) -> tuple[list[str], list[str], list[str]]:
     """
     Re-derive every generated bridge that is still exactly as it was last generated (current
-    hash matches .act-local/cache.json) from its .act/bridges/ source — this stands in for a
+    hash matches the lock's `generated` map, .act-lock.json) from its .act/bridges/ source — this stands in for a
     registered `merge=ours` driver (see .act/bridges/gitattributes), which needs a per-machine
     `git config` no checkout is guaranteed to have. A bridge whose hash no longer matches was
     edited locally and is left untouched either way.
@@ -231,19 +231,18 @@ def _refresh_bridges(root: Path, write: bool, only_changed: bool = True) -> tupl
     `bootstrapped` are destinations re-derived because they turned out to be the template's own
     bootstrap file instead (or that would have been, under write=False).
 
-    Each file is written and cached individually rather than batching the cache write
+    Each file is written and recorded individually rather than batching the write of the hashes
     until after the whole loop — a read/write failure partway through the map (a locked file, a
     permission error) used to leave every file processed *before* the failure both unrecorded in
-    the cache and outside the caller's `touched` list (built from `refreshed`, since that append
+    the lock and outside the caller's `touched` list (built from `refreshed`, since that append
     happened before the write was even attempted), so a bridge the update genuinely rewrote never
     made it into the commit and then looked "edited locally" at every later run because its
     recorded hash never caught up with what was actually on disk. Now a failure on one file only
     ever costs that one file (left for the next run to retry, its old recorded hash still
-    matching its unwritten content) — every file already written stays written, cached, and
+    matching its unwritten content) — every file already written stays written, recorded, and
     reported.
     """
-    cache = actlib.read_cache()
-    generated = cache["generated"]
+    generated = actlib.read_generated(root)
     changed: list[str] = []
     refreshed: list[str] = []
     bootstrapped: list[str] = []
@@ -278,15 +277,20 @@ def _refresh_bridges(root: Path, write: bool, only_changed: bool = True) -> tupl
 
         recorded_hash = generated.get(dest_rel)
         if recorded_hash is None and dest_rel == actlib.RULES_FILE and actlib.LEGACY_RULES_FILE in generated:
-            # Another checkout of a project whose rule file has moved: its cache still holds the old key. A
+            # Another checkout of a project whose rule file has moved: its record still holds the old key. A
             # copy equal to what the bridge writes is the generated one; any other keeps the old record, which
             # no longer matches, so it counts as the owner's edit.
             recorded_hash = actlib.generated_hash(dest_path) if looks_generated else generated[actlib.LEGACY_RULES_FILE]
             if write:
                 generated[dest_rel] = recorded_hash
                 del generated[actlib.LEGACY_RULES_FILE]
-                actlib.write_cache({"generated": generated})
+                actlib.write_generated(generated, root)
         if recorded_hash is None:
+            if dest_rel == actlib.RULES_FILE and not looks_generated and actlib.read_lock_at(root) is None:
+                # The hashes lived in the lock that is gone (or cannot be read) and cache.json holds none: a rule
+                # file that is not what the bridge writes is the owner's. It is left alone and, as an edited
+                # one, gets the rules of the template it lacks entered; nothing is written to the lock.
+                changed.append(dest_rel)
             continue  # never tracked as generated — not ours to touch
 
         is_bootstrap = _is_bootstrap_copy(dest_path, lock_present, marker)
@@ -320,11 +324,11 @@ def _refresh_bridges(root: Path, write: bool, only_changed: bool = True) -> tupl
             current = actlib.generated_hash(dest_path)
             if generated.get(dest_rel) != current:
                 generated[dest_rel] = current
-                actlib.write_cache({"generated": generated})
+                actlib.write_generated(generated, root)
             continue
 
-        if not actlib.local_write_ok(root, root / ".act-local" / "cache.json"):
-            continue  # the new hash could not be recorded: a rewrite would make the next start see the bridge as edited
+        if actlib.read_lock_at(root) is None and not actlib.local_write_ok(root, root / ".act-local" / "cache.json"):
+            continue  # the new hash could be recorded nowhere (the lock is not readable and cache.json may not be written): a rewrite would make the next start see the bridge as edited
         try:
             content = _scoped_bridge_text(root, dest_rel, source_path.read_text(encoding="utf-8"), record=True)
             actlib.write_text_lf(dest_path, content)
@@ -332,6 +336,6 @@ def _refresh_bridges(root: Path, write: bool, only_changed: bool = True) -> tupl
         except (OSError, UnicodeDecodeError):
             continue  # left for the next run; every file already handled above stays reported
         target_list.append(dest_rel)
-        actlib.write_cache({"generated": generated})
+        actlib.write_generated(generated, root)
 
     return changed, refreshed, bootstrapped

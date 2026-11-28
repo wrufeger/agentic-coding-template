@@ -345,7 +345,14 @@ check that reads write targets. An unquoted `$(…)` or `@(…)` in a call (`git
 call with the words glued to it, a value no check can determine, and the commands inside it are read as commands of
 their own, in front of the call for `secret-scan` (a `cd` inside moves no directory outside it), behind it for the
 other checks; without a closing `)`, or with a `case` block inside that has no `esac`, the call is cut at the `$` as
-before. The checks are a guard rail against mistakes, not a wall against intent.
+before. A name with such a word glued to it (`git$(echo) commit`, `rm$(echo) -rf d`) is also read by the text in
+front of the substitution, in every check that reads the words of a call, `secret-scan` included. The source of a pipe
+into a shell (`echo 'rm -rf d' | sh`) is the stage before it and every command inside the `$(…)` and backtick spans of
+that stage; a `cat` with only options, `-` or a substitution that prints nothing (`$(true)`, `$(:)`, `$()`) hands its
+input on, any other substitution may be a file name. Inside the text that `eval`, a shell's `-c` or `wsl` hands on, a
+`\$` that double quotes kept is a plain `$` (`bash -c "echo 'rm -rf d' \$(true) | sh"` runs the substitution); the
+reader of `secret-scan` does the same for the `-c` text of a shell (`bash -c "git\$(true) commit -m x"`). The checks
+are a guard rail against mistakes, not a wall against intent.
 
 ### The watcher after every call: `protected-watch`
 
@@ -524,7 +531,8 @@ there. A line that does not tokenize is read as Bash, with the raw-text fallback
 Git behind `wsl` (`wsl`/`wsl.exe`, any case, a path in front; Bash and PowerShell) is read by the same checks, except
 `secret-scan`, `danger-scan` and `deps-scan`, as a git call of its own: `wsl git commit -m x`, `wsl -d Ubuntu -- git …`, `wsl "git commit -m x"`, `wsl bash -c "git commit -m
 x"`, `wsl --exec git …`. The options are the ones the outside-root and write checks read (`-d`/`--distribution`,
-`-u`/`--user`, `--cd`, `--shell-type` with a value, `-e`/`--exec`, `--system`, `--` ends them); a management command
+`-u`/`--user`, `--cd`, `--shell-type` with a value, `-e`/`--exec`, `--system`, `--` ends them; a first word after them that
+is exactly `~` is the start folder, as `--cd ~` — `wsl ~ git commit -m x`, and `wsl ~` alone has no command); a management command
 (`wsl --list`, `-l -v`, `--shutdown`) or no word behind the options is no call. Without `--exec` wsl hands the words,
 joined with blanks, to the distribution's shell, so the line is read anew like the text of an `eval` (one nesting
 level), in Bash rules also for a PowerShell call: `\` is an escape there, `wsl git -C ..\x commit` names `..x`, a folder

@@ -2153,7 +2153,7 @@ def cmd_finish(root: Path, plan: bool) -> int:
         "feedback_mode": actlib.read_config(root).get("feedback", "off"),
         "update_channel": actlib.read_config(root).get("update-channel", "").strip().strip("`").lower() or "release",
     })
-    cache = actlib.read_cache()
+    generated = actlib.read_generated(root)
     removed = []
     try:
         for path in to_bridge:
@@ -2162,7 +2162,7 @@ def cmd_finish(root: Path, plan: bool) -> int:
                 dest = root / path
                 dest.unlink(missing_ok=True)  # a re-run after a stop may find it gone already
                 init_mod._write_text_file(root / ".act" / "bridges" / key, dest, cfg_tokens, False, root)
-                cache["generated"][path] = actlib.sha256_file(dest)
+                generated[path] = actlib.sha256_file(dest)
                 _git(root, "add", "--", path)
             bridged.append(path)
         for path in to_remove:
@@ -2175,7 +2175,7 @@ def cmd_finish(root: Path, plan: bool) -> int:
         # A failed git call is never followed by an accounting: state stays "applied", the same
         # --finish continues (a written bridge is rewritten, a removed path is skipped).
         if bridged:
-            actlib.write_cache({"generated": cache["generated"]})
+            actlib.write_generated(generated, root)
         state["error"] = f"--finish stopped: {exc}"
         _write_json(state_path, state)
         raise Refused(f"stopped during --finish, nothing verified: {exc}. Done so far: {len(bridged)} bridged, "
@@ -2183,7 +2183,7 @@ def cmd_finish(root: Path, plan: bool) -> int:
                       f"config core.longpaths true), then run --finish again — or {way_back(root)}")
     state.pop("error", None)
     if bridged:
-        actlib.write_cache({"generated": cache["generated"]})
+        actlib.write_generated(generated, root)
     # After the removals: an own unit may carry the name its old tool folder had.
     unit_messages = bridge_own_units(root, units) if units else []
     for message in unit_messages:

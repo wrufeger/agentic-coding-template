@@ -4,7 +4,7 @@
 # a freshly re-derived bridge as changed while `git diff` stays empty. `merge=ours` is a hint for
 # a custom merge driver (`git config merge.ours.driver`); if none is registered on this machine,
 # git falls back to a normal merge. Either way, `.act/hooks/dispatch.py` re-derives an unchanged
-# bridge at every session start (checked against `.act-local/cache.json`), so a missing driver
+# bridge at every session start (checked against the hashes in `.act-lock.json`), so a missing driver
 # never leaves a stale file behind.
 /CLAUDE.md merge=ours text eol=lf
 /AGENTS.md merge=ours text eol=lf

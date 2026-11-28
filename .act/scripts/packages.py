@@ -1840,11 +1840,23 @@ def _config_after(before: Optional[str], package_id: str, old: Optional[dict], c
     return text
 
 
+def _rules_md_was_generated(root: Path) -> bool:
+    """True when docs/ai/local/rules.md is as the lock's `generated` map recorded it, for the project this process
+    runs in -- the condition under which package_load.sync_packages records the hash of the file it regenerates."""
+    try:
+        if Path(actlib.repo_root()).resolve() != root.resolve():
+            return False
+        return actlib.generated_unchanged(root / package_load.RULES_MD, actlib.read_generated(root).get(package_load.RULES_MD, ""))
+    except (OSError, RuntimeError):
+        return False
+
+
 def _lock_after(root: Path, package_id: str, entry: Optional[dict], plan: Optional["package_load.Plan"]) -> Optional[bytes]:
     """The bytes `.act-lock.json` holds when `entry` is recorded for `package_id` (None: the package is dropped) and
     the loading in `plan` has run: the lock's record of the copies (`package_copies`), the template copies put back,
-    no empty `packages` or `package_copies` key. Mirrors actlib.merge_package/drop_package and package_load's record
-    writer; the probe compares it with what the real run leaves."""
+    no empty `packages` or `package_copies` key, the hash of the regenerated rule file in `generated`. Mirrors
+    actlib.merge_package/drop_package and package_load's writers; the probe compares it with what the real run
+    leaves."""
     data = actlib.read_lock_at(root)
     if data is None:
         return None
@@ -1857,6 +1869,14 @@ def _lock_after(root: Path, package_id: str, entry: Optional[dict], plan: Option
         packages[package_id] = entry
     wanted[actlib.PACKAGES_LOCK_KEY] = packages
     if plan is not None:
+        rules_data = plan.writes.get(package_load.RULES_MD)
+        if rules_data is not None and _rules_md_was_generated(root):
+            # sync_packages records the hash of the rule file it regenerated, when the one there was the generated one
+            generated = actlib.read_generated(root)
+            generated[package_load.RULES_MD] = actlib.generated_hash_of(rules_data)
+            generated = dict(sorted(generated.items()))
+            if generated != wanted.get(actlib.GENERATED_KEY, {}):
+                wanted[actlib.GENERATED_KEY] = generated
         if plan.record:
             wanted[package_load.COPIES_KEY] = dict(sorted(plan.record.items()))
         else:
@@ -2029,7 +2049,8 @@ def _attempt(problems: list[str], what: str, step: "Callable[[], object]") -> No
 
 def _snapshot(root: Path, plan: Optional["package_load.Plan"]) -> dict[str, Optional[bytes]]:
     """The bytes (None = the file does not exist) of every project file the loading can write: what the plan writes,
-    `docs/ai/local/rules.md` (the cut of its import lines) and the generated-file cache."""
+    `docs/ai/local/rules.md` (the cut of its import lines) and `.act-local/cache.json` (an older `generated` map
+    leaves it with the first write of the hashes into the lock, which the saved lock bytes put back too)."""
     rels = set(plan.writes) if plan is not None else set()
     return {rel: _current(root, rel) for rel in sorted(rels | {package_load.RULES_MD, CACHE_REL})}
 

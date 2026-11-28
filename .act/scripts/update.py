@@ -1245,7 +1245,7 @@ def step_move_core_entries(root: Path, plan: bool, act_dir: Optional[Path] = Non
     if not path.is_file():
         return "", []
     try:
-        if actlib.generated_unchanged(path, actlib.read_cache()["generated"].get(rel, "")):
+        if actlib.generated_unchanged(path, actlib.read_generated(root).get(rel, "")):
             return "", []
         messages = rules.move_core_entries(root, write=not plan, act_dir=act_dir if plan else None)
     except (OSError, UnicodeDecodeError) as exc:
@@ -1274,7 +1274,7 @@ def step_add_missing_core_entries(
     if not path.is_file():
         return "", [], []
     try:
-        if actlib.generated_unchanged(path, actlib.read_cache()["generated"].get(rel, "")):
+        if actlib.generated_unchanged(path, actlib.read_generated(root).get(rel, "")):
             return "", [], []
         result = rules.add_missing_core_entries(root, write=not plan, no_record="git", act_dir=act_dir)
     except (OSError, UnicodeDecodeError) as exc:
@@ -1301,7 +1301,7 @@ def _record_rules_offered(root: Path) -> None:
         return
     text = path.read_text(encoding="utf-8")
     complete = all(rules.import_path(name, rel) in text for name in rules.core_rule_files(root))
-    unchanged = actlib.generated_unchanged(path, actlib.read_cache()["generated"].get(rel, ""))
+    unchanged = actlib.generated_unchanged(path, actlib.read_generated(root).get(rel, ""))
     rules.record_offered(root, everything=unchanged and complete)
 
 
@@ -2317,7 +2317,8 @@ def _apply_copilot_hooks(
 ) -> tuple[Optional[str], list[Path]]:
     """Brings .github/hooks/act.json (actlib.COPILOT_HOOKS_FILE) to what `tools` calls for, `wanted` being
     actlib.copilot_hooks_wanted(): the file is a whole generated file (no merge), and the hash recorded for it in
-    `generated` (cache.json, updated here, written by the caller) tells the owner's changes from an untouched copy.
+    `generated` (the lock's map of generated hashes, updated here, written by the caller) tells the owner's changes
+    from an untouched copy.
     Wanted: written when missing, rewritten when an untouched earlier generation (template moved on), left and
     reported when the owner changed it; neither written nor renewed (and reported) while .claude/settings.json
     still carries the template's hooks, which Copilot runs as well; an existing current file is not deleted for
@@ -2366,11 +2367,11 @@ def _sync_tool_bridges(
     """The BRIDGES entries init.py gates on a tool (CLAUDE.md — "verbatim" — and
     .claude/settings.json's hook entries — "json-merge" — both on `claude-code`) follow that tool
     in `tools`: created (hook entries merged) when it joins; removed when it leaves, but only if
-    the file is still exactly what init.py generates (or what cache.json last recorded as
-    generated) — otherwise left in place and reported. Returns (summary parts, touched paths)."""
+    the file is still exactly what init.py generates (or what the lock's `generated` map last recorded) —
+    otherwise left in place and reported. Returns (summary parts, touched paths)."""
     bridges = getattr(new_init, "BRIDGES", {})
-    cache = actlib.read_cache()
-    generated: dict = dict(cache.get("generated", {}))
+    recorded = actlib.read_generated(root)
+    generated: dict = dict(recorded)
     parts: list[str] = []
     touched: list[Path] = []
     for key, spec in bridges.items():
@@ -2431,8 +2432,8 @@ def _sync_tool_bridges(
         if message:
             parts.append(message)
         touched.extend(hooks_touched)
-    if generated != cache.get("generated", {}):
-        actlib.write_cache({"generated": generated})
+    if generated != recorded:
+        actlib.write_generated(generated, root)
     return parts, touched
 
 
@@ -3069,13 +3070,14 @@ def step_hooks_and_gitfiles(root: Path, plan: bool) -> tuple[str, list[Path]]:
     # project with `claude-code` or without `copilot` gets none here (removal on a change of `tools` is
     # _sync_tool_bridges', doctor reports a file that is there anyway)
     if actlib.copilot_hooks_wanted(tools):
-        cache_generated = dict(actlib.read_cache().get("generated", {}))
-        hooks_message, hooks_touched = _apply_copilot_hooks(root, True, cache_generated)
+        recorded = actlib.read_generated(root)
+        lock_generated = dict(recorded)
+        hooks_message, hooks_touched = _apply_copilot_hooks(root, True, lock_generated)
         if hooks_message:
             parts.append(hooks_message)
         touched.extend(hooks_touched)
-        if cache_generated != actlib.read_cache().get("generated", {}):
-            actlib.write_cache({"generated": cache_generated})
+        if lock_generated != recorded:
+            actlib.write_generated(lock_generated, root)
 
     # Not new_init.step_git_files(): its own touched-list also includes an *unchanged* existing
     # file (right for init.py's own first-ever commit, where the whole file is new either way),

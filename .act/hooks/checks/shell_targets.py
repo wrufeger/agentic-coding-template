@@ -3394,10 +3394,16 @@ def _wsl_command_line(args: list[str]) -> Optional[tuple[list[str], Optional[str
     directory or None, whether `--exec`/`-e` hands the words to the program without a shell), or None
     when the call runs no command line: a management command (`wsl --list`, `--shutdown`, `--export`,
     any other `-...` word that is not one of wsl's run options, _WSL_VALUE_OPTIONS/_WSL_FLAG_OPTIONS)
-    or no word after the options. `--` ends the options, as wsl reads it."""
+    or no word after the options. `--` ends the options, as wsl reads it. wsl takes a `~` as its very first
+    argument as the start folder (the same as `--cd ~`) and goes on reading options behind it (`wsl ~ -d Ubuntu rm
+    -rf d`); a first word after the options that is exactly `~` is the start folder too (the stricter reading).
+    Either way it is not part of the line; with nothing behind it there is no line."""
     cd_dir: Optional[str] = None
     exec_mode = False
     index = 0
+    if args and str(args[0]) == "~":
+        cd_dir = "~"
+        index = 1
     while index < len(args):
         arg = str(args[index])
         if arg == "--":
@@ -3414,6 +3420,11 @@ def _wsl_command_line(args: list[str]) -> Optional[tuple[list[str], Optional[str
             continue
         if arg.startswith("-"):
             return None
+        if arg == "~":
+            # a first word that is exactly `~` is the start folder, as with `--cd ~`: wsl takes it off the line
+            # and reads the rest as usual (`wsl ~` alone has no command)
+            cd_dir = "~"
+            index += 1
         break
     rest = args[index:]
     if not rest:

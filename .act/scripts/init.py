@@ -126,10 +126,10 @@ def template_remotes(root):
 
 # Every generated bridge, keyed by its name under .act/bridges/. "tool" gates step 5 (None = always
 # written); "kind" picks how step 6/7 writes it. The three "verbatim" bridges are exactly the ones
-# .gitattributes marks `merge=ours` and dispatch.py re-derives — their hashes go into cache.json.
+# .gitattributes marks `merge=ours` and dispatch.py re-derives — their hashes go into the lock's `generated` map.
 # "docs-index" is a plain, never-overwritten, token-substituted file too (same write path as
 # "verbatim"), but deliberately its own kind: it is not merge=ours and not re-derived by
-# dispatch.py's fixed 3-entry map (.act/hooks/checks/session.py), so it stays out of cache.json's
+# dispatch.py's fixed 3-entry map (.act/hooks/checks/session.py), so it stays out of the lock's
 # "generated" hashes — nothing there expects a 4th entry.
 BRIDGES: dict[str, BridgeSpec] = {
     "AGENTS.md": {"dest": "AGENTS.md", "tool": None, "kind": "verbatim"},
@@ -3126,7 +3126,7 @@ def step_materialize(
     bridges_dir = root / ".act" / "bridges"
     skeleton_dir = root / ".act" / "skeleton"
     messages: list[str] = []
-    generated: dict[str, Path] = {}  # bridge name -> written path, for cache.json hashing
+    generated: dict[str, Path] = {}  # bridge name -> written path, for the generated hashes
     touched: list[Path] = []
     copies: dict[str, dict] = {}  # dest -> {"source", "sha256"}, for .act-lock.json § copies
 
@@ -3255,7 +3255,7 @@ def step_materialize(
             touched.append(root / dest_rel)
 
     # Copilot without Claude Code: the template's hooks as .github/hooks/act.json, next to the role files.
-    # Recorded as generated (cache.json) and committed only when this run wrote it, never a foreign file.
+    # Recorded as generated (the lock's `generated` map) and committed only when this run wrote it, never a foreign file.
     hooks_message, hooks_created = _write_copilot_hooks_file(root, plan, cfg["tools"])
     if hooks_message:
         messages.append(hooks_message)
@@ -3746,7 +3746,7 @@ def step_own_files(
 
 
 # ---------------------------------------------------------------------------
-# Step 9 — .act-lock.json + .act-local/cache.json
+# Step 9 — .act-lock.json (template state, skill copies, generated hashes)
 # ---------------------------------------------------------------------------
 
 def _folder_source_fingerprint(source: str) -> str:
@@ -3858,10 +3858,10 @@ def step_lock_and_cache(
         generated_hashes = {rel: actlib.generated_hash(path) for rel, path in generated.items() if path.is_file()}
     hashes = dict(generated_hashes)
     if not plan:
-        actlib.write_cache({"generated": hashes})
+        actlib.write_generated(hashes, root)  # after the lock above: the map lives in it
     return (
         f"lock written (version '{version}'), {len(copies)} skill-copy hash(es), "
-        f"cache with {len(hashes)} generated bridge(s), MANIFEST.json written"
+        f"{len(hashes)} generated bridge hash(es) in the lock, MANIFEST.json written"
     )
 
 
@@ -4277,7 +4277,7 @@ def run_profile_only(root: Path, plan: bool, interactive: bool, no_commit: bool,
     without a question, whatever needs a verdict goes to the settings inbox) -- then a commit of
     the paths that step wrote plus its own inbox note, if any. Nothing of a full run: no step 2
     (the branch rename and orphan rebuild the guard in main() exists to prevent), no bridges, no
-    skeleton, no lock, and no .act-local/cache.json rewrite either -- a docs/ai/local/rules.md the
+    skeleton, no lock, and no rewrite of the lock's generated hashes either -- a docs/ai/local/rules.md the
     profile changed then no longer matches its recorded hash, which is exactly the "edited locally,
     left alone" state the session-start bridge refresh preserves (checks/session.py
     _refresh_bridges); re-recording the hash would hand the file back to that refresh."""
