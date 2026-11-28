@@ -1215,14 +1215,16 @@ def _resolve_alias(name: str, cwd: str, timeout: float, cache: dict, deadline: O
 
 
 def _git_call(
-    words: list[str], cwd: str, deadline: Optional[float], alias_cache: dict,
+    words: list[str], cwd: str, deadline: Optional[float], alias_cache: dict, powershell: bool = False,
 ) -> Optional[dict]:
     """{"kind": "add" | "commit" | "continue", "args": <sub's own args>, "directory": <-C dir or
     None>} for a `git [-C dir] [global opts] <sub> ...` call whose subcommand is `add`, `commit`,
     or one of merge/cherry-pick/revert/rebase/am run with `--continue` (item 8) — resolving a
     *simple* git alias to one of those first when the literal subcommand is none of them and
     `deadline` still has time left (_resolve_alias); with no time left a name that is no git builtin of its own
-    (an alias cannot shadow one) raises _GitTimedOut. Assignments and wrapper commands (sudo, env,
+    (an alias cannot shadow one) raises _GitTimedOut. The alias is looked up in the folder `-C` names, in the form
+    this platform reads: with `powershell` the value is a PowerShell word, whose backslash separates folders
+    (powershell_targets._ps_dir). Assignments and wrapper commands (sudo, env,
     ...) before `git` are skipped, same as shell_targets._simple_command_targets. None if `words`
     names no such subcommand at all (bare `git`, not `git` in the first place, or a subcommand this
     module has no interest in)."""
@@ -1270,7 +1272,7 @@ def _git_call(
     elif subcommand not in _KNOWN_SUBCOMMANDS and deadline is not None:
         call_cwd = cwd
         if directory is not None:
-            resolved_dir = _resolve_dir(directory, cwd)
+            resolved_dir = _resolve_dir(_ps_dir(directory) if powershell else directory, cwd)
             if resolved_dir is not None:
                 call_cwd = resolved_dir
         resolved = _resolve_alias(
@@ -1446,10 +1448,15 @@ def _git_commit_invocations(
     (`Parse.ps_words()` not empty) the commands come from `Parse.commands()` instead of the word lexer: a path keeps
     its backslash, a backtick continues the line, a call inside `( )`, `$( )` or `{ }` is a call. `cd`, `Set-Location`,
     `sl`, `chdir`, `Push-Location` and `pushd` move the folder of the calls behind them (powershell_targets._PsLocation),
-    also out of a block; `Push-Location`/`pushd` first push the folder they leave and `Pop-Location`/`popd` return to the
-    folder on top of that stack; with an empty stack, or for a folder that is not literal, the folder stays where it is,
-    as an unclear `cd` does in Bash. A call without `parse`, one that is not PowerShell and a line that does not
-    tokenize are read as before."""
+    also out of a script block (`& { }`, `. { }`, `Invoke-Command { }`, `$x = & { }`, and one that is only assigned
+    and never run, `$v = { Set-Location x }`: a known limit), as PowerShell holds the location per session;
+    `Push-Location`/`pushd` first push the folder they leave and `Pop-Location`/`popd` return to the folder on top of
+    that stack; with an empty stack, for a folder that is not literal and for a drive that is no single letter
+    (`HKLM:`, `1:`) and for an ambiguous parameter abbreviation (`Set-Location -e x`), the folder stays where it is,
+    as an unclear `cd` does in Bash. One place keeps its location change to itself, as `$(...)` does in Bash (the
+    `scope` of the commands): the text a call hands to `bash -c`, `cmd /c` or `pwsh -Command` (a child process); a
+    commit inside it still sees the change before it, a commit behind it is back at the folder from before. A call
+    without `parse`, one that is not PowerShell and a line that does not tokenize are read as before."""
     if alias_cache is None:
         alias_cache = {}
     powershell = parse is not None and parse.tool_name == "PowerShell" and bool(parse.ps_words())
@@ -1477,10 +1484,18 @@ def _git_commit_invocations(
         # A `cd` inside a `$(...)` moves the directory only within it (bash runs it in a subshell): the directory
         # from before the substitution comes back when its commands are done, and a commit inside still sees it.
         scope = getattr(words, "scope", ())
-        while entered and (len(entered) > len(scope) or entered[-1][0] != scope[len(entered) - 1]):
-            cwd = entered.pop()[1]
-        for number in scope[len(entered):]:
-            entered.append((number, cwd))
+        if powershell:
+            # The same for the place of a PowerShell call (powershell_targets._ScopedWords): the text of `bash -c`,
+            # `cmd /c` and `pwsh -Command` runs as a child process. A commit inside it sees the location change
+            # before it; the calls behind it are back at the folder, and the location stack, from before.
+            location.sync_scope(words)
+            if location.cwd is not None:
+                cwd = location.cwd
+        else:
+            while entered and (len(entered) > len(scope) or entered[-1][0] != scope[len(entered) - 1]):
+                cwd = entered.pop()[1]
+            for number in scope[len(entered):]:
+                entered.append((number, cwd))
         # The PowerShell reading already holds the calls a `bash -c`, `cmd /c` or `pwsh -Command` text hands on
         # (ps_calls), read as the shell that runs them reads them: reading that text again as Bash would only add
         # a commit at a wrong folder (a path whose backslash the Bash reader drops).
@@ -1492,7 +1507,7 @@ def _git_commit_invocations(
                 )
                 continue
 
-        call = _git_call(words, cwd, deadline, alias_cache)
+        call = _git_call(words, cwd, deadline, alias_cache, powershell)
         if call is None:
             # A backtick span glued to the name (`` `echo x`cd ``) makes bash run a different command
             # (`xcd`), not `cd`; _command_name reads the name with the span cut out and would see

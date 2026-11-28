@@ -566,7 +566,7 @@ def _snapshot(root: Path, payload: dict, budget: _Budget) -> list[dict]:
             top = _toplevel(folder, budget)
             if top is None:
                 continue
-            marker = os.path.normcase(os.path.realpath(top))
+            marker = os.path.normcase(actlib.plain_real_path(top))  # one repository, whichever side keeps the prefix
             if marker in seen:
                 continue
             seen.add(marker)

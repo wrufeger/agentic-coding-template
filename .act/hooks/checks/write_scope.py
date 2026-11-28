@@ -167,6 +167,13 @@ def _split_glob_prefix(native_pattern: str) -> tuple[str, str]:
     return native_pattern[:cut], native_pattern[cut + 1:]
 
 
+def _plain_resolve(path: "str | Path") -> Path:
+    """`path` resolved like `Path.resolve()`, but without the Windows extended prefix `realpath` may keep on one
+    of two paths (actlib.plain_real_path), and with a `..` the prefix kept collapsed: two results of it compare
+    by `relative_to` whether or not one of them kept the prefix, and a path that leaves the project still does."""
+    return Path(os.path.normpath(actlib.plain_real_path(path)))
+
+
 def _root_relative_pattern(pattern: str, root: Path) -> tuple[Optional[str], Optional[str]]:
     """A single `Write scope:` pattern (already "/"-normalized, no trailing "/"), turned
     project-root-relative if it is written as an absolute path (Windows drive letter, POSIX, or a
@@ -187,7 +194,7 @@ def _root_relative_pattern(pattern: str, root: Path) -> tuple[Optional[str], Opt
     if not prefix:
         return pattern, None
     try:
-        rel = Path(prefix).resolve().relative_to(root.resolve())
+        rel = _plain_resolve(prefix).relative_to(_plain_resolve(root))
     except (OSError, ValueError):
         message = (
             f"[act] write scope pattern is outside the project root: {pattern} "
@@ -525,16 +532,21 @@ def _record_worker_scope(root: Path, tool_use_id: str, scope: dict) -> None:
 
 def _unrecordable_scope_message(root: Path, tool_use_id: str, scope: dict) -> Optional[str]:
     """A message when this start names a restricted `Write scope:` (or a `Tests:` line) that cannot be
-    recorded because `.act-local` leads out of the project (actlib.local_write_ok): the scope would then go
-    unenforced without a word. None when the scope is unrestricted or can be recorded."""
+    recorded because the entry may not be written (actlib.local_write_problem): the scope would then go
+    unenforced without a word. The message names the reason `actlib.link_problem` gives (for example
+    `.act-local is a link or junction`), and the reason is kept for the session-start line as `local_write_ok`
+    keeps it. None when the scope is unrestricted or can be recorded."""
     if scope.get("mode") == "unrestricted" and not scope.get("tests"):
         return None
     path = _worker_scope_file(root, tool_use_id)
-    if path is None or actlib.local_write_ok(root, path):
+    if path is None:
+        return None
+    problem = actlib.local_write_problem(root, path)
+    if not problem:
         return None
     return (
         "[act] this assignment names a `Write scope:` or `Tests:` line, but worker scopes cannot be recorded "
-        "while `.act-local` is a link out of the project, so the scope would not be enforced: remove the link, "
+        f"({problem}), so the scope would not be enforced: make `.act-local` a plain folder inside the project, "
         "or switch the row off for one run (`worker-write-scope`, `worker-scope-overlap` in docs/ai/config.md "
         "§ Checks)."
     )

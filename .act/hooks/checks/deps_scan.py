@@ -868,8 +868,13 @@ def _integration_calls(command: str, base_cwd: str, payload: Optional[dict] = No
     tokenizes is read from its commands (Parse.commands: a backslash kept, a call inside `( )`, `$( )` or
     `{ }` a call): `cd`, `Set-Location`, `sl`, `chdir`, `Push-Location` and `pushd` move the folder of the calls
     behind them (powershell_targets._PsLocation); `Push-Location`/`pushd` push the folder they leave and
-    `Pop-Location`/`popd` return to the folder on top of that stack; a `Pop-Location` with an empty stack and a folder
-    that is not literal leave it unknown (target None), as an unclear `cd` does in Bash."""
+    `Pop-Location`/`popd` return to the folder on top of that stack; a `Pop-Location` with an empty stack, a folder
+    that is not literal, a drive that is no single letter (`HKLM:`, `1:`) and an ambiguous parameter abbreviation
+    (`Set-Location -e x`) leave it unknown (target None), as an unclear `cd` does in Bash. A location change in the text
+    a call hands to `bash -c`, `cmd /c` or `pwsh -Command` (a child process) does not move the folder of the calls
+    behind that place (powershell_targets._ScopedWords, the `scope` of the commands); a call inside the place sees
+    it. A script block has no place of its own: a location change in its body moves the folder also when the block is
+    only assigned and never run (a known limit)."""
     calls: "list[_IntegrationCall]" = []
     cwd: Optional[str] = base_cwd
     parse = parse_for(payload or {}, command)
@@ -884,6 +889,8 @@ def _integration_calls(command: str, base_cwd: str, payload: Optional[dict] = No
         if not stripped:
             continue
         if powershell:
+            location.sync_scope(stripped)
+            cwd = location.cwd
             if location.follow(stripped, _resolve_dir, False):
                 cwd = location.cwd
                 continue

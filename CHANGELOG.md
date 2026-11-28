@@ -65,8 +65,21 @@ false alarms and a truer `update.py --plan`.
   `-h` next to other words stay refused.
 - Windows extended `\\?\` real paths no longer count as outside the project, so parallel worker starts and
   `.act-local` writes are no longer refused at random.
+- Windows extended `\\?\` real paths no longer let `worker-git-write` treat a folder inside the project as outside,
+  make `secret-read` refuse a listed `.env`, or make `protected-watch` call a watched path linked and not restore it.
+- With `\\?\` on one real path only, `act-adopt` no longer reports a plain file as a link, `worker-run-watch` no longer
+  lists a repository twice, and an absolute `Write scope:` pattern inside the project is no longer refused.
+- The refusal of a `Write scope:` or `Tests:` start whose scope cannot be recorded now names the reason (for example
+  `.act-local is a link or junction`) and says to make `.act-local` a plain folder inside the project.
 
 ### Security
+- The git checks read a PowerShell variable assignment in every form (`$r=git commit`, `$x.y =`, `$a, $b =`, `??=`); the
+  write guard frees a read-only git call behind `-C <dir>` or a git option without a value.
+- `secret-scan`, `danger-scan` and `deps-scan` end a location change in the text of `bash -c`, `cmd /c` or
+  `pwsh -Command` with that text; a commit inside the text still sees the change.
+- In those scans `Set-Location -ErrorAction Stop ..\x` skips the option's value; an ambiguous abbreviation (`-e`) and a
+  drive such as `HKLM:` or `1:` leave the folder unknown.
+- The alias lookup for a commit's `-C` folder reads a PowerShell path.
 - Git in a PowerShell call is read with PowerShell's own reader: a backslash path, backtick continuation, `.`, `&`, a
   script block, a group or `cmd /c` no longer hide a git call from the git checks; `.\` and `..\` anchor
   `worktree remove`/`move`.

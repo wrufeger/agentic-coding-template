@@ -479,7 +479,10 @@ backslash stays in a word (`git -C ..\proj commit` names the folder `..\proj`, a
 the same way), a backtick at the end of a line continues the command and a backtick in a word escapes one character
 (``..\p`roj`` is `..\proj`), `--%` is not handed to git and the words behind it are still cut at `;` and `|` (stricter
 than PowerShell), `&` and the dot operator in front of a command are taken off, and a call counts wherever a command
-can stand: at the start, behind `;`, `|`, `&&`, `||`, behind a variable assignment, after `{`, `(`, `$(` and `@(` (a
+can stand: at the start, behind `;`, `|`, `&&`, `||`, behind a variable assignment (the operators `=`, `+=`, `-=`, `*=`,
+`/=`, `%=` and `??=`, glued to the target or to the command as in `$r=git commit`, a typed target, a braced name, a
+property, an index or a list of targets of up to 63 names, written with a blank after each comma: `[string]$r=`,
+`${x} =`, `$x.y =`, `$x[0] =`, `$a, $b =`), after `{`, `(`, `$(` and `@(` (a
 group that holds git leaves one dynamic word in the call around it, so `git -C $(Get-Location) commit` is refused like
 any folder that cannot be resolved), and inside the double-quoted text `"$(git commit)"`. `cmd /c`, `cmd /k` and
 `cmd /r` (also `cmd.exe`, any spelling) hand the words behind them on as a call, a single text behind them read as
@@ -495,12 +498,23 @@ the Bash reader alone. Unchanged: a dynamic word in place of the subcommand.
 `git merge`, `pull` or `cherry-pick`) also need the folder a git call runs in, and read it from the PowerShell words:
 `git -C ..\x commit` is the folder `..\x`, and `cd`, `chdir`, `Set-Location`, `sl`, `Push-Location` and `pushd` (any
 case, the folder as the operand or behind `-Path`/`-LiteralPath`, written with `\` or `/`) move the folder of every call
-behind them. PowerShell keeps one location per session, so a move inside `{ }`, `( )` or `$( )` holds after it, and
-so does a folder change inside a handed-on text (`bash -c`, `cmd /c`, `pwsh -Command`): it carries over to the calls
-behind it, though the shell that runs that text keeps its own location (a limit). `Push-Location`/`pushd` push the
-folder they leave and then move like `Set-Location`; `Pop-Location`/`popd` return to the folder on top of that stack
-(one stack: a `-StackName` is not told apart). With an empty stack, and for `-`, a bare drive, a variable, a wildcard
-or `~` as the folder, the commit scans stay where they were (an unclear `cd` reads the same in Bash) and `deps-scan`
+behind them. PowerShell keeps one location per session, so a move inside `{ }`, `( )` or `$( )` holds after it. One
+place keeps its folder change to itself: the text a call hands to another shell (`bash -c`, `sh -c`, `cmd /c`,
+`cmd /k`, `pwsh -Command`, `powershell -Command`) runs as a child process, so the calls behind that text are back at the
+folder from before, as `$(...)` does in Bash; a commit inside the text still sees the change before it
+(`bash -c 'cd ../x && git commit'` is the folder `x`). Known limit: a location change inside a script block moves
+the folder of the three scans (`secret-scan`, `danger-scan`, `deps-scan`) already when the block is only assigned and
+never run (`$v = { Set-Location ..\x }; git commit ...`), so a commit right after it is read in the block's folder:
+a finding in the start folder can be missed, and one only in the block's folder blocks wrongly. `Push-Location`/`pushd`
+push the folder they leave and then move like `Set-Location`; `Pop-Location`/`popd` return to the folder on top of that
+stack (one stack: a `-StackName` is not told apart). The parameters of `Set-Location` and `Push-Location` that take a
+value (`-ErrorAction`, `-StackName`, `-OutVariable`, `-ProgressAction` and the other common ones, written in full, as an
+alias or as the one prefix that fits) are skipped with their value, which is no folder; the `-Name:Value` form is one
+word. An abbreviation that fits several parameters (`-e`, `-O`, `-W`, `-I`) is refused by PowerShell, which moves
+nowhere: the folder is unknown. With an empty stack, and for `-`, a bare drive, a drive that is not a single letter
+(`HKLM:`, `Env:`, `1:`, a drive of its own) or a provider-qualified path (`::`), a variable, a wildcard or `~` as the
+folder, the commit scans stay where they
+were (an unclear `cd` reads the same in Bash) and `deps-scan`
 makes the folder unknown (no note, as in Bash). A folder that does not exist is skipped without a word, as before: in
 Bash git refuses it itself. What a `bash -c`, `cmd /c` or `pwsh -Command` text hands on is read once, from the
 PowerShell words, not again as Bash. All three scans read only the PowerShell reading of a line that tokenizes: a git
@@ -815,11 +829,17 @@ programs such as `ssh` and `rsync` are not read for write targets at all.
 
 In PowerShell, `$name = <program> args` with `py`, `python`, `python3` or `git` and plain arguments (no
 sub-expression, script block, escape, `;` or comma-separated array) is read as the program call alone by the
-statement handlers: its redirections, and the `git mv`/`git rm` targets. For `write-guard` and
+statement handlers: its redirections, and the `git mv`/`git rm` targets. The assignment is read in every form
+(the operators `=`, `+=`, `-=`, `*=`, `/=`, `%=` and `??=`, also glued: `$x=git status`, a typed target, a property, an
+index, a list of targets). For `write-guard` and
 `git-metadata-guard`, every word right of the `=` stays a possible target as before, except two kinds of
 word: the script of `py|python|python3 [-3|-u|-B ...] <script>` (never with `-m`, `-c` or an option that takes
 a value), and the path and revision words of `git log|diff|show|status|blame|ls-files|rev-parse|grep|diff-tree|diff-index|
-diff-files|whatchanged|stash show` without `-o` or an option starting with `--ou`. So `$out = py .act/scripts/board.py` and `$log = git log -- .act/scripts` pass, while
+diff-files|whatchanged|stash show` without `-o` or an option starting with `--ou`; in front of the subcommand only
+`-C <folder>` and git's global options that take no value (`--no-pager`, `-P`, `-p`, `--paginate`,
+`--no-optional-locks`, `--literal-pathspecs`, `--glob-pathspecs`, `--noglob-pathspecs`, `--icase-pathspecs`,
+`--no-replace-objects`, `--bare`) may stand, `-c k=v`, `--git-dir`, `--work-tree`, `--exec-path`, `--namespace`,
+`--config-env` and an option that is not known keep every word a possible target. So `$out = py .act/scripts/board.py`, `$log = git log -- .act/scripts` and `$x = git -C . log -p HEAD .act/x` pass, while
 `$x = python -m zipfile -e a.zip .act/`, `$x = git clone <url> .act/y`, `$x = git archive -o .act/x.zip HEAD`
 and `$x = py x.py, '.act/x'` are judged as before. Any other right side (a cmdlet such as `Join-Path`, a
 string, an expression, the call operator) is read as before.
@@ -952,9 +972,12 @@ folder counts as ended only when that session's own transcript exists in the pro
 folder or `meta.json` cannot be read or parsed counts as running, and the refusal says so. An entry without a stored
 session counts for three hours as before.
 
-A start that names a `Write scope:` or `Tests:` line while `.act-local` is a link out of the project cannot record
-it, so the scope would go unenforced: `worker-write-scope` and `worker-scope-overlap` refuse that start in `block`
-mode (remove the link, or switch the row off for one run) and give one note line in `warn` mode.
+A start that names a `Write scope:` or `Tests:` line while the scope entry may not be written under `.act-local`
+(for example `.act-local` is a link or junction out of the project) cannot record it, so the scope would go
+unenforced: `worker-write-scope` and `worker-scope-overlap` refuse that start in `block` mode and give one note line
+in `warn` mode. The text names the reason (`.act-local is a link or junction`, `… cannot be examined`, `… resolves
+outside the project`) and the fix: make `.act-local` a plain folder inside the project, or switch the row off for one
+run.
 
 Limit: the restart of a continued worker is not checked against the scopes of the workers started
 meanwhile, so the orchestrator keeps those apart itself.

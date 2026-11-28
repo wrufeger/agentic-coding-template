@@ -125,8 +125,9 @@
 #     foreach '...'`, an archive unpacked into the git directory (`tar -C .git`, `Expand-Archive`).
 #   - A `git` started through `Start-Process` is read from its text only (`_start_process_git_args`).
 #   - A git call behind a PowerShell assignment (`$null = git config core.hooksPath x`) is read through
-#     powershell_targets._strip_program_assignment, so only the forms that helper takes: a plain
-#     variable, plain arguments (no sub-expression, script block, comma or backtick among them).
+#     powershell_targets._strip_program_assignment, so only the forms that helper takes: an assignment in any
+#     form PowerShell writes it (`$r=git`, `$a, $b =`, `$x[0] ??=`), plain arguments (no sub-expression, script
+#     block, comma or backtick among them).
 #   - Failure mode: a scanner error is NOT swallowed into an allow — it falls back to a raw-text
 #     search for the protected names (`_RAW_GIT_RE`/`_RAW_CLAUDE_RE`), like checks/write_guard.py.
 

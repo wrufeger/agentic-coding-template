@@ -113,6 +113,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -733,12 +734,23 @@ def _resolve_dir(raw: str, base: str) -> Optional[Path]:
 
 
 def _is_outside_root(path: Optional[Path], root: Path) -> bool:
+    """True when the folder `path` lies outside the project `root`. A folder spelled below the resolved root is
+    inside, as always. One that is not is compared once more with both sides through `actlib.plain_real_path`, so
+    the Windows extended prefix `realpath` may keep on one of them never makes a folder inside the project look
+    outside (which would grant the exemption); a `..` the prefix kept is collapsed, and a folder on another drive
+    stays outside. An unresolved folder (None) never grants the exemption."""
     if path is None:
-        return False  # unresolved -- never grants the exemption
+        return False
     try:
         path.relative_to(root.resolve())
         return False
     except ValueError:
+        pass
+    real_root = os.path.normcase(os.path.normpath(actlib.plain_real_path(root)))
+    real = os.path.normcase(os.path.normpath(actlib.plain_real_path(path)))
+    try:
+        return os.path.commonpath([real_root, real]) != real_root
+    except ValueError:  # another drive
         return True
 
 

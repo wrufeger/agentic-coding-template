@@ -24,7 +24,10 @@ Rules the accessors keep:
     depths);
   * a reader that raises has its exception stored and the same exception re-raised on every later ask,
     the reader not called again, so its type stays (the dispatcher recognizes `inline_code.ReaderFailure`);
-  * every result is returned as a fresh copy, so one check cannot change what the next one sees;
+  * every result is returned as a fresh copy, so one check cannot change what the next one sees; a PowerShell word list
+    or call keeps the mark that names the place it stands in (the text handed to `bash -c`, `cmd /c` or
+    `pwsh -Command`: powershell_targets._ScopedWords), which a check that follows the location reads
+    (`Parse.commands`, `Parse.ps_calls`);
   * nothing time-dependent is kept: the commit scans' git alias lookups run under each check's own
     deadline and stay with the check, only the pure token stream (`chain_tokens`) is shared;
   * only these top-level reader calls are memoized, never the scanners' nested calls: the rsync
@@ -47,12 +50,13 @@ def _copy_pairs(pairs: list) -> list:
 
 
 def _copy_lists(lists: list) -> list:
-    return [list(words) for words in lists]
+    """The word lists copied; a list of a PowerShell reading keeps its scope mark (powershell_targets._copy_words)."""
+    return [_powershell_targets._copy_words(words) for words in lists]
 
 
 def _copy_invocations(found: list) -> list:
-    """(prefix words, argv) pairs, both lists copied."""
-    return [(list(prefix), list(args)) for prefix, args in found]
+    """(prefix words, argv) pairs, both lists copied; the argv of a PowerShell call keeps its scope mark."""
+    return [(list(prefix), _powershell_targets._copy_words(args)) for prefix, args in found]
 
 
 def _copy_lines(found: list) -> list:

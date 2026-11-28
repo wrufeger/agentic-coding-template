@@ -202,9 +202,14 @@ def _blocking_component(root: "str | os.PathLike[str]", path: "str | os.PathLike
     return None, False
 
 
-def _plain_real_path(value: str) -> str:
-    """Drop the Windows extended prefix a real path may keep on one side only: `\\\\?\\UNC\\h\\s\\x` becomes
-    `\\\\h\\s\\x`, `\\\\?\\X:\\x` (or `\\\\?\\X:`) becomes `X:\\x`; any other value stays as it is."""
+def plain_real_path(path: "str | os.PathLike[str]") -> str:
+    """`os.path.realpath(path)` without the Windows extended prefix, which `realpath` may keep on one of two
+    paths it resolves: `\\\\?\\UNC\\h\\s\\x` becomes `\\\\h\\s\\x`, `\\\\?\\X:\\x` (or `\\\\?\\X:`) becomes `X:\\x`;
+    any other value stays as it is. Every comparison of two real paths that decides a check goes through this, so
+    that the prefix on one side never makes a path inside the project look elsewhere; dispatch.py and statusline.py
+    keep a plain `realpath` on purpose (only their bytecode cache depends on it), migrations/_links.py has its own
+    copy. `realpath` is looked up at the call, through the module, never imported by name."""
+    value = os.path.realpath(path)
     if value[:8].upper() == "\\\\?\\UNC\\":
         return "\\\\" + value[8:]
     if value.startswith("\\\\?\\") and value[5:6] == ":" and value[4:5].isalpha() and value[6:7] in ("", "\\"):
@@ -218,8 +223,8 @@ def outside_project(root: "str | os.PathLike[str]", path: "str | os.PathLike[str
     `link_on_path` did not name. On Windows `realpath` may keep the extended `\\\\?\\` prefix on one of the
     two paths; it is stripped from both, and a `..` it kept is collapsed, before they are compared."""
     try:
-        real_root = os.path.normcase(os.path.normpath(_plain_real_path(os.path.realpath(root))))
-        real = os.path.normcase(os.path.normpath(_plain_real_path(os.path.realpath(path))))
+        real_root = os.path.normcase(os.path.normpath(plain_real_path(root)))
+        real = os.path.normcase(os.path.normpath(plain_real_path(path)))
         return os.path.commonpath([real_root, real]) != real_root
     except (OSError, ValueError):  # unresolvable is unsafe; ValueError: another drive
         return True
@@ -257,13 +262,20 @@ def link_problem(root: "str | os.PathLike[str]", path: "str | os.PathLike[str]")
 _LOCAL_SKIPS: "list[str]" = []
 
 
-def local_write_ok(root: "str | os.PathLike[str]", path: "str | os.PathLike[str]") -> bool:
-    """True when `path` (a file or folder below `root/.act-local`) may be written: `link_problem` finds
-    nothing. Otherwise False, and the reason is kept for `take_local_skips()`: the caller writes nothing."""
+def local_write_problem(root: "str | os.PathLike[str]", path: "str | os.PathLike[str]") -> str:
+    """"" when `path` (a file or folder below `root/.act-local`) may be written: `link_problem` finds nothing.
+    Otherwise the reason line of `link_problem`, which is also kept for `take_local_skips()`: the caller writes
+    nothing."""
     problem = link_problem(root, path)
     if problem and problem not in _LOCAL_SKIPS:
         _LOCAL_SKIPS.append(problem)
-    return not problem
+    return problem
+
+
+def local_write_ok(root: "str | os.PathLike[str]", path: "str | os.PathLike[str]") -> bool:
+    """True when `path` (a file or folder below `root/.act-local`) may be written: `link_problem` finds
+    nothing. Otherwise False, and the reason is kept for `take_local_skips()`: the caller writes nothing."""
+    return not local_write_problem(root, path)
 
 
 def take_local_skips() -> "list[str]":

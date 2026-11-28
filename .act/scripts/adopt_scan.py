@@ -453,12 +453,13 @@ def _isjunction(path: Path) -> bool:
 
 def entry_link(path: Path) -> Optional[str]:
     """The real target if `path` itself is a symlink/junction, or resolves somewhere other than
-    its own parent + name (a junction on Python < 3.12, a link further up), else None."""
+    its own parent + name (a junction on Python < 3.12, a link further up), else None. The Windows extended prefix
+    a real path may keep on one side is no difference (`actlib.plain_real_path`)."""
     try:
         if os.path.islink(path) or _isjunction(path):
             return os.path.realpath(path)
-        real = os.path.realpath(path)
-        expected = os.path.join(os.path.realpath(path.parent), path.name)
+        real = actlib.plain_real_path(path)
+        expected = os.path.join(actlib.plain_real_path(path.parent), path.name)
     except (OSError, ValueError):
         return None
     return real if os.path.normcase(real) != os.path.normcase(expected) else None

@@ -316,6 +316,7 @@ def _real_file_ok(expanded: str, cwd: Optional[str], folder: str, name: str) -> 
     """True when the listed target (`expanded`, as the call wrote it; `folder` and `name` as the allow list reads
     it) reaches the file it names: the real path of the target equals the real path of its folder plus its name, or
     is no secret file. A `..` behind a link, or a listed name that is a link to another secret file, is not it.
+    The Windows extended prefix a real path may keep on one side is dropped from both (`actlib.plain_real_path`).
     False when a real path cannot be worked out."""
     text = expanded.replace("\\", "/")
     if not (text.startswith("/") or re.match(r"^[A-Za-z]:/", text)):
@@ -323,8 +324,8 @@ def _real_file_ok(expanded: str, cwd: Optional[str], folder: str, name: str) -> 
             return False
         text = f"{_to_native_path(cwd).replace(chr(92), '/')}/{text}"
     try:
-        real = os.path.realpath(_to_native_path(text))
-        expected = os.path.join(os.path.realpath(_to_native_path(folder)), name)
+        real = actlib.plain_real_path(_to_native_path(text))
+        expected = os.path.join(actlib.plain_real_path(_to_native_path(folder)), name)
         left, right = os.path.normcase(real), os.path.normcase(expected)
         if _ALLOW_FOLDS:
             left, right = left.lower(), right.lower()

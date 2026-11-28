@@ -278,12 +278,25 @@ def _link_in(anchor: str, path: str, include_last: bool = False, include_anchor:
     return None
 
 
+def _plain_real_path(path: str) -> str:
+    """`os.path.realpath(path)` without the Windows extended prefix (`\\\\?\\X:\\x` becomes `X:\\x`,
+    `\\\\?\\UNC\\h\\s\\x` becomes `\\\\h\\s\\x`) that it may keep on one of two paths. Keep equal to
+    actlib.plain_real_path: this module imports no actlib on its common path."""
+    value = os.path.realpath(path)
+    if value[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + value[8:]
+    if value.startswith("\\\\?\\") and value[5:6] == ":" and value[4:5].isalpha() and value[6:7] in ("", "\\"):
+        return value[4:]
+    return value
+
+
 def _real(path: str) -> str:
-    return _norm(os.path.realpath(path))
+    return _norm(_plain_real_path(path))
 
 
 def _same_place(path: str, real: str) -> bool:
-    """True when `path` still resolves to the real path `real` recorded at snapshot time."""
+    """True when `path` still resolves to the real path `real` recorded at snapshot time (both without the prefix
+    a real path may keep on one side: `real` was made by `_real`)."""
     return os.path.normcase(os.path.normpath(_real(path))) == os.path.normcase(os.path.normpath(real))
 
 
@@ -302,12 +315,12 @@ def _really_inside(root: str, gitdir: str) -> bool:
 def _unexpected_parent(anchor: _Anchor, path: str) -> bool:
     """True when the real path of the deepest existing parent of `path` is not where the anchor's real path
     (as recorded at snapshot time) and the names in between lead: a link or mount point the attribute test
-    did not name, or a link planted above the anchor."""
+    did not name, or a link planted above the anchor. A prefix `realpath` keeps on the real path is no difference."""
     parts = (_parts_below(anchor.path, path) or [])[:-1]
     while parts and not os.path.isdir(f"{anchor.path}/{'/'.join(parts)}"):
         parts.pop()
     expected = os.path.join(anchor.real, *parts)
-    actual = os.path.realpath(f"{anchor.path}/{'/'.join(parts)}" if parts else anchor.path)
+    actual = _plain_real_path(f"{anchor.path}/{'/'.join(parts)}" if parts else anchor.path)
     return os.path.normcase(os.path.normpath(expected)) != os.path.normcase(os.path.normpath(actual))
 
 
