@@ -1986,17 +1986,23 @@ def copilot_hooks_wanted(tools: Sequence[str]) -> bool:
     return "copilot" in wanted and "claude-code" not in wanted
 
 
+# Events of the hook source that Copilot does not have: they stay in .claude/settings.json only.
+COPILOT_UNSUPPORTED_EVENTS = frozenset({"PermissionDenied"})
+
+
 def render_copilot_hooks(bridge_data: Any) -> str:
     """The text of COPILOT_HOOKS_FILE from the parsed .act/bridges/settings.hooks.json: `version: 1`, the
-    events as the source names them, one flat entry per hook with `type`, `bash` (the source's `command`,
-    unchanged), `powershell`, `timeoutSec` (the source's `timeout`) and the `matcher` of its group. The
-    source's `shell`, `async` (the hook then runs synchronously), `env` and `statusLine` are left out.
-    Raises ValueError for a source that does not have the shape the template ships."""
+    events as the source names them (not COPILOT_UNSUPPORTED_EVENTS), one flat entry per hook with `type`, `bash`
+    (the source's `command`, unchanged), `powershell`, `timeoutSec` (the source's `timeout`) and the `matcher` of
+    its group. The source's `shell`, `async` (the hook then runs synchronously), `env` and `statusLine` are left
+    out. Raises ValueError for a source that does not have the shape the template ships."""
     hooks = bridge_data.get("hooks") if isinstance(bridge_data, dict) else None
     if not isinstance(hooks, dict):
         raise ValueError("no `hooks` object in the hook source")
     events: dict[str, list[dict[str, Any]]] = {}
     for event, groups in hooks.items():
+        if event in COPILOT_UNSUPPORTED_EVENTS:
+            continue
         if not isinstance(groups, list):
             raise ValueError(f"event '{event}' in the hook source is not a list")
         for group in groups:

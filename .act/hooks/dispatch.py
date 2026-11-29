@@ -79,8 +79,8 @@
 #          rule protects with a snapshot, puts back what a worker changed and reports what the orchestrator
 #          changed) and deliver the notes queued for the orchestrator. It needs only the standard library,
 #          so PostToolUse runs it in the early block below, before the heavy imports, and the early exit
-#          still applies to every call that can produce no note -- except a TaskStop call of the
-#          orchestrator, which an observer (worker_scope_overlap) reacts to. Its report joins the notes in
+#          still applies to every call that can produce no note -- except a TaskStop, Agent or Task
+#          call of the orchestrator, which an observer (worker_scope_overlap) reacts to. Its report joins the notes in
 #          the one JSON object, plus a top-level systemMessage for the human.
 #
 #          Stop and SubagentStop run checks.model_switch.run after the observers: it reads the transcript
@@ -113,7 +113,7 @@
 #   <event> is the hook event name. "PreToolUse" runs the checks, "PostToolUse" and
 #   "PostToolUseFailure" both run the notes, "SessionStart" the session handler; every event but
 #   "PreToolUse" (these three and e.g. SubagentStart, SubagentStop, UserPromptSubmit, Notification,
-#   SessionEnd) goes to the observers first, unconditionally. "PreToolUse" is the one exception
+#   PermissionDenied, SessionEnd) goes to the observers first, unconditionally. "PreToolUse" is the one exception
 #   exception: its observers run *after* its checks, and only for a call the checks
 #   allow — see _run_pre_tool_use_observers' own docstring for why a call the checks deny must
 #   never reach usage.py's role/skill/script/checklist counters (it never happened, from the
@@ -326,8 +326,9 @@ except (IndexError, OSError, ValueError, RuntimeError):  # no usable project pat
 # here, before the imports below.
 _POST_TOOL_USE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"}
 # Tools of the orchestrator that an observer reacts to at PostToolUse, so the early exit must let them
-# through: TaskStop (checks/worker_scope_overlap.observe frees the scope of the worker it stopped).
-_POST_TOOL_USE_OBSERVED_TOOLS = {"TaskStop"}
+# through: TaskStop (checks/worker_scope_overlap.observe frees the scope of the worker it stopped) and
+# Agent/Task (the same observer frees the scope of a worker that ran in the foreground and is finished).
+_POST_TOOL_USE_OBSERVED_TOOLS = {"TaskStop", "Agent", "Task"}
 _early_payload = None
 _early_watch = None
 _early_failures: "list[str]" = []

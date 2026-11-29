@@ -2045,11 +2045,18 @@ def _looks_like_path(target: str) -> bool:
     return target.startswith(("./", "../", "/", "~/")) or target.endswith(".md")
 
 
-def _show(path: Path, root: Path) -> str:
+def _real_relative(path: Path, base: Path) -> Optional[str]:
+    """`path` below `base` as a posix path, both compared as real paths through `actlib.plain_real_path` (the
+    Windows extended prefix on one side never makes a path inside look elsewhere); None when it is not below."""
     try:
-        return path.relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return path.as_posix()
+        return Path(actlib.plain_real_path(path)).relative_to(Path(actlib.plain_real_path(base))).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _show(path: Path, root: Path) -> str:
+    relative = _real_relative(path, root)
+    return relative if relative is not None else path.as_posix()
 
 
 def resolve_imports(
@@ -2327,11 +2334,8 @@ class WorkerPart:
 
 
 def _is_orchestrator_file(path: Path, root: Path) -> bool:
-    try:
-        rel = path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return False
-    return rel.startswith(ORCHESTRATOR_DIRS)
+    rel = _real_relative(path, root)
+    return rel is not None and rel.startswith(ORCHESTRATOR_DIRS)
 
 
 def _drop_orchestrator_imports(text: str, path: Path, root: Path) -> str:
@@ -2368,10 +2372,9 @@ def _worker_start_files(root: Path, home: Path) -> list[Path]:
 
 def _label_for(path: Path, root: Path, home: Path) -> str:
     for base, prefix in ((root.resolve(), ""), (home.resolve(), "~/")):
-        try:
-            return prefix + path.resolve().relative_to(base).as_posix()
-        except ValueError:
-            continue
+        rel = _real_relative(path, base)
+        if rel is not None:
+            return prefix + rel
     return path.as_posix()
 
 

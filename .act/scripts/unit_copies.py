@@ -88,20 +88,23 @@ def _lock_problem(root: Path) -> str:
 
 
 def _escapes(path: Path, container: Path) -> bool:
-    """True if `path` is a symlink, or resolves (junctions, symlinked parents) outside `container`."""
+    """True if `path` is a symlink, or resolves (junctions, symlinked parents) outside `container`. Both real paths
+    go through `actlib.plain_real_path`, so the Windows extended prefix on one side is no escape."""
     try:
         if path.is_symlink():
             return True
-        path.resolve().relative_to(container.resolve())
+        Path(actlib.plain_real_path(path)).relative_to(Path(actlib.plain_real_path(container)))
     except (OSError, ValueError):
         return True
     return False
 
 
 def _link_like(directory: Path, base: Path) -> bool:
-    """True if `directory` is a symlink or a junction: it does not resolve to base/<its own name>."""
+    """True if `directory` is a symlink or a junction: it does not resolve to base/<its own name> (compared
+    through `actlib.plain_real_path`, so the Windows extended prefix on one side does not count)."""
     try:
-        return directory.is_symlink() or directory.resolve() != base.resolve() / directory.name
+        return (directory.is_symlink()
+                or Path(actlib.plain_real_path(directory)) != Path(actlib.plain_real_path(base)) / directory.name)
     except OSError:
         return True
 

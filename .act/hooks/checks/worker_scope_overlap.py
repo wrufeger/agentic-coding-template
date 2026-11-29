@@ -36,18 +36,28 @@
 # _OVERLAP_ENTRY_TTL. The harness reports a stop only with an agent_id; the entry is found through
 # <session>/subagents/agent-<id>.meta.json ("toolUseId"), as write_scope does. The harness also fires
 # SubagentStop for its own helper agents, which never had an entry — those are passed over silently (see
-# checks/event_log.py). Three events reach observe():
+# checks/event_log.py). These events reach observe():
 #   - SubagentStop, and PostToolUse of the orchestrator's TaskStop (its tool_input.task_id is the agent id;
 #     a worker stopped that way is not seen ending through SubagentStop): the entry is marked ended, not
 #     deleted. The worker no longer counts as running.
+#   - PostToolUse of an Agent/Task call: a worker that ran in the foreground returns with that event and gets
+#     no SubagentStop the check could read, but its meta.json in the session's subagents/ folder says
+#     "requestShape": "foreground" and "finished": true. Only that exact pattern (and an entry of this
+#     tool_use_id that is not ended, with a stored transcript path) marks the entry ended; a background worker
+#     gets the same PostToolUse right at its start and keeps its entry, as does every call whose meta.json is
+#     missing, unreadable or says anything else (_end_foreground_worker).
+#   - PostToolUseFailure and PermissionDenied of an Agent/Task call: the start did not run (it failed, or auto
+#     mode refused it before it ran), and its entry is deleted.
 #   - SubagentStart: a worker the orchestrator continues with a message (SendMessage) starts again under
 #     the same agent id, and no new Agent/Task call records anything. If its entry is marked ended, the mark
 #     is cleared and the entry's time renewed: the worker runs again. write_scope finds its scope either
 #     way (an ended entry still binds a call of that agent id to its scope).
 # Why marked, not deleted: a deleted entry is gone for the resume, and the restricted scopes of workers
 # started in the meantime then make write_scope's fail-closed fallback refuse the resumed worker's own writes.
-# A worker that crashed without a stop leaves its entry until the TTL; the message names the way to free it
-# at once (stop it with TaskStop).
+# A worker that crashed without a stop, finished without one the observer can read, or never started (a dialog
+# the owner declined has no event) leaves its entry until the TTL (or, in a later session, until its transcript
+# has been quiet for _OTHER_SESSION_QUIET); the message names the ways to free it sooner (stop it with TaskStop,
+# or the owner deletes the entry file).
 #
 # A session that ends takes its workers with it, but their entries stay, and TaskStop of a later session does not
 # know them. An entry stores the session id of its start ("session"). In another session an entry counts as ended
@@ -68,7 +78,9 @@
 #
 # This check records the start's own entry too (same file and content write_scope writes), so it
 # works when `worker-write-scope` is off, and so a second start right behind the first already
-# sees it. Two starts racing within the same instant can still both pass: each reads before the
+# sees it. An entry that cannot be written (a link, a full or locked folder) is no silent loss: the start is
+# refused with the reason in every kind of scope (block mode; warn mode says it and goes on), because the check
+# needs the entry of every start (write_scope._refuse_unrecorded_start; one message when both checks fail). Two starts racing within the same instant can still both pass: each reads before the
 # other has written.
 
 from __future__ import annotations
@@ -97,13 +109,15 @@ from .shell_targets import (
 from .write_scope import (
     _INLINE_DYNAMIC_RE,
     _SAFE_ID_RE,
+    _UNRECORDED_TOLD,
     _assignment_scope,
     _entry_has_ended,
     _inline_literal_path,
     _matches_scope,
     _normalize_candidate_path,
     _read_json_object,
-    _record_worker_scope,
+    _record_worker_scope_problem,
+    _refuse_unrecorded_start,
     _split_glob_prefix,
     _store_worker_scope_entry,
     _target_forms,
@@ -355,7 +369,13 @@ def check_worker_scope_overlap(payload: dict) -> int:
             print(unrecordable, file=sys.stderr)
             return 2
         print(unrecordable)
-    _record_worker_scope(root, tool_use_id, new)  # claim first, then look at the others
+        _UNRECORDED_TOLD.add(tool_use_id)  # said once: the refusal below stays silent in warn mode
+    problem = _record_worker_scope_problem(root, tool_use_id, new)  # claim first, then look at the others
+    if problem:
+        refused = _refuse_unrecorded_start(mode, "worker-scope-overlap", tool_use_id, problem)
+        if refused:
+            _remove_worker_scope(root, tool_use_id)  # a refused start leaves no entry, also not the one written before
+            return refused
     own_file = _worker_scope_file(root, tool_use_id)
     own_entry = _read_json_object(own_file) if own_file is not None else None
     own_when = _entry_time(own_entry) if own_entry else None
@@ -376,9 +396,13 @@ def check_worker_scope_overlap(payload: dict) -> int:
         state, detail = _worker_transcript_state(entry, path.stem, payload)
         if state == "ended":
             continue  # a worker of an earlier session that is no longer writing
+        quiet = int(_OTHER_SESSION_QUIET.total_seconds() // 60)
         free = (
-            "If that worker is no longer wanted, stop it with TaskStop: that frees it at once. A worker that "
-            f"crashed without any stop frees it after {_OVERLAP_ENTRY_TTL}."
+            "If that worker is no longer wanted, stop it with TaskStop: that frees it at once. A worker that has "
+            "already finished or never started (or crashed without any stop) leaves its entry behind: it frees it "
+            f"after {_OVERLAP_ENTRY_TTL}, in a later session once that worker's transcript has been quiet for "
+            f"{quiet} minutes; to free it sooner the owner deletes the entry of worker {path.stem} under "
+            "`.act-local/worker-scopes/`."
         )
         if state == "unreadable":
             free = (
@@ -855,14 +879,68 @@ def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> None:
             return
 
 
+_FOREGROUND_META_LIMIT = 100  # meta.json files of one session looked at for a finished foreground worker
+_FOREGROUND_LISTING_LIMIT = 2000  # directory entries listed for that, before the newest are picked
+_FOREGROUND_META_BYTES = 65_536  # a meta.json larger than this is not the harness's (skipped)
+
+
+def _end_foreground_worker(payload: dict) -> None:
+    """PostToolUse of an Agent/Task call: mark the call's entry ended when its worker ran in the foreground and
+    has finished, which the harness shows in the worker's meta.json and nowhere in the hook payload (a background
+    start gets the same PostToolUse right at its start, with a response that looks alike). Only this positive
+    pattern frees the entry: an entry for exactly this tool_use_id exists and is not ended, it stored the
+    transcript path of the session that started it, and in that session's `subagents/` folder a meta.json has
+    "toolUseId" equal to this tool_use_id, "requestShape" exactly "foreground" and "finished" exactly true.
+    Anything else keeps the entry: no stored path, no or unreadable folder or meta.json, a background worker, a
+    meta.json without "finished" or with another value, another "toolUseId", an empty response. The look-up is
+    bounded: at most _FOREGROUND_LISTING_LIMIT names listed and the _FOREGROUND_META_LIMIT newest meta.json files
+    read (each of at most _FOREGROUND_META_BYTES), so a session with very many workers costs a bounded time."""
+    tool_use_id = payload.get("tool_use_id")
+    if not isinstance(tool_use_id, str) or not tool_use_id or payload.get("agent_id"):
+        return
+    root = actlib.repo_root()
+    path = _worker_scope_file(root, tool_use_id)
+    entry = _read_json_object(path) if path is not None else None
+    if entry is None or _entry_has_ended(entry):
+        return
+    stored = entry.get("transcript_path")
+    if not isinstance(stored, str) or not stored:
+        return
+    folder = Path(stored).with_suffix("") / "subagents"
+    found: list[tuple[float, str]] = []
+    with os.scandir(folder) as listing:
+        for listed, item in enumerate(listing):
+            if listed >= _FOREGROUND_LISTING_LIMIT:  # every name counts, whatever its kind
+                break
+            if item.name.startswith("agent-") and item.name.endswith(".meta.json"):
+                try:
+                    info = item.stat()
+                except OSError:
+                    continue
+                if info.st_size <= _FOREGROUND_META_BYTES:
+                    found.append((info.st_mtime, item.name))
+    for _modified, name in sorted(found, reverse=True)[:_FOREGROUND_META_LIMIT]:
+        try:
+            with open(folder / name, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and meta.get("toolUseId") == tool_use_id:
+            if meta.get("requestShape") == "foreground" and meta.get("finished") is True:
+                _mark_worker_scope(root, tool_use_id, True)
+            return
+
+
 def observe(event: str, payload: dict) -> None:
     """SubagentStop and the orchestrator's TaskStop (PostToolUse): mark the stopped worker's entry ended.
-    SubagentStart: clear that mark when a stopped worker is continued. PostToolUseFailure of an Agent/Task
-    call: drop the entry of a start that failed. (Not PostToolUse of Agent/Task: a background agent gets
-    that right at its start.) Never raises; an agent without an entry (the harness's own helper agents) is
-    passed over silently."""
+    SubagentStart: clear that mark when a stopped worker is continued. PostToolUse of an Agent/Task call: mark
+    the entry ended when that worker ran in the foreground and has finished (_end_foreground_worker; a
+    background agent gets the same PostToolUse right at its start and keeps its entry). PostToolUseFailure of an
+    Agent/Task call and PermissionDenied of one (auto mode refused the start): drop the entry of a start that
+    did not run. Never raises; an agent without an entry (the harness's own helper agents) is passed over
+    silently."""
     try:
-        if event == "PostToolUseFailure":
+        if event in ("PostToolUseFailure", "PermissionDenied"):
             tool_use_id = payload.get("tool_use_id")
             if (
                 payload.get("tool_name") in _WORKER_TOOL_NAMES
@@ -876,6 +954,8 @@ def observe(event: str, payload: dict) -> None:
             if payload.get("tool_name") == "TaskStop" and not payload.get("agent_id"):
                 tool_input = payload.get("tool_input")
                 _mark_agent_scope(payload, tool_input.get("task_id") if isinstance(tool_input, dict) else None, True)
+            elif payload.get("tool_name") in _WORKER_TOOL_NAMES:
+                _end_foreground_worker(payload)
             return
         if event in ("SubagentStop", "SubagentStart"):
             _mark_agent_scope(payload, payload.get("agent_id"), event == "SubagentStop")

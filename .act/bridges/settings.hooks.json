@@ -278,6 +278,19 @@
         ]
       }
     ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "P=\"\"; for c in python3 python 'py -3'; do $c -c 'import sys; sys.exit(0 if sys.version_info>=(3,9) else 1)' >/dev/null 2>&1 && { P=\"$c\"; break; }; done; D=\"${CLAUDE_PROJECT_DIR:-.}/.act/hooks/dispatch.py\"; if [ -z \"$P\" ]; then exit 0; fi; if [ ! -f \"$D\" ]; then exit 0; fi; $P \"$D\" PermissionDenied; true",
+            "powershell": "$env:ACT_HOOK_HOST='copilot'; $D = '.act/hooks/dispatch.py'; if ($env:CLAUDE_PROJECT_DIR) { $D = Join-Path $env:CLAUDE_PROJECT_DIR '.act/hooks/dispatch.py' }; if (-not (Test-Path -LiteralPath $D)) { exit 0 }; $P = $null; $A = @(); foreach ($n in @('py','python3','python')) { if ($P) { break }; $x = @(); if ($n -eq 'py') { $x = @('-3') }; foreach ($c in @(Get-Command $n -All -CommandType Application -ErrorAction SilentlyContinue)) { if ($P) { break }; try { & $c.Source @x -c 'import sys; sys.exit(0 if sys.version_info>=(3,9) else 1)' 2>$null | Out-Null; if ($LASTEXITCODE -eq 0) { $P = $c.Source; $A = $x } } catch { } } }; if (-not $P) { exit 0 }; & $P @A $D PermissionDenied; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Notification": [
       {
         "hooks": [

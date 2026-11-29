@@ -596,7 +596,7 @@ def _relative(path_value: object, root: Path) -> str:
     if not path_value:
         return "?"
     try:
-        return str(Path(str(path_value)).resolve().relative_to(root.resolve()))
+        return str(Path(actlib.plain_real_path(str(path_value))).relative_to(Path(actlib.plain_real_path(root))))
     except (OSError, ValueError):
         return str(path_value)
 

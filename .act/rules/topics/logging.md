@@ -42,6 +42,7 @@ PreToolUse check runs), which turns some of them into a line:
 | `SubagentStop` | `[<type>#<n>] [end]` — only for a sub-agent this session actually started and numbered; the harness's own internal helper-agent stops (no matching `SubagentStart`, empty `agent_type`) never produce a line |
 | `SessionStart` / `SessionEnd` | `[orchestrator] [session]` |
 | `PostToolUseFailure` | `[<agent>] [error]` |
+| `PermissionDenied` (auto mode refused a call) | `[<agent>] [denied]`, `WARN` — tool, short argument and the reason |
 | `Notification` carrying a permission request | `[system] [session]` — "waiting for approval" |
 | any other `PreToolUse`, `DEBUG` only | `[<agent>] [tool]` — tool name and a short argument |
 

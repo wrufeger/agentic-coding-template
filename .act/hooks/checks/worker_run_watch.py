@@ -3,8 +3,8 @@
 #
 # Purpose: Check `worker-run-watch` (PreToolUse snapshot, PostToolUse note, reporting only, R-role-worker): a
 #          worker's Bash or PowerShell call that runs code the other checks cannot see through (a script file, an
-#          interpreter given a file or a module, a script path run directly, inline code that starts a process)
-#          can commit, move a ref or write files outside the worker's Write scope. This check takes a snapshot of
+#          interpreter given a file or a module, a script path run directly, inline code or a program read from
+#          standard input) can commit, move a ref or write files outside the worker's Write scope. This check takes a snapshot of
 #          the repositories before such a call and compares it after the call; it never refuses and never resets.
 #
 # Selected calls (_selected; the caller is a worker, the tool Bash or PowerShell):
@@ -18,11 +18,16 @@
 #     `./gradlew`, `.\x.ps1`, `& .\x.ps1`, `& 'C:\...\x.ps1'`); a bare name needs a `.ps1`, `.bat` or `.cmd`;
 #   - not selected: `py -0`, `py -0p`, `py --list`, `py --list-paths`, and the activation of a virtual environment
 #     (`source .venv/bin/activate`, `& .\.venv\Scripts\Activate.ps1`, `activate.bat`);
-#   - inline code whose program starts a process: Python with a call of kind CALL_RUN (inline_code.py), JavaScript
-#     with a `child_process` call (`exec`, `execSync`, `spawn`, `spawnSync`, `execFile`, `execFileSync`, `fork`) in
-#     its text; a program read from standard input that this reading cannot get (`python < x.py`) counts.
-#   Everything else (`python --version`, `python -c "print(1)"`, `git status`, `ls`) is not selected and costs
-#   nothing: no git call, no file written.
+#   - inline code: every Python and Node call with `-c`, `-e`, `-p`, `--eval` or `--print` (`python -c`, `python3 -c`,
+#     `py -3 -c`, `python -I -c`, `node -e`, `node -p`), whatever the code does; the code is not read;
+#   - a program from standard input: every Python and Node call that takes its program from there (`python -`,
+#     `python <<EOF`, `python - <<'EOF'`, `cat x.py | python`, `python < x.py`, `node -`);
+#   - wrappers (`uv run python -c`, `env python -c`, `timeout 5 python -c`) follow the command they wrap;
+#   - not selected: `python --version`, `python -V`, a heredoc or pipe to a program that is no interpreter
+#     (`cat <<EOF > f`), and `bash -c`, `sh -c`, `pwsh -Command` (their text is read as commands of its own);
+#     `ruby`, `perl` and `php` are not watched.
+#   Everything else (`python --version`, `git status`, `ls`) is not selected and costs nothing: no git call, no file
+#   written.
 #
 # Repositories compared (decided at PreToolUse, never from a path in the command): the git top-level of the project
 # root plus the top-levels of the literal base folders of the calling worker's `Write scope:` patterns that lie
@@ -141,7 +146,6 @@ _NODE_VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--loader", "--e
 _NODE_PRELOAD_OPTIONS = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader"})
 _NODE_EVAL_OPTIONS =frozenset({"-e", "--eval", "-p", "--print", "-pe", "-ep"})
 _NODE_NO_CODE_OPTIONS = frozenset({"-v", "--version", "-h", "--help", "-c", "--check"})
-_CHILD_CALL_RE = re.compile(r"\b(?:exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*\(")
 
 _REASONS = {
     "time": "the time left for git ran out",
@@ -278,17 +282,6 @@ def _pwsh_runs_file(args: list[str]) -> bool:
     return any(not arg.startswith("-") and arg.lower().endswith(".ps1") for arg in args)
 
 
-def _starts_process(language: str, code: str) -> bool:
-    """Inline code that starts a process: Python with a call of kind CALL_RUN, JavaScript with a call of
-    `child_process` (the module named and one of its starting functions called)."""
-    if language == _inline_code.PYTHON:
-        program = _inline_code.read_python_program(code)
-        return program is not None and any(call.kind == _inline_code.CALL_RUN for call in program.calls)
-    if language == _inline_code.NODE:
-        return "child_process" in code and bool(_CHILD_CALL_RE.search(code))
-    return False
-
-
 def _py_lists(args: list[str]) -> bool:
     """`py -0`, `py -0p`, `py --list`, `py --list-paths`: the launcher lists interpreters and runs no code (only
     the options in front of a first word that is no option are looked at)."""
@@ -322,8 +315,8 @@ def _wrapped_kind(args: list[str], depth: int) -> Optional[str]:
 
 
 def _call_kind(words: list[str], depth: int = 0) -> Optional[str]:
-    """How one simple command runs code: "script" (a file, a module or a script path), "inline" (inline code that
-    starts a process), "stdin" (a program read from standard input, judged by the caller), else None."""
+    """How one simple command runs code: "script" (a file, a module or a script path), "inline" (inline code:
+    `-c`, `-e`, `-p`, `--eval`, `--print`) or "stdin" (a program read from standard input), else None."""
     if not words:
         return None
     if len(words) >= 3 and words[0].startswith("$") and words[1] == "=":
@@ -341,11 +334,11 @@ def _call_kind(words: list[str], depth: int = 0) -> Optional[str]:
             return None  # the launcher's list of installed interpreters
         if language == _inline_code.NODE and _node_runs_more(args):
             return "script"
-        kind, code = _inline_code.code_source(language, args)
+        kind, _code = _inline_code.code_source(language, args)
         if kind == _inline_code.SOURCE_STDIN:
             return "stdin"
         if kind == _inline_code.SOURCE_CODE:
-            return "inline" if _starts_process(language, code or "") else None
+            return "inline"
         runs = _python_runs_file(args) if language == _inline_code.PYTHON else _node_runs_file(args)
         return "script" if runs else None
     if base in _SHELLS:
@@ -368,26 +361,11 @@ def _selected(payload: dict, tool_name: str, command: str) -> Optional[str]:
         wsl_stripped = _strip_command_prefix(wsl_words)
         if wsl_stripped:
             lists = lists + [wsl_stripped]
-    stdin_calls = 0
     for words in lists:
         kind = _call_kind(list(words))
-        if kind == "stdin":
-            stdin_calls += 1
-        elif kind is not None:
+        if kind is not None:
             return kind
-    if not stdin_calls:
-        return None
-    if powershell:
-        return "stdin"
-    cwd = payload.get("cwd")
-    try:
-        programs, _text = parse.inline_code(cwd if isinstance(cwd, str) and cwd else None)
-    except _inline_code.ReaderFailure:
-        return None  # every check that reads the program refuses such a call before this one runs
-    stdin_programs = [item for item in programs if item[3] == _inline_code.SOURCE_STDIN]
-    if not stdin_programs:
-        return "stdin"
-    return "inline" if any(_starts_process(item[0], item[1]) for item in stdin_programs) else None
+    return None
 
 
 # ---------------------------------------------------------------------------

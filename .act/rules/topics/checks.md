@@ -554,9 +554,12 @@ reports what a worker's script or program changed, because the other checks read
 a program does. A call is watched when a worker runs an interpreter with a script file or a module (`python x.py`,
 `py -3 x.py`, `python -m <module>`, `node x.js`, `node --test`, `bash x.sh`, `pwsh -File x.ps1`; behind `uv run`,
 `poetry run`, `pipenv run`, `pdm run`, `hatch run` or `conda run` the wrapped command counts), a path run directly
-(`./x.sh`, `./gradlew`, `.\x.ps1`, `& .\x.ps1`), or inline code that starts a process (Python `subprocess`/`os.system`,
-Node `child_process`). `python --version`, `python -c "print(1)"`, `py -0p`, `bash -n x.sh`, `source .venv/bin/activate`,
-`git status` and `ls` are not watched and cost nothing. Before such a call it
+(`./x.sh`, `./gradlew`, `.\x.ps1`, `& .\x.ps1`), or Python or Node with inline code (`-c`, `-e`, `-p`, `--eval`,
+`--print`) or a program from standard input (`python -`, `python <<EOF`, `cat x.py | python`), whatever the code does;
+`env`, `timeout` and the wrappers above follow the command they wrap. `python --version`, `python -V`, `py -0p`,
+`bash -n x.sh`, `source .venv/bin/activate`, a heredoc to a program that is no interpreter (`cat <<EOF > f`), `bash -c`,
+`sh -c`, `pwsh -Command` (their text is read as commands of its own), `ruby`, `perl`, `php`, `git status` and `ls` are
+not watched and cost nothing. Before such a call it
 takes a snapshot of the project's repository and of the repositories named by the worker's `Write scope:` outside the
 project (at most 3): HEAD, every ref, and the changed paths with size and modification time
 (`.act-local/worker-run-watch/`). After the call, a failed one too, it compares, and the worker gets a note headed
@@ -964,9 +967,17 @@ and two patterns overlap when some path can match both, compared as the matching
 crosses `/`, `?` is one character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and
 `src/lib/beta*` do not overlap, `src/lib/**` and `src/lib/beta*` do.
 
-A finished worker, a worker the orchestrator stops with `TaskStop`, and a failed start free their scope at
-once; a worker that crashed without any stop does so after three hours. The refusal names `TaskStop` as the
-way out. The entry under `.act-local/worker-scopes/` stays after a stop, marked as ended, so that a worker
+A finished worker, a worker the orchestrator stops with `TaskStop`, a failed start and a start that auto mode
+refused (hook event `PermissionDenied`) free their scope at once; a worker that crashed without any stop does so
+after three hours. A worker that ran in the foreground is freed when its `Agent`/`Task` call returns, but only if
+its `meta.json` (in the `subagents/` folder of the session that started it, found through the transcript path
+the entry stores) names this call's `toolUseId`, has `requestShape` exactly `foreground` and `finished` exactly
+`true`; a background worker (the call returns at its start), a missing or unreadable `meta.json`, a missing
+`finished`, an entry without a transcript path or an empty response keep the entry as before. At most 100 `meta.json`
+files, the newest first, are read. A start the owner declined in a dialog has no event and stays until the
+fallback. The refusal names `TaskStop` as the way out, and for a worker that already finished or never started
+the fallback (three hours; in a later session once the transcript has been quiet for 15 minutes) or the owner
+deleting its entry file under `.act-local/worker-scopes/`. The entry under `.act-local/worker-scopes/` stays after a stop, marked as ended, so that a worker
 continued with a message (`SendMessage`) is bound to its own scope again: its restart clears the mark, and
 it counts as running once more. A call that cannot be bound to an entry (no `meta.json` of the agent, no
 entry under its `toolUseId`) is refused as before while a restricted scope is registered for a running
@@ -985,7 +996,11 @@ A start that names a `Write scope:` or `Tests:` line while the scope entry may n
 unenforced: `worker-write-scope` and `worker-scope-overlap` refuse that start in `block` mode and give one note line
 in `warn` mode. The text names the reason (`.act-local is a link or junction`, `… cannot be examined`, `… resolves
 outside the project`) and the fix: make `.act-local` a plain folder inside the project, or switch the row off for one
-run.
+run. The same holds when the entry of any start (`unrestricted` and `none` included, because the overlap check needs
+the entry of every start) cannot be written for another reason (a folder or a locked file where the entry belongs, a
+full disk): the start is refused once with `cannot be recorded` and the reason in `block` mode, `warn` mode gives the
+note and goes on, and when both checks fail in one run the note is given once. A refused start leaves no entry behind.
+So every start is refused when its entry cannot be written, an unrestricted one behind a linked `.act-local` included.
 
 Limit: the restart of a continued worker is not checked against the scopes of the workers started
 meanwhile, so the orchestrator keeps those apart itself.

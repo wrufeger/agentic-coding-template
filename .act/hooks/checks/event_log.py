@@ -245,6 +245,17 @@ def observe(event: str, payload: dict) -> None:
         log.write_line(cfg, "ERROR", label, "error", f"{tool_name} failed \u00b7 {error}")
         return
 
+    if event == "PermissionDenied":
+        # Auto mode refused the call (not a dialog the owner declined, not a hook or a deny rule: those have no
+        # event). A refusal is logged like a check's block (R-safe-block), at WARN.
+        label = _resolve_label(cfg, payload, session_id, agent_id, now)
+        tool_input = payload.get("tool_input")
+        arg = _short_arg_for_tool(str(payload.get("tool_name", "")), tool_input if isinstance(tool_input, dict) else {})
+        reason = _first_str(payload, ("reason", "message")) or ""
+        log.write_line(cfg, "WARN", label, "denied", f"auto mode: {payload.get('tool_name', '')} {arg}"
+                       + (f" · {reason}" if reason else ""))
+        return
+
     if event == "Notification":
         # Confirmed by a live capture (Claude Code 2.1.319, 2026-11-07): a permission prompt
         # sends `notification_type: "permission_prompt"` and `message: "Claude needs your

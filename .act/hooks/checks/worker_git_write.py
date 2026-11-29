@@ -738,7 +738,8 @@ def _is_outside_root(path: Optional[Path], root: Path) -> bool:
     inside, as always. One that is not is compared once more with both sides through `actlib.plain_real_path`, so
     the Windows extended prefix `realpath` may keep on one of them never makes a folder inside the project look
     outside (which would grant the exemption); a `..` the prefix kept is collapsed, and a folder on another drive
-    stays outside. An unresolved folder (None) never grants the exemption."""
+    stays outside. An unresolved folder (None), or one whose real path cannot be read (`OSError`), never grants the
+    exemption."""
     if path is None:
         return False
     try:
@@ -746,8 +747,13 @@ def _is_outside_root(path: Optional[Path], root: Path) -> bool:
         return False
     except ValueError:
         pass
-    real_root = os.path.normcase(os.path.normpath(actlib.plain_real_path(root)))
-    real = os.path.normcase(os.path.normpath(actlib.plain_real_path(path)))
+    except OSError:  # a root that cannot be resolved grants no exemption
+        return False
+    try:
+        real_root = os.path.normcase(os.path.normpath(actlib.plain_real_path(root)))
+        real = os.path.normcase(os.path.normpath(actlib.plain_real_path(path)))
+    except OSError:  # a path that cannot be resolved grants no exemption
+        return False
     try:
         return os.path.commonpath([real_root, real]) != real_root
     except ValueError:  # another drive

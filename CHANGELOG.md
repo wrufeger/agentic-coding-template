@@ -24,8 +24,10 @@ false alarms and a truer `update.py --plan`.
 ### Upgrading
 - Using `act-teach` or `act-slides`: run `/act-packages add teach` after the update; an unedited copy of the two
   skills goes with the update, an edited one stays.
+- The update adds a `PermissionDenied` hook entry to `.claude/settings.json`; start a new session so Claude Code reads it.
 - Had `teach-lessons: docs`: the update removes the row from `docs/ai/config.md` and names the value; after
   `/act-packages add teach` run `python .act/scripts/packages.py settings teach teach-lessons=docs`.
+- Every worker start is refused when its scope entry cannot be written, an unrestricted one behind a linked `.act-local` too.
 
 ### Added
 - The update offers the package `teach` to a project that used the teaching skills (`.act-local/learn/`,
@@ -35,6 +37,10 @@ false alarms and a truer `update.py --plan`.
   changed or running twice.
 
 ### Changed
+- The refusal of an overlapping worker start also names a worker that already finished or never started: the fallback
+  frees it after three hours (15 minutes of a quiet transcript in a later session), or the owner deletes its entry file.
+- `worker-run-watch` now also watches every Python and Node call with inline code (`-c`, `-e`, `-p`) or a program from
+  standard input (`python -`, a heredoc, a pipe), not only those that start a process; `R-role-worker` says so.
 - The setting `teach-lessons` (`local` | `docs`, default `local`) moved into the package `teach`, which asks for it at
   install; the template's `act-audit-docs` no longer mentions it, the package adds that part.
 - Migration `013-teach-lessons-row` removes the row `teach-lessons` and its paragraph from `docs/ai/config.md` (a
@@ -53,6 +59,8 @@ false alarms and a truer `update.py --plan`.
   from `.act-local/cache.json` into `.act-lock.json`, so a fresh clone renews a stale bridge; migration `014` moves them.
 
 ### Fixed
+- With `\\?\` on one real path only, `unit_copies`, `rules.py`, `board_refresh` and `security_scan` no longer judge a
+  path inside the project as outside; `worker-git-write` grants no exemption when a real path cannot be read.
 - When a migration fails after it changed files, the update names those paths and keeps them in
   `.act-local/migration-<id>-paths.json`; the next update commits them with the migration, and a path a migration
   forgot to return is committed too.
@@ -73,6 +81,11 @@ false alarms and a truer `update.py --plan`.
   lists a repository twice, and an absolute `Write scope:` pattern inside the project is no longer refused.
 - The refusal of a `Write scope:` or `Tests:` start whose scope cannot be recorded now names the reason (for example
   `.act-local is a link or junction`) and says to make `.act-local` a plain folder inside the project.
+- `worker-scope-overlap` frees the entry of a worker that ran in the foreground when its call returns (its `meta.json`
+  says `foreground` and `finished`); a finished `web-fetch` no longer blocks every start for three hours.
+- `worker-scope-overlap` drops the entry of a start that auto mode refused (new hook event `PermissionDenied`).
+- A start whose entry cannot be written (any scope, not only a link) is refused with `cannot be recorded` and the reason;
+  in `warn` mode it is one note. Before, the worker ran unbound and unseen by the overlap check.
 - The PowerShell readers no longer read the directory behind git's `-C` as a nested `-c` command
   text, so `git -C "<text>" status` is no longer refused for that text.
 

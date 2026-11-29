@@ -95,8 +95,9 @@ __all__ = [
     "_strip_backticks", "_split_glob_prefix", "_root_relative_pattern", "_external_directories",
     "_external_pattern", "_scope_pattern", "_parse_write_scope", "_parse_pattern_list", "_parse_tests_scope", "_assignment_scope", "_worker_scopes_dir",
     "_worker_scope_file", "_read_json_object", "_entry_is_fresh", "_scope_file_is_prunable",
-    "_prune_worker_scope_files", "_store_worker_scope_entry", "_entry_has_ended",
-    "_record_worker_scope", "_unrecordable_scope_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
+    "_prune_worker_scope_files", "_store_worker_scope_entry", "_store_worker_scope_entry_problem", "_entry_has_ended",
+    "_record_worker_scope", "_record_worker_scope_problem", "_refuse_unrecorded_start", "_UNRECORDED_TOLD",
+    "_unrecordable_scope_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
     "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope",
     "_WORKFLOW_TASK_RE", "_WORKFLOW_SCAN_LINES", "_record_content", "_workflow_task_text",
     "_agent_assignment_text",
@@ -476,14 +477,28 @@ def _prune_worker_scope_files(dir_path: Path, skip: Path) -> None:
                 pass
 
 
+def _write_failure_text(exc: Exception) -> str:
+    """One short reason for a failed entry write: the exception's class and, when it has one, the system's own
+    words (never a path or a value)."""
+    detail = getattr(exc, "strerror", None)
+    return f"the entry could not be written ({type(exc).__name__}{': ' + detail if isinstance(detail, str) and detail else ''})"
+
+
 def _store_worker_scope_entry(path: Path, entry: dict) -> bool:
+    """True if _store_worker_scope_entry_problem wrote the entry, False if it could not be written."""
+    return not _store_worker_scope_entry_problem(path, entry)
+
+
+def _store_worker_scope_entry_problem(path: Path, entry: dict) -> str:
     """Write one worker-scopes entry to `path`, via a temp file plus os.replace in the same directory, so a
     concurrent reader never observes a partially written file -- os.replace is an atomic rename on both POSIX
-    and Windows. False if it could not be written (the temp file is removed again), or if `.act-local` leads out
-    of the project (actlib.local_write_ok): nothing is written through a link."""
+    and Windows. "" when it was written. Else one short reason: it could not be written (the temp file is removed
+    again), or `.act-local` leads out of the project (actlib.local_write_problem names the link): nothing is
+    written through a link."""
     try:
-        if not actlib.local_write_ok(actlib.repo_root(), path):
-            return False
+        problem = actlib.local_write_problem(actlib.repo_root(), path)
+        if problem:
+            return problem
         path.parent.mkdir(parents=True, exist_ok=True)
         # suffix ".tmp", not ".json": _prune_worker_scope_files globs "*.json", and a temp file
         # that matched that pattern was briefly visible (between creation and the os.replace
@@ -491,19 +506,19 @@ def _store_worker_scope_entry(path: Path, entry: dict) -> bool:
         # replace runs, dropping this write silently (2026-09-23 review, t26_race.py: 8 parallel
         # starts sometimes wrote as few as 4 of 8 files under the old ".json"-suffixed temp name).
         fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", suffix=".tmp", dir=str(path.parent))
-    except (OSError, RuntimeError):
-        return False
+    except (OSError, RuntimeError) as exc:
+        return _write_failure_text(exc)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, indent=2, ensure_ascii=False) + "\n")
         actlib.replace_file(tmp_name, path)
-    except OSError:
+    except OSError as exc:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
-        return False
-    return True
+        return _write_failure_text(exc)
+    return ""
 
 
 def _entry_has_ended(entry: dict) -> bool:
@@ -512,22 +527,62 @@ def _entry_has_ended(entry: dict) -> bool:
     return bool(entry.get("ended"))
 
 
-def _record_worker_scope(root: Path, tool_use_id: str, scope: dict) -> None:
+def _record_worker_scope_problem(root: Path, tool_use_id: str, scope: dict) -> str:
     """Record one Agent/Task start's write scope in its own file (see _worker_scope_file), so a
     worker's later call can look it up via its meta.json's "toolUseId" (_scope_via_meta). Always
     called — even for "unrestricted" — so _recent_restricted_scope_registered can tell "a start was
     registered here and named no restriction" from "nothing has run against this check yet" (see
-    that function and check_worker_write_scope's fail-closed fallback). Best-effort: a failed write
-    here only weakens that fallback, it never blocks the orchestrator's own call.
+    that function and check_worker_write_scope's fail-closed fallback), and because the overlap check
+    needs the entry of every start. "" when the entry stands (an id that is not a safe filename is never
+    recorded and is no error), else the reason it could not be written: the caller refuses the start then
+    (_refuse_unrecorded_start), since a worker without an entry is bound to no scope and unseen by the overlap
+    check.
 
-    Written by _store_worker_scope_entry (atomic, see there)."""
+    Written by _store_worker_scope_entry_problem (atomic, see there)."""
     path = _worker_scope_file(root, tool_use_id)
     if path is None:
-        return  # unsafe id -- never recorded, not an error
+        return ""  # unsafe id -- never recorded, not an error
     entry = dict(scope)
     entry["ts"] = datetime.now(timezone.utc).isoformat()
-    if _store_worker_scope_entry(path, entry):
+    problem = _store_worker_scope_entry_problem(path, entry)
+    if not problem:
         _prune_worker_scope_files(path.parent, skip=path)
+    return problem
+
+
+def _record_worker_scope(root: Path, tool_use_id: str, scope: dict) -> bool:
+    """True if the entry of this start stands (_record_worker_scope_problem), False if it could not be written."""
+    return not _record_worker_scope_problem(root, tool_use_id, scope)
+
+
+# Starts this process has already told the human cannot be recorded: the write-scope check and the overlap check
+# each record the entry within one hook run and must not say it twice.
+_UNRECORDED_TOLD: set[str] = set()
+
+
+def _refuse_unrecorded_start(mode: str, row: str, tool_use_id: str, problem: str) -> int:
+    """What a check does when the entry of a start could not be written, in every kind of scope (the overlap
+    check needs an entry for every start): `block` prints the message on stderr and returns 2, `warn` prints it
+    once per start and process and returns 0 (the start goes on). `row` is the switch of the calling check."""
+    first = tool_use_id not in _UNRECORDED_TOLD
+    _UNRECORDED_TOLD.add(tool_use_id)
+    consequence = (
+        "the start is refused" if mode == "block"
+        else "the start goes ahead without an entry: the worker is bound to no scope and the overlap check does "
+        "not see it"
+    )
+    message = (
+        f"[act] the entry of this worker start cannot be recorded: {problem} -- the write-scope and overlap "
+        f"checks need one for every start, so {consequence}. Make `.act-local/worker-scopes/` a plain, writable "
+        "folder inside the project, or switch the row off for one run (`worker-write-scope`, "
+        "`worker-scope-overlap` in docs/ai/config.md § Checks)."
+    )
+    if mode == "block":
+        print(message, file=sys.stderr)
+        return 2
+    if first:
+        print(message)
+    return 0
 
 
 def _unrecordable_scope_message(root: Path, tool_use_id: str, scope: dict) -> Optional[str]:
@@ -1189,7 +1244,10 @@ def check_worker_write_scope(payload: dict) -> int:
                         print(unrecordable, file=sys.stderr)
                         return 2
                     print(unrecordable)
-                _record_worker_scope(root, tool_use_id, scope)
+                    _UNRECORDED_TOLD.add(tool_use_id)  # said once: the refusal below stays silent in warn mode
+                problem = _record_worker_scope_problem(root, tool_use_id, scope)
+                if problem:
+                    return _refuse_unrecorded_start(mode, "worker-write-scope", tool_use_id, problem)
         return 0
 
     write_targets: list[tuple[str, Optional[str]]] = []

@@ -97,12 +97,13 @@ def _targets_own_project(target: Path, root: Path) -> bool:
     """True when `target` lies inside `root` with no repository of its own (a `.git` entry) in
     between -- the git call then acts on this project's repository."""
     try:
-        current = target.resolve()
-        current.relative_to(root)
+        current = Path(actlib.plain_real_path(target))
+        real_root = Path(actlib.plain_real_path(root))
+        current.relative_to(real_root)
     except (OSError, ValueError):
         return False
     for candidate in (current, *current.parents):
-        if candidate == root:
+        if candidate == real_root:
             return True
         if (candidate / ".git").exists():
             return False

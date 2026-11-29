@@ -104,9 +104,10 @@ the path; before such a call read what `cd-git` allows in `.act/rules/topics/che
 only in a repository of its own under the throwaway folder: the probe (a script; a worker's own `git init`
 inside the project is refused) runs `git init` there first with `GIT_CEILING_DIRECTORIES` set to that
 folder, and stops unless `git rev-parse --show-toplevel` names that folder. A script, interpreter or program
-the worker starts writes only where the worker may write itself; after such a call `worker-run-watch`
-reports a commit, a ref change or a file outside every running worker's scope, and the worker names that in
-its result instead of undoing it. Tests and probes run only when the assignment has a `Tests:` line, and in
+the worker starts writes only where the worker may write itself; after a call of a script file, a module, Python or
+Node with inline code (`-c`, `-e`) or a program from standard input, or a script run by path, `worker-run-watch`
+reports a commit, a ref change or a file outside every running worker's scope, and the worker names that in its
+result instead of undoing it. Tests and probes run only when the assignment has a `Tests:` line, and in
 the tree it names. A probe the worker writes for the assignment that reads and runs
 only its own throwaway material needs no `Tests:` line; running or importing the project's code, or the
 project's tests or probes, also in a copy, needs one naming that tree. A file outside the assignment's
