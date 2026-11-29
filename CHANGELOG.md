@@ -57,8 +57,18 @@ false alarms and a truer `update.py --plan`.
   shutil.rmtree(r'<literal path>')"`, or file by file.
 - The hashes of generated files (`CLAUDE.md`, `AGENTS.md`, `docs/ai/local/rules.md`, `.github/hooks/act.json`) moved
   from `.act-local/cache.json` into `.act-lock.json`, so a fresh clone renews a stale bridge; migration `014` moves them.
+- The refusal of a Bash or PowerShell call by `git-discard`, `commit-pathspec`, `worker-git-write`,
+  `git-metadata-guard`, `recursive-delete`, `template-write-guard` and `worker-write-scope` ends with: nothing of the
+  call ran, also not the steps around.
+- The refusals of `worker-git-write` and `worker-write-scope` end with a way out for a worker: name the git step, or
+  the file and the change, in the result (read-only: return it); `worker-git-write` also points to the list of refused
+  forms.
+- The `write_scope` sentence for a read-only assignment (`Write scope: none`) now also names a redirect, `tee` and
+  inline interpreter code as writing; `R-role-worker` points to the full list of refused git forms in `checks.md`.
 
 ### Fixed
+- The doctor question on repeated `worker_git_write` blocks no longer assumes a template role file carries the
+  sentence: it offers to adopt the sentence unless a file the worker reads already carries it, then a report.
 - With `\\?\` on one real path only, `unit_copies`, `rules.py`, `board_refresh` and `security_scan` no longer judge a
   path inside the project as outside; `worker-git-write` grants no exemption when a real path cannot be read.
 - When a migration fails after it changed files, the update names those paths and keeps them in
@@ -88,6 +98,8 @@ false alarms and a truer `update.py --plan`.
   in `warn` mode it is one note. Before, the worker ran unbound and unseen by the overlap check.
 - The PowerShell readers no longer read the directory behind git's `-C` as a nested `-c` command
   text, so `git -C "<text>" status` is no longer refused for that text.
+- `template-write-guard`: a target that names `.act-local` in an unknown folder (a loop variable) now asks to show the
+  place instead of the text about moving or removing `.act-local`; the refusal itself is unchanged.
 
 ### Security
 - The git checks read a PowerShell variable assignment in every form (`$r=git commit`, `$x.y =`, `$a, $b =`, `??=`); the

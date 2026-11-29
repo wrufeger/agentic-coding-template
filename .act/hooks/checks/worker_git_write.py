@@ -123,7 +123,7 @@ import actlib
 
 from .command_parse import Parse, parse_for
 from .command_words import _strip_command_prefix
-from .common import _check_mode, _is_worker, _shell_command
+from .common import with_nothing_ran, _check_mode, _is_worker, _shell_command
 from .shell_targets import (
     _GIT_GLOBAL_VALUE_FLAGS,
     _command_name,
@@ -1078,6 +1078,13 @@ def _target_enters_project(
     return False
 
 
+# The end of the block text (the warn text, where the call runs, has none): the way out and the full list.
+_WORKER_WAY_OUT = (
+    "; name the git step in your result, the orchestrator runs it (refused forms: "
+    ".act/rules/topics/checks.md § R-role-worker)."
+)
+
+
 def _worker_git_write_message(subcommand: str, target_in_project: bool = False) -> str:
     form = (_TARGET_IN_PROJECT_TEXT if target_in_project else _WRITE_FORM_TEXT).get(subcommand)
     return (
@@ -1155,6 +1162,6 @@ def check_worker_git_write(payload: dict) -> int:
         if mode == "warn":
             print(message)
             return 0
-        print(message, file=sys.stderr)
+        print(with_nothing_ran(message + _WORKER_WAY_OUT), file=sys.stderr)
         return 2
     return 0

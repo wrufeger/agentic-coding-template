@@ -49,7 +49,7 @@ import sys
 import actlib
 
 from .command_parse import parse_for
-from .common import _check_mode, _shell_command
+from .common import with_nothing_ran, _check_mode, _shell_command
 from .worker_git_write import _parse_git_invocation
 
 __all__ = [
@@ -119,6 +119,6 @@ def check_commit_pathspec(payload: dict) -> int:
         if mode == "warn":
             print(message)
             return 0
-        print(message, file=sys.stderr)
+        print(with_nothing_ran(message), file=sys.stderr)
         return 2
     return 0

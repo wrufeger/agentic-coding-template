@@ -146,7 +146,7 @@ import actlib
 
 from . import inline_code as _inline_code
 from .command_parse import Parse, parse_for
-from .common import MAX_NESTING, _TOOL_PATH_FIELDS, _check_mode, _is_worker
+from .common import MAX_NESTING, _SHELL_TOOL_NAMES, _TOOL_PATH_FIELDS, _check_mode, _is_worker, with_nothing_ran
 from .git_discard import _resolve_cwd_after_leading_cd, _resolve_target_dir
 from .shell_targets import _GIT_WRITES_TEMPLATE_GUARD, _is_dynamic_target, _resolve_path
 from .worker_git_write import _parse_git_invocation
@@ -1694,5 +1694,7 @@ def check_git_metadata_guard(payload: dict) -> int:
     if mode == "warn":
         print(message)
         return 0
+    if payload.get("tool_name") in _SHELL_TOOL_NAMES:
+        message = with_nothing_ran(message)
     print(message, file=sys.stderr)
     return 2

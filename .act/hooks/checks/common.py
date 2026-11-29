@@ -26,7 +26,7 @@ __all__ = [
     "_HARNESS_MESSAGE_PREFIXES", "_is_harness_message",
     "_load_pending_notes", "_queue_pending_note", "_pop_pending_notes", "_hook_deadline", "_HOOK_BUDGET",
     "MAX_NESTING", "_unplaced_target", "_is_unplaced_target", "_unplaced_reason",
-    "_time_limit_refusal", "_time_limit_note", "_observer_note", "_take_observer_notes",
+    "NOTHING_RAN", "with_nothing_ran", "_time_limit_refusal", "_time_limit_note", "_observer_note", "_take_observer_notes",
 ]
 
 
@@ -308,6 +308,15 @@ _LEFTOVER_SUFFIXES = (".json", ".lock", ".tmp", ".stale")
 
 # Cap, seconds after dispatch.py's own start (payload["_act_hook_started"]): the harness ends a hook after 10 s.
 _HOOK_BUDGET = 8.0
+
+
+# The last sentence of a block text (exit 2) of a Bash or PowerShell call: a refused call is refused as a whole.
+NOTHING_RAN = "Nothing of this call ran, not the steps before or after the refused one either."
+
+
+def with_nothing_ran(message: str) -> str:
+    """The block text of a Bash or PowerShell call: the message, closed with a full stop, then NOTHING_RAN."""
+    return f"{message.rstrip().rstrip('.')}. {NOTHING_RAN}"
 
 
 def _time_limit_refusal(check: str, seconds: float, *keys: str) -> str:

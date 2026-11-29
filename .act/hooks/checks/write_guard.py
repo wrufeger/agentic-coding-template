@@ -25,7 +25,7 @@ import actlib
 
 from .command_parse import Parse, parse_for
 from .inline_code import WHOLE_FOLDER, mentions_interpreter
-from .common import _TOOL_PATH_FIELDS, _check_mode, _note_refusal_class
+from .common import _SHELL_TOOL_NAMES, _TOOL_PATH_FIELDS, _check_mode, _note_refusal_class, with_nothing_ran
 from .common import _is_unplaced_target, _unplaced_reason
 from .list_feeds import FIND_HIT, Binding, ShellFacts, find_hits, git_list_invocation, lists_files, ps_fed_writes
 from .list_feeds import shell_facts
@@ -38,7 +38,8 @@ from .worker_git_write import _parse_git_invocation
 
 __all__ = [
     "_PROTECTED_PATH_RE", "_names_protected_path", "_WRITE_GUARD_MESSAGE", "_UNKNOWN_FOLDER_MESSAGE",
-    "_PACKAGES_MESSAGE", "_UNKNOWN_PACKAGES_MESSAGE", "_LOCAL_MESSAGE", "_is_under_packages", "_is_local_itself",
+    "_PACKAGES_MESSAGE", "_UNKNOWN_PACKAGES_MESSAGE", "_LOCAL_MESSAGE", "_UNKNOWN_LOCAL_MESSAGE",
+    "_is_under_packages", "_is_local_itself",
     "_bash_targets_protected_path", "_powershell_targets_protected_path", "_unplaced_message",
     "_targets_protected_path", "_is_under_project_act",
     "_resolve_against", "_guard_root", "check_write_guard",
@@ -545,7 +546,7 @@ def _bash_targets_protected_path(
     targets = list(parse.bash_write_targets(base_cwd, _GIT_WRITES_TEMPLATE_GUARD))
     for raw, base in targets:
         message = _judge_target(raw, base, root, command, facts)
-        if message is not None and message.startswith(_LOCAL_MESSAGE) and _local_destination_only(
+        if message is not None and message.startswith((_LOCAL_MESSAGE, _UNKNOWN_LOCAL_MESSAGE)) and _local_destination_only(
                 raw, base, command, parse):
             continue  # a copy INTO `.act-local` is no write to `.act-local` as a whole
         if message is not None:
@@ -553,7 +554,8 @@ def _bash_targets_protected_path(
                 # the scanner also yields this target with no known folder (after `cd $VAR`, `pushd`, in a
                 # subshell): the folder is not known, so say that; the verdict stays
                 for known, unknown in ((_WRITE_GUARD_MESSAGE, _UNKNOWN_FOLDER_MESSAGE),
-                                       (_PACKAGES_MESSAGE, _UNKNOWN_PACKAGES_MESSAGE)):
+                                       (_PACKAGES_MESSAGE, _UNKNOWN_PACKAGES_MESSAGE),
+                                       (_LOCAL_MESSAGE, _UNKNOWN_LOCAL_MESSAGE)):
                     if message.startswith(known):
                         message = unknown + message[len(known):]
                         break
@@ -870,9 +872,16 @@ _LOCAL_MESSAGE = (
     "folder below it, such as .act-local/tmp/<task>/); the packages change through "
     "`python .act/scripts/packages.py` (fetch, add, remove)."
 )
+_UNKNOWN_LOCAL_MESSAGE = (
+    "[act] write-guard refused -- the target names .act-local but its folder is not known (a variable, a "
+    "substitution, or a relative path after cd to a variable), so it may be this project's own .act-local, which "
+    "is refused as a whole. A throwaway copy under .act-local/tmp/ passes once you show the place: write the "
+    "path out, or set the variable once to a literal before its first use, and cd only to a folder written out."
+)
 # What a refusal of this check can be: the `message in (...)` and `startswith` tests read this one list.
 _PATH_MESSAGES = (
-    _WRITE_GUARD_MESSAGE, _UNKNOWN_FOLDER_MESSAGE, _PACKAGES_MESSAGE, _UNKNOWN_PACKAGES_MESSAGE, _LOCAL_MESSAGE)
+    _WRITE_GUARD_MESSAGE, _UNKNOWN_FOLDER_MESSAGE, _PACKAGES_MESSAGE, _UNKNOWN_PACKAGES_MESSAGE, _LOCAL_MESSAGE,
+    _UNKNOWN_LOCAL_MESSAGE)
 
 
 def _packages_only(text: str) -> bool:
@@ -895,7 +904,7 @@ def _text_message(text: str) -> str:
 def _unknown_message(text: str) -> str:
     """The refusal for a target `text` that names a protected path whose folder is not known."""
     if _local_only(text):
-        return _LOCAL_MESSAGE
+        return _UNKNOWN_LOCAL_MESSAGE
     return _UNKNOWN_PACKAGES_MESSAGE if _packages_only(text) else _UNKNOWN_FOLDER_MESSAGE
 
 
@@ -1359,5 +1368,7 @@ def check_write_guard(payload: dict) -> int:
         return 0
 
     _note_refusal_class("protected-path")
+    if tool_name in _SHELL_TOOL_NAMES:
+        message = with_nothing_ran(message)
     print(message, file=sys.stderr)
     return 2

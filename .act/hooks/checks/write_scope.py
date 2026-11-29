@@ -80,7 +80,10 @@ import actlib
 from . import inline_code as _inline_code
 from .brace_expand import literal_brace_variants
 from .command_parse import parse_for
-from .common import _TOOL_PATH_FIELDS, _WORKER_TOOL_NAMES, _check_mode, _is_unplaced_target, _note_refusal_class
+from .common import (
+    _SHELL_TOOL_NAMES, _TOOL_PATH_FIELDS, _WORKER_TOOL_NAMES, _check_mode, _is_unplaced_target,
+    _note_refusal_class, with_nothing_ran,
+)
 from .shell_targets import (
     _GIT_WRITES_WORKER_SCOPE,
     _Word,
@@ -980,6 +983,15 @@ def _write_scope_message(target: str, scope: dict, hint: str = "") -> str:
     return f"{message} -- {hint}" if hint else message
 
 
+def _block_text(message: str, tool_name: str, scope: Optional[dict] = None) -> str:
+    """The text of a refusal that denies the call: the way out (a refusal of a write against the scope) and, for a
+    shell call, that nothing of the call ran. A warning, where the call runs, has neither."""
+    if scope is not None:
+        message += ("; return the content or the change in your result" if scope.get("mode") == "none"
+                    else "; name the file and the change it needs in your result")
+    return with_nothing_ran(message) if tool_name in _SHELL_TOOL_NAMES else message
+
+
 def _names_throwaway_place(
     raw: str, base: Optional[str], root: Path, scratchpad_dir: object = None, literal_brace: bool = False
 ) -> bool:
@@ -1311,7 +1323,7 @@ def check_worker_write_scope(payload: dict) -> int:
             if mode == "warn":
                 print(message)
                 return 0
-            print(message, file=sys.stderr)
+            print(_block_text(message, tool_name), file=sys.stderr)
             return 2
     if not write_targets and not inline_targets:
         return 0  # nothing this check reads as a write
@@ -1326,7 +1338,7 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("scope-unbound")
-        print(message, file=sys.stderr)
+        print(_block_text(message, tool_name), file=sys.stderr)
         return 2
 
     if scope.get("mode") == "error":
@@ -1339,7 +1351,7 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("scope-unbound")
-        print(message, file=sys.stderr)
+        print(_block_text(message, tool_name), file=sys.stderr)
         return 2
 
     scratchpad_dir = payload.get("scratchpad_dir")
@@ -1389,7 +1401,7 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("read-only-scope" if scope.get("mode") == "none" else "outside-scope")
-        print(message, file=sys.stderr)
+        print(_block_text(message, tool_name, scope), file=sys.stderr)
         return 2
     for raw_path, base, language in inline_targets:
         if not _inline_target_offends(raw_path, base, root, scope):
@@ -1402,6 +1414,6 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("read-only-scope" if scope.get("mode") == "none" else "inline-code")
-        print(message, file=sys.stderr)
+        print(_block_text(message, tool_name, scope), file=sys.stderr)
         return 2
     return 0

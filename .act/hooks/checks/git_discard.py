@@ -63,7 +63,7 @@ from typing import Callable, Iterator, Optional
 import actlib
 
 from .command_parse import Parse, parse_for
-from .common import _check_mode, _shell_command, _time_limit_refusal
+from .common import with_nothing_ran, _check_mode, _shell_command, _time_limit_refusal
 from .shell_targets import _command_name, _to_native_path
 from .worker_git_write import (
     _branch_lists_only,
@@ -770,14 +770,14 @@ def check_git_discard(payload: dict) -> int:
     try:
         for row, message in _refusals(payload, shell[1], modes):
             if _mode_of(row, modes) == "block":
-                print(message, file=sys.stderr)
+                print(with_nothing_ran(message), file=sys.stderr)
                 return 2
             warnings.append(message)
     except Exception as error:  # a check that fails must not let the command through
         # the class only: the text of the exception may hold part of the command
         message = _ERROR_MESSAGE.format(error=type(error).__name__)
         if _mode_of(None, modes) == "block":
-            print(message, file=sys.stderr)
+            print(with_nothing_ran(message), file=sys.stderr)
             return 2
         warnings.append(message)
     for message in warnings:

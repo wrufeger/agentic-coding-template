@@ -2835,12 +2835,6 @@ _REFUSAL_WINDOW_DAYS = 7
 _REFUSAL_THRESHOLD = 3
 _REFUSAL_MEMORY_FILE = Path(".act-local") / "refusal-proposals.json"
 _WORKER_LINE_RE = re.compile(r"^- `([a-z_]+)`(?: \(`([a-z-]+)`\))?: (.+)$")
-# Checks whose sentence the template's own role files already carry, with the roles whose files say it: a
-# refusal question about one of them for such a role recommends a report to the template instead of a local copy
-# of the sentence (the role file says it already; a project line would only repeat it).
-_ROLE_FILE_COVERED: dict[str, frozenset[str]] = {
-    "worker_git_write": frozenset({"builder", "builder-high", "test-writer"}),
-}
 
 
 def _worker_lines(root: Path) -> dict[str, str]:
@@ -3000,9 +2994,9 @@ def _refusal_sentence(check: str, classes: dict[str, int], lines: dict[str, str]
 def _new_refusal_proposals(root: Path) -> list[RefusalProposal]:
     """One proposal for each check that refused workers at least _REFUSAL_THRESHOLD times in the window and has no
     open question and none filed within the window. The main session's refusals are not counted: they are the
-    human's own work. When the sentence the question would propose is carried already (_carrying_files) and the top
-    role is not one the template's own role files cover (_ROLE_FILE_COVERED), only the blocks after the carrying
-    file's last change count -- from the day after it -- and the proposal stays only if they reach the threshold."""
+    human's own work. When the sentence the question would propose is carried already (_carrying_files), only the
+    blocks after the carrying file's last change count -- from the day after it -- and the proposal stays only if
+    they reach the threshold."""
     try:
         import usage
         counts = usage.refusal_counts(root, _REFUSAL_WINDOW_DAYS)
@@ -3023,10 +3017,7 @@ def _new_refusal_proposals(root: Path) -> list[RefusalProposal]:
         except ValueError:
             pass
         sentence = _refusal_sentence(check, class_counts.get(check) or {}, lines)
-        top = sorted(workers.items(), key=lambda item: (-item[1], item[0]))[0][0]
-        carried: dict[str, list[Path]] = {}
-        if top not in _ROLE_FILE_COVERED.get(check, frozenset()):
-            carried = _carrying_files(root, sentence, sorted(workers))
+        carried = _carrying_files(root, sentence, sorted(workers))
         if carried:
             by_day = _refusals_by_day(root, check)
             counted: dict[str, int] = {}
@@ -3051,11 +3042,10 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
                           classes: dict[str, int] | None = None, feedback_local: bool = False,
                           carried: dict[str, list[str]] | None = None) -> tuple[str, str]:
     """(title, body) of the question for a check that refused workers often. The first option, the
-    recommended one, adopts `line`; no option changes the check. For a check whose sentence the template's own role
-    files carry (_ROLE_FILE_COVERED) and a top role among those, the recommended option is a report to the template
-    instead (a backlog entry here with `feedback: local`), and adopting the line becomes the second. `carried`
-    (role -> the files that carry `line` already, from _carrying_files) gives the same form when the top role is
-    in it; the text then names those files, and `workers` holds only the blocks counted after their last change."""
+    recommended one, adopts `line`; no option changes the check. `carried` (role -> the files that carry `line`
+    already, from _carrying_files) gives another form when the top role is in it: the recommended option is a report
+    to the template instead (a backlog entry here with `feedback: local`), adopting the line becomes the second, and
+    the text names those files; `workers` then holds only the blocks counted after their last change."""
     def loc(en: str, de: str) -> str:
         return actlib.localized(language, en, de)
 
@@ -3076,19 +3066,14 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
     else:
         title = loc(f"`{check}` refused workers {total} times in {_REFUSAL_WINDOW_DAYS} days: tell them beforehand?",
                     f"`{check}` hat Worker in {_REFUSAL_WINDOW_DAYS} Tagen {total}-mal gesperrt: ihnen vorher sagen, was nicht geht?")
-    covered_role = top in _ROLE_FILE_COVERED.get(check, frozenset()) or carried_role
     proposal_en = (f"The sentence is carried already ({carrying_text}); only the blocks since the day after the last "
                    "change of those files are counted, so the proposal is a report to the template."
                    if carried_role else
-                   "The template's role file already tells the worker this, so the proposal is a report to the "
-                   "template." if covered_role else
                    "The proposal is to tell the worker beforehand what the check does not allow, so it does not run "
                    "into it.")
     proposal_de = (f"Der Satz steht schon da ({carrying_text}); gezählt werden nur die Sperren ab dem Tag nach der "
                    "letzten Änderung dieser Dateien, vorgeschlagen ist also eine Meldung an die Vorlage."
                    if carried_role else
-                   "Die Rollendatei der Vorlage sagt dem Worker das schon, vorgeschlagen ist also eine Meldung an die "
-                   "Vorlage." if covered_role else
                    "Vorgeschlagen ist, dem Worker vorher zu sagen, was die Prüfung nicht erlaubt, damit er gar nicht "
                    "erst in die Sperre läuft.")
     hint = loc(f"The check `{check}` refused workers {total} times in the last {_REFUSAL_WINDOW_DAYS} days ({split}); only "
@@ -3106,7 +3091,7 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
                     "has a high variant; no update replaces the body) or into the text of the assignment header")
         where_de = (f"in den Text der Rollen-Bridge `.claude/agents/{base}.md` (und `{base}-high.md`, wo die Rolle eine "
                     "High-Variante hat; kein Update ersetzt den Text) oder in den Text des Auftragskopfs aufnehmen")
-    if covered_role:
+    if carried_role:
         if feedback_local:
             report_en = ("a backlog entry in this project (`feedback: local`, `.act/rules/topics/feedback.md`) "
                          "with the counts above")
@@ -3117,20 +3102,13 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
             report_de = "eine Meldung an die Vorlage mit den obigen Zahlen (`act-feedback`)"
         covered = [
             hint, "",
-            "- **a)** " + (loc(f"(Recommended) Report: file {report_en}. {carrying_text} already carries this "
-                               f"sentence, so a local line would only repeat it; the workers ({split}) still ran "
-                               "into the check, which is worth knowing upstream. Effort: one report, a few minutes.",
-                               f"(Empfehlung) Melden: {report_de} anlegen. {carrying_text} trägt diesen Satz schon, "
-                               f"eine lokale Zeile würde ihn nur wiederholen; die Worker ({split}) sind trotzdem in "
-                               "die Prüfung gelaufen, das ist für die Vorlage wissenswert. Aufwand: eine Meldung, "
-                               "ein paar Minuten.") if carried_role else
-                           loc(f"(Recommended) Report: file {report_en}. The template's role file of `{top}` already "
-                               f"says this sentence, so a local line would only repeat it; the workers still ran into "
-                               "the check, which is worth knowing upstream. Effort: one report, a few minutes.",
-                               f"(Empfehlung) Melden: {report_de} anlegen. Die Rollendatei der Vorlage für `{top}` sagt "
-                               "diesen Satz schon, eine lokale Zeile würde ihn nur wiederholen; die Worker sind trotzdem "
-                               "in die Prüfung gelaufen, das ist für die Vorlage wissenswert. Aufwand: eine Meldung, "
-                               "ein paar Minuten.")),
+            "- **a)** " + loc(f"(Recommended) Report: file {report_en}. {carrying_text} already carries this "
+                              f"sentence, so a local line would only repeat it; the workers ({split}) still ran "
+                              "into the check, which is worth knowing upstream. Effort: one report, a few minutes.",
+                              f"(Empfehlung) Melden: {report_de} anlegen. {carrying_text} trägt diesen Satz schon, "
+                              f"eine lokale Zeile würde ihn nur wiederholen; die Worker ({split}) sind trotzdem in "
+                              "die Prüfung gelaufen, das ist für die Vorlage wissenswert. Aufwand: eine Meldung, "
+                              "ein paar Minuten."),
             "",
             "- **b)** " + loc(f"Adopt anyway: put this sentence {where_en}: \"{line}\" Effort: one line, a few minutes.",
                               f"Trotzdem übernehmen: diesen Satz {where_de}: \"{line}\" Aufwand: eine Zeile, ein paar "

@@ -67,7 +67,7 @@ import actlib
 
 from .command_parse import parse_for
 from .command_words import _strip_command_prefix
-from .common import _check_mode, _shell_command
+from .common import with_nothing_ran, _check_mode, _shell_command
 from .shell_targets import _command_name
 
 __all__ = [
@@ -196,6 +196,6 @@ def check_recursive_delete(payload: dict) -> int:
             if mode == "warn":
                 print(_RECURSIVE_DELETE_MESSAGE)
                 return 0
-            print(_RECURSIVE_DELETE_MESSAGE, file=sys.stderr)
+            print(with_nothing_ran(_RECURSIVE_DELETE_MESSAGE), file=sys.stderr)
             return 2
     return 0

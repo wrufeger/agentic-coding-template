@@ -63,7 +63,7 @@ The sentences are these:
 
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.
 - `write_scope` (`inline-code`): Write a file with the Write or Edit tool inside your `Write scope:`, not through inline interpreter code; name any other file and the change it needs in your result.
-- `write_scope` (`read-only-scope`): Your assignment is read-only (`Write scope: none`): write no file; return the content or the change in your result.
+- `write_scope` (`read-only-scope`): Your assignment is read-only (`Write scope: none`): write no file, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
 - `write_scope` (`scope-unbound`): If a write is refused because no write scope is bound to you, do not retry another way; say so in your result and name the file and the change it needs.
 - `git_metadata_guard`: Never write `.git/hooks`, `.git/config` or a git config key that starts a program, nor Claude settings, agents, skills or commands, Copilot roles under `.github/agents/`, `.vscode/tasks.json`, `.devcontainer`, `.envrc` or `.mcp.json`; name the change you need in your result.
 - `write_scope`: Write only inside the `Write scope:` of your assignment, also through a script, an interpreter or a redirect; name any other file and the change it needs in your result.
@@ -423,7 +423,12 @@ behind such a directory change it counts as relative and is refused (without one
 stays free); throwaway material belongs under `.act-local/tmp/`. A `config` write with `--global`, `--system` or
 `--file` is refused there too: it writes the user's, the machine's or a named file, not that repository, and so is
 `update-git-for-windows` in every form (it replaces the Git installation of the machine, also with `-C`, a leading `cd`
-or as the program `git-update-git-for-windows`).
+or as the program `git-update-git-for-windows`). The refusal ends with the way out for a worker (name the git step in the
+result; the orchestrator runs it) and a pointer to this section's list of refused forms. The block text of the checks
+that refuse a Bash or PowerShell call (`git-reset-hard`, `git-discard`, `commit-pathspec`, `worker-git-write`,
+`git-metadata-guard`, `recursive-delete`, `template-write-guard`, `worker-write-scope`) ends with the sentence "Nothing
+of this call ran, not the steps before or after the refused one either.", also for a call of one step; a `warn` text
+(the call runs) and the refusal of a Write or Edit call do not have it.
 
 It also refuses the typed writing forms of further commands. Refused in every form, because they have no reading form:
 `gc`, `repack`, `pack-refs`, `maintenance`, `filter-branch`, `fast-import`, `update-index`, `read-tree`, `write-tree`,
@@ -615,7 +620,10 @@ it as before (a recursive copy into it is refused there, because of `outside-all
 destination from a removal (a wrapper such as `sudo`, `xargs` or `bash -c`, `cp -T`, inline code, a location change
 before a PowerShell copy), it keeps refusing. Moves and writes inside `.act-local`, reads, a throwaway project's own
 `.act-local` under `.act-local/tmp/` and `.act-local/packages-old/` stay free: only the project's own folder counts. A
-list over `.act-local` is refused like one over the project root. Limit: a loop word naming the folder is not seen.
+list over `.act-local` is refused like one over the project root. A target naming `.act-local` whose folder is not known
+(a variable, a substitution, a relative path after `cd` to a variable) is refused with a message of its own that asks
+to show the place: the path written out, or a variable set once to a literal before its first use. Limit: a loop word
+naming the folder is not seen.
 
 The write-guard reads shell names the same way: a target made of a name that the command assigns exactly once, as
 a literal, before its first use (`f=.act/x && echo y > $f`, also `local`/`declare`/`export`/`readonly f=...`) is
@@ -920,7 +928,9 @@ with a writing mode written out, `os.open`, `os.remove`, `unlink`, `rmdir`, `rem
 (`out.txt`), is no URL; its escapes are decoded the way the language does. A literal is judged like
 a shell target, against the directory the call runs in (a `cd` before it counts), but as written: no `/tmp` mapping,
 no brace or tilde expansion, and no Git-Bash drive form - on Windows a literal such as `/d/work/x` is the folder `d`
-on the drive of the directory the call runs in. The refusal says to write the file with Write/Edit.
+on the drive of the directory the call runs in. The refusal says to write the file with Write/Edit and, for a file
+outside the scope, to name the file and the change it needs in the result (a read-only assignment: to return the
+content or the change).
 
 Limits of that reading (what stays unseen; it catches the common form, not every form):
 - the program is not in the command: a script file run by path (`python /tmp/x.py`), code held in a
