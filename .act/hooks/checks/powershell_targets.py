@@ -1206,10 +1206,27 @@ def _ps_word_lists(command: str, depth: int = 0) -> list[list[str]]:
 _PS_READS_DIFFERENTLY_RE = re.compile("[‘’‚‛“”„#\r]")
 
 
+def _ps_is_git_directory_option(words: list[str]) -> bool:
+    """True when the `-c`/`-Command` word that _extract_ps_command_flag would take from `words[1:]` is git's own `-C`
+    (capital, case-sensitive) in the arguments of a git call (the program name read with path, `.exe` and case ignored,
+    what stands before it - an assignment, `&`, `.`, a wrapper - skipped). The word behind git's `-C` is a directory,
+    not a command text, so reading it as a nested command line refused `git -C "<text>" status` for that text. Git's
+    lowercase `-c` (a config value) and a `-C` before the program word stay read as they were."""
+    head = _strip_command_prefix(_ps_trim_head(list(words)))
+    if not head or _ps_command_name(head[0]) != "git":
+        return False
+    args = words[1:]
+    for index, arg in enumerate(args):
+        if arg.lower() in ("-c", "-command") and index + 1 < len(args):
+            # head is the tail of words: its arguments start behind position len(words) - len(head)
+            return arg == "-C" and index + 1 > len(words) - len(head)
+    return False
+
+
 def _ps_word_lists_of(tokens: Optional[list[_Token]], depth: int) -> list[list[str]]:
     """The word lists of tokens (_ps_word_lists): one per simple command, the text behind a nested `-Command`
-    read on its own, its lists marked as a place of their own (_ScopedWords: it runs as a child process, whose
-    location change is gone when it ends); empty for None."""
+    read on its own (not behind git's `-C`, a directory: _ps_is_git_directory_option), its lists marked as a place of
+    their own (_ScopedWords: it runs as a child process, whose location change is gone when it ends); empty for None."""
     if tokens is None:
         return []
     lists: list[list[str]] = []
@@ -1220,7 +1237,7 @@ def _ps_word_lists_of(tokens: Optional[list[_Token]], depth: int) -> list[list[s
             continue
         if words:
             lists.append(words)
-            if depth < 2:
+            if depth < 2 and not _ps_is_git_directory_option(words):
                 inner = _extract_ps_command_flag(words[1:])
                 if inner:
                     place = next(_SCOPE_IDS)

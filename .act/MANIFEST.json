@@ -88,7 +88,7 @@
   "hooks/checks/model_switch.py": "616149eab7b5d01686b685a1e4bdab7cbc7cb547653effcdc175d9d81cba3c63",
   "hooks/checks/nesting_guard.py": "82e18a6aa6e6ffdca2cc030a3a640003c02e0e9dcdf6853af4422d2cf3673b23",
   "hooks/checks/outside_root.py": "854c06cee592f92dc569ab95b29ec815618903c014e574df4d28062eb30d2e5d",
-  "hooks/checks/powershell_targets.py": "98582f2ad784bf93b932dad5629a8502e4f56be8a5f79fb1bc8c815262785eee",
+  "hooks/checks/powershell_targets.py": "773e8d5ea23231f702957c211174cf3ba904e32d51c6aaea693ac26ad45c1f13",
   "hooks/checks/protected_watch.py": "0fac1235970dc132c937752d693e3737d2dd2e07afbea0f9cb8cb2566d8b1f72",
   "hooks/checks/quick_capture.py": "9668e55bee0ec6a7b50cf39b05880a22bd2d375cdbba965f84cf2aa965e4b2ae",
   "hooks/checks/recursive_delete.py": "33b4ffca93b57c98f3febe12604e8917447ca0b21e84ba5ede022d7cda253032",

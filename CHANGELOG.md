@@ -73,6 +73,8 @@ false alarms and a truer `update.py --plan`.
   lists a repository twice, and an absolute `Write scope:` pattern inside the project is no longer refused.
 - The refusal of a `Write scope:` or `Tests:` start whose scope cannot be recorded now names the reason (for example
   `.act-local is a link or junction`) and says to make `.act-local` a plain folder inside the project.
+- The PowerShell readers no longer read the directory behind git's `-C` as a nested `-c` command
+  text, so `git -C "<text>" status` is no longer refused for that text.
 
 ### Security
 - The git checks read a PowerShell variable assignment in every form (`$r=git commit`, `$x.y =`, `$a, $b =`, `??=`); the
