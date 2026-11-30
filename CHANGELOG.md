@@ -67,6 +67,10 @@ false alarms and a truer `update.py --plan`.
   inline interpreter code as writing; `R-role-worker` points to the full list of refused git forms in `checks.md`.
 
 ### Fixed
+- `outside-root` no longer reads `--regexp=`, `--expression=`, `-e<v>` or `git grep -e` values as paths, nor
+  `--text` of the project's `.act/scripts/feedback.py` run by Python with no prior directory change.
+- `secret-scan` no longer reports an unquoted value in a Markdown file that is one backtick-quoted call or member
+  path; bare words, other file types and random-looking values keep their verdict.
 - The doctor question on repeated `worker_git_write` blocks no longer assumes a template role file carries the
   sentence: it offers to adopt the sentence unless a file the worker reads already carries it, then a report.
 - With `\\?\` on one real path only, `unit_copies`, `rules.py`, `board_refresh` and `security_scan` no longer judge a

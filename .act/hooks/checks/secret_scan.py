@@ -553,6 +553,16 @@ def _is_source_file(path: Optional[str]) -> bool:
     return os.path.splitext(name)[1] in _SOURCE_EXTENSIONS
 
 
+_MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown"})
+
+
+def _is_markdown_file(path: Optional[str]) -> bool:
+    if not path:
+        return False
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return os.path.splitext(name)[1] in _MARKDOWN_EXTENSIONS
+
+
 _CALL_RE = re.compile(r"^[A-Za-z_$][\w$.?]*\(")
 _COMMENT_PREFIXES = ("#", "//", "/*", "*", "--", "<!--")
 # Markers that open a comment somewhere before the value on the same line (`x = f()  # key=...`).
@@ -572,14 +582,23 @@ def _is_expression_value(value: str, path: Optional[str], line: str = "", start:
     path (`req.body.accessToken`) or a plain identifier -- in a source-code file only, never on a
     comment line or after a comment marker earlier on the line (`start` is where the key=value
     candidate begins), and never for a value that looks generated (_looks_random) -- so a key left
-    in a trailing comment, a docstring, a template literal or a JSX attribute is still measured."""
-    if not _is_source_file(path) or line.lstrip().startswith(_COMMENT_PREFIXES):
+    in a trailing comment, a docstring, a template literal or a JSX attribute is still measured. In a
+    Markdown file (`.md`, `.markdown`) a value that is exactly one backtick-quoted word (`` `X` ``) is
+    judged by its inside `X` under the same rules, but only a call or a member path passes there, never a
+    bare identifier; anything else in Markdown stays a literal."""
+    markdown = _is_markdown_file(path)
+    if not (markdown or _is_source_file(path)) or line.lstrip().startswith(_COMMENT_PREFIXES):
         return False
     if any(marker in line[:start] for marker in _INLINE_COMMENT_MARKERS):
         return False
+    shapes = (_CALL_RE, _MEMBER_ACCESS_RE, _IDENTIFIER_RE)
+    if markdown:
+        if len(value) < 3 or value[0] != "`" or value[-1] != "`" or "`" in value[1:-1]:
+            return False
+        value = value[1:-1]
+        shapes = (_CALL_RE, _MEMBER_ACCESS_RE)  # a bare word in backticks could be any random key
     if _looks_random(value):
         return False
-    shapes = (_CALL_RE, _MEMBER_ACCESS_RE, _IDENTIFIER_RE)
     return any(shape.match(value) for shape in shapes)
 
 
