@@ -172,12 +172,12 @@ Around them sit the small files each tool reads (`CLAUDE.md`, `AGENTS.md`, `.cla
 | **Claude Code**                   | `CLAUDE.md`, `.claude/settings.json`, `.claude/skills/`, `.claude/agents/` | everything: rules loaded by import, skills by name, sub-agent roles with a model and effort tier per role, hooks that enforce the checks below, a status line, the board at session start                                                      |
 | **GitHub Copilot**                | `AGENTS.md`, `.agents/skills/`, `.github/agents/`, `.github/hooks/`, `.claude/settings.json` | rules and skills as instructions, a role file per role with a model list (`models:`) and a note on when to call it; the same hooks, from `.claude/settings.json` with `claude-code` in `tools` and from `.github/hooks/act.json` with only `copilot` (Windows: `powershell` field; `update` renews the file, `doctor` checks it); `apply_patch` edits unchecked |
 | **Codex, Cursor**                 | `AGENTS.md`, `.agents/skills/`                                             | rules and skills as instructions; no hooks, so nothing is enforced mechanically, and no sub-agent roles                                                                                                                                        |
-| **Gemini CLI**                    | `GEMINI.md`, `.agents/skills/`                                             | the skills; a project has no `GEMINI.md` yet — point Gemini CLI at `AGENTS.md` in its settings                                                                                                                                                 |
+| **Gemini CLI**                    | `GEMINI.md`, `.agents/skills/`                                             | rules and skills as instructions, `GEMINI.md` while `gemini` is among the project's tools; no hooks, no sub-agent roles                                                                                                                                                 |
 | **any other assistant**           | —                                                                          | tell it to read `docs/ai/local/rules.md`; every skill is a plain `SKILL.md` it can follow                                                                                                                                                            |
 
 Every project gets `AGENTS.md` and the skill copies under `.agents/skills/` — read the same way by
 Codex, Copilot, Gemini CLI, and Cursor; the Claude Code files come while `claude-code` is among the
-project's tools (the default).
+project's tools (the default), `GEMINI.md` while `gemini` is.
 `AGENTS.md` also asks Copilot to hand research, test runs, reviews and independent parts to the roles
 under `.github/agents/`, in parallel where the parts are independent.
 

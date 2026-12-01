@@ -10,11 +10,12 @@
 #          bridges down to the chosen tools, materialize skeleton + bridges (plus skill copies and
 #          role bridges -- .claude/agents/ for Claude Code, .github/agents/ for Copilot, see
 #          copy_targets()/agent_bridge_targets(); in-place, a root CLAUDE.md/
-#          AGENTS.md still carrying the template's own bootstrap marker is replaced by its project
+#          AGENTS.md/GEMINI.md still carrying the template's own bootstrap marker is replaced by its project
 #          bridge here too, see _bootstrap_entry_files/TEMPLATE_BOOTSTRAP_MARKER -- --target never
 #          has one to replace), append .gitattributes/.gitignore, retire the template's own
 #          README(s), CHANGELOG.md and LICENSE (skipped in --target mode -- nothing of the
-#          template's own there to decide, only .act/ was copied in), write the lock/cache state,
+#          template's own there to decide, only .act/ was copied in; there step 8 writes the scaffold README.md when
+#          the root has no README of any name, and the changelog starter), write the lock/cache state,
 #          and make the first commit. Never overwrites a file the project already has; anything
 #          that needs a decision but can't be asked (non-interactive run) is written to
 #          docs/ai/inbox/ instead of guessed.
@@ -125,17 +126,19 @@ def template_remotes(root):
     return tuple(found) + KNOWN_TEMPLATE_REMOTES
 
 # Every generated bridge, keyed by its name under .act/bridges/. "tool" gates step 5 (None = always
-# written); "kind" picks how step 6/7 writes it. The three "verbatim" bridges are exactly the ones
-# .gitattributes marks `merge=ours` and dispatch.py re-derives — their hashes go into the lock's `generated` map.
+# written); "kind" picks how step 6/7 writes it. The four "verbatim" bridges (CLAUDE.md and GEMINI.md gated on
+# their tool) are exactly the ones .gitattributes marks `merge=ours` and dispatch.py re-derives — their hashes
+# go into the lock's `generated` map.
 # "docs-index" is a plain, never-overwritten, token-substituted file too (same write path as
 # "verbatim"), but deliberately its own kind: it is not merge=ours and not re-derived by
-# dispatch.py's fixed 3-entry map (.act/hooks/checks/session.py), so it stays out of the lock's
-# "generated" hashes — nothing there expects a 4th entry.
+# dispatch.py's fixed 4-entry map (.act/hooks/checks/session_bridges.py), so it stays out of the lock's
+# "generated" hashes — nothing there expects a 5th entry.
 BRIDGES: dict[str, BridgeSpec] = {
     "AGENTS.md": {"dest": "AGENTS.md", "tool": None, "kind": "verbatim"},
     "rules.md": {"dest": actlib.RULES_FILE, "tool": None, "kind": "verbatim"},
     "coding_rules.md": {"dest": "docs/project/coding_rules.md", "tool": None, "kind": "coding-rules"},
     "CLAUDE.md": {"dest": "CLAUDE.md", "tool": "claude-code", "kind": "verbatim"},
+    "GEMINI.md": {"dest": "GEMINI.md", "tool": "gemini", "kind": "verbatim"},
     "settings.hooks.json": {"dest": ".claude/settings.json", "tool": "claude-code", "kind": "json-merge"},
     "docs-readme.md": {"dest": "docs/README.md", "tool": None, "kind": "docs-index"},
     "glossary.md": {"dest": "docs/project/glossary.md", "tool": None, "kind": "docs-index"},
@@ -595,8 +598,11 @@ _WEB_SETS = frozenset({"nuxt", "nuxt5", "vue", "react", "tailwind", "css"})
 
 def default_profile(root: Path, stack: str) -> str:
     """`full` for a web project (a frontend framework, CSS or HTML found in the directory or named in the
-    stack text), else `standard` -- the scope profile a new project starts with (docs/ai/config.md § Scope)."""
-    web = bool(_detect_coding_sets(root, stack, set(_WEB_SETS))) or _has_flat(root, ("src", "public"), (".html", ".htm"))
+    stack text), else `standard` -- the scope profile a new project starts with (docs/ai/config.md § Scope).
+    A Vue or Nuxt below 3, whose coding set is left out, is a web project all the same."""
+    left_out: list[str] = []
+    web = (bool(_detect_coding_sets(root, stack, set(_WEB_SETS), left_out)) or bool(left_out)
+           or _has_flat(root, ("src", "public"), (".html", ".htm")))
     return "full" if web else "standard"
 
 
@@ -1078,7 +1084,8 @@ def step_import_folder(root: Path, plan: bool) -> str:
 # ---------------------------------------------------------------------------
 
 def step_thin_bridges(tools: list[str]) -> tuple[dict[str, BridgeSpec], str]:
-    selected = {key: spec for key, spec in BRIDGES.items() if spec["tool"] is None or spec["tool"] in tools}
+    normalized = {actlib.normalize_tool(t) for t in tools}  # "gemini-cli" is the tool `gemini` too
+    selected = {key: spec for key, spec in BRIDGES.items() if spec["tool"] is None or spec["tool"] in normalized}
     dropped = sorted(set(BRIDGES) - set(selected))
     summary = f"tools={tools or ['(none)']} -> kept: {', '.join(sorted(selected)) or '(none)'}"
     if dropped:
@@ -1104,6 +1111,37 @@ CODING_SET_DETECTION_ORDER = [
 # unless it says "Nuxt 5" ("nuxt5", "Nuxt v5", "nuxt@5x").
 _NUXT5_SPEC = re.compile(r"^(?:npm:nuxt(?:-nightly)?@|workspace:)?(?:[\^~=]|>=?)?\s*v?5(?:[.x-]|$)", re.IGNORECASE)
 _NUXT5_STACK_HINT = re.compile(r"\bnuxt[\s@-]*v?5(?:x|\b)")
+
+# The `vue` and `nuxt` sets describe version 3 and later. A dependency spec that is certainly below 3 leaves its set
+# unticked: every `||` alternative is a version or range with major 0-2 ("2", "2.x", "2.7.16", "^2.6", "~2.7",
+# "=2", "v2") or has an upper bound below 3 ("<3", "<3.0", "<3.0.0", "<2.8", "<=2.7"). Anything else -- ">=2.6" without
+# an upper bound, "*", "latest", a tag, a git URL, "workspace:*", an empty or non-string value -- says nothing certain
+# and ticks the set as before. A prefix "npm:<package>@" or "workspace:" is stripped first.
+_LOW_MAJOR_SPEC = re.compile(r"^(?:[\^~=]\s*)*v?[0-2](?:\.(?:\d+|[xX*]))*(?:[-+][0-9A-Za-z.+-]+)?$")
+_UPPER_BOUND = re.compile(r"(?<![<>=\w])<(=?)\s*v?(\d+)(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?")
+# The free-text stack hint: a set name directly followed by a major 0-2 ("vue 2", "Vue2", "vue@2", "Vue 2.7", "nuxt 2").
+_LOW_MAJOR_HINT = re.compile(r"[\s@-]*v?[0-2](?:x|(?!\w))")
+
+
+def _spec_below_3(spec: object, package: str) -> bool:
+    """Whether the dependency spec `spec` of `package` ("vue", "nuxt") is certainly below major 3."""
+    if not isinstance(spec, str):
+        return False
+    text = re.sub(rf"^(?:npm:{re.escape(package)}(?:-nightly)?@|workspace:)", "", spec.strip(), flags=re.IGNORECASE)
+    alternatives = [alt.strip() for alt in text.split("||")]
+    return all(_alternative_below_3(alt) for alt in alternatives)
+
+
+def _alternative_below_3(alt: str) -> bool:
+    if _LOW_MAJOR_SPEC.match(alt):
+        return True
+    for equals, major, minor, patch in _UPPER_BOUND.findall(alt):
+        if int(major) <= 2:
+            return True
+        # "<3", "<3.0", "<3.0.0", "<3.x": nothing of major 3 is below the bound
+        if not equals and int(major) == 3 and minor in ("", "0", "x", "X", "*") and patch in ("", "0", "x", "X", "*"):
+            return True
+    return False
 
 
 # Database access libraries per ecosystem: a project depending on one of these writes SQL (directly or
@@ -1299,11 +1337,15 @@ def _languages_without_set(root: Path) -> list[str]:
     return names
 
 
-def _detect_coding_sets(root: Path, stack_hint: str, known: set[str]) -> set[str]:
+def _detect_coding_sets(root: Path, stack_hint: str, known: set[str],
+                        left_out: Optional[list[str]] = None) -> set[str]:
     """Direct hits from the target directory, plus the free-text `stack` config value where its
     text contains a known set's name — before the requires: closure. `known` is every set name
-    the template actually ships, so the stack hint can never turn on a set that does not exist."""
+    the template actually ships, so the stack hint can never turn on a set that does not exist.
+    A `vue` or `nuxt` that package.json or the stack hint puts below version 3 does not tick its set; each such
+    set that stays out gets one English line appended to `left_out` (when given): the set, what was read, why."""
     detected: set[str] = set()
+    below_3: dict[str, str] = {}  # set name -> what was read, for the sets left out for a version below 3
 
     deps: dict[str, object] = {}
     package_json = root / "package.json"
@@ -1318,11 +1360,17 @@ def _detect_coding_sets(root: Path, stack_hint: str, known: set[str]) -> set[str
                 if isinstance(section, dict):
                     deps.update(section)
     if "nuxt" in deps:
-        detected.add("nuxt")
-        if isinstance(deps["nuxt"], str) and _NUXT5_SPEC.match(deps["nuxt"].strip()):
-            detected.add("nuxt5")
+        if _spec_below_3(deps["nuxt"], "nuxt"):
+            below_3["nuxt"] = f'package.json has nuxt "{deps["nuxt"]}"'
+        else:
+            detected.add("nuxt")
+            if isinstance(deps["nuxt"], str) and _NUXT5_SPEC.match(deps["nuxt"].strip()):
+                detected.add("nuxt5")
     if "vue" in deps:
-        detected.add("vue")
+        if _spec_below_3(deps["vue"], "vue"):
+            below_3["vue"] = f'package.json has vue "{deps["vue"]}"'
+        else:
+            detected.add("vue")
     if "typescript" in deps or (root / "tsconfig.json").is_file():
         detected.add("typescript")
     if "tailwindcss" in deps or any(root.glob("tailwind.config.*")):
@@ -1375,17 +1423,33 @@ def _detect_coding_sets(root: Path, stack_hint: str, known: set[str]) -> set[str
     for name in known:
         # whole words only: a short set name like `c` must not match inside any other word, nor `cpp` in "cppcheck"
         # `python3`, `Vue3` and `PHP8` count; `c++`, `c#` and `objective-c` do not switch `c` on
-        if re.search(rf"(?<![\w+#])(?<!objective-){re.escape(name)}(?![a-z_+#])", stack_lower):
+        mentions = list(re.finditer(rf"(?<![\w+#])(?<!objective-){re.escape(name)}(?![a-z_+#])", stack_lower))
+        if name in ("vue", "nuxt") and mentions:
+            # "vue 2", "Vue2", "nuxt@2": below version 3, the set describes 3 and later; one mention of another
+            # version ("Vue 2 to Vue 3", a bare "vue") still ticks it
+            low = [m for m in mentions if _LOW_MAJOR_HINT.match(stack_lower, m.end())]
+            if len(low) == len(mentions):
+                end = _LOW_MAJOR_HINT.match(stack_lower, low[0].end()).end()
+                end = re.compile(r"[\w.]*").match(stack_lower, end).end()  # the whole version: "2.7", not "2"
+                shown = stack_hint[low[0].start():end].strip().rstrip(".")
+                below_3.setdefault(name, f'the stack hint says "{shown}"')
+                continue
+        if mentions:
             detected.add(name)
     if re.search(r"(?<![\w+#])(?:postgres(?:ql)?|mysql|sqlite3?|mariadb)(?![a-z_+#])", stack_lower):
         detected.add("sql")
     if _NUXT5_STACK_HINT.search(stack_lower):
         detected.add("nuxt5")
 
-    return {name for name in detected if name in known}
+    result = {name for name in detected if name in known}
+    if left_out is not None:
+        for name in ("vue", "nuxt"):
+            if name in below_3 and name in known and name not in result:
+                left_out.append(f"set `{name}` not enabled: {below_3[name]}, and the set describes version 3 and later")
+    return result
 
 
-def _coding_rules_body(root: Path, cfg: ProjectConfig) -> tuple[str, list[str]]:
+def _coding_rules_body(root: Path, cfg: ProjectConfig, left_out: Optional[list[str]] = None) -> tuple[str, list[str]]:
     """Build the checkbox list for docs/project/coding_rules.md: every set the template ships,
     detected/enabled ones first (CODING_SET_DETECTION_ORDER), each with all of its groups checked;
     the rest unchecked and without group lines. requires: pulls in further sets (e.g. nuxt pulls
@@ -1396,7 +1460,7 @@ def _coding_rules_body(root: Path, cfg: ProjectConfig) -> tuple[str, list[str]]:
         name: rules.parse_template_set(coding_dir / f"{name}.md", "template") for name in all_names
     }
 
-    enabled = _detect_coding_sets(root, cfg["stack"], set(all_names))
+    enabled = _detect_coding_sets(root, cfg["stack"], set(all_names), left_out)
     changed = True
     while changed:
         changed = False
@@ -1405,6 +1469,10 @@ def _coding_rules_body(root: Path, cfg: ProjectConfig) -> tuple[str, list[str]]:
                 if required in templates and required not in enabled:
                     enabled.add(required)
                     changed = True
+
+    if left_out is not None:
+        # a set the requires: closure enabled after all is not reported as left out
+        left_out[:] = [line for line in left_out if not any(line.startswith(f"set `{name}` not enabled") for name in enabled)]
 
     ordered_enabled = [name for name in CODING_SET_DETECTION_ORDER if name in enabled]
     ordered_enabled += sorted(name for name in enabled if name not in CODING_SET_DETECTION_ORDER)
@@ -1440,7 +1508,8 @@ def _write_coding_rules(
     text = src.read_text(encoding="utf-8")
     if _CODING_RULES_MARKER not in text:
         raise RuntimeError(f"{src}: missing marker '{_CODING_RULES_MARKER}'")
-    body, enabled = _coding_rules_body(root, cfg)
+    left_out: list[str] = []
+    body, enabled = _coding_rules_body(root, cfg, left_out)
     text = text.replace(_CODING_RULES_MARKER, body.rstrip("\n"))
     actlib.write_text_lf(dest, text)  # LF regardless of platform, matches .gitattributes
     summary = ", ".join(enabled) if enabled else "(none detected)"
@@ -1450,7 +1519,7 @@ def _write_coding_rules(
             f"Detected {', '.join(unsupported)}, but the template ships no coding rule set for it — "
             "ask for one with the `act-feedback` skill (a missing set is a gap worth reporting)."
         )
-    return f"{label}: created — sets enabled: {summary}", True
+    return "; ".join([f"{label}: created — sets enabled: {summary}", *left_out]), True
 
 
 def enable_coding_sets(root: Path, requested: set[str], plan: bool) -> tuple[list[str], list[str], list[str]]:
@@ -3363,7 +3432,7 @@ def _has_marker(path: Path, marker: str) -> bool:
         return False
 
 
-# First line of the template's own root entry files (CLAUDE.md, AGENTS.md) before a clone is
+# First line of the template's own root entry files (CLAUDE.md, AGENTS.md, GEMINI.md) before a clone is
 # turned into a project: tells an AI tool opening the bare clone that it is sitting
 # in the template, not a project, and to follow .act/skills/act-setup/SKILL.md. `step_materialize`
 # (step 6) clears a file still carrying this marker so its own bridge-writer creates the real
@@ -3371,8 +3440,6 @@ def _has_marker(path: Path, marker: str) -> bool:
 # touch these two files at all -- they only ever copy/materialize .act/ and the bridges under it,
 # and a target directory never had the template's own root files to begin with.
 TEMPLATE_BOOTSTRAP_MARKER = "<!-- act:bootstrap -->"
-# Root bootstrap files with no project bridge behind them (see _bootstrap_entry_files).
-_BOOTSTRAP_ONLY_FILES = ("GEMINI.md",)
 
 
 def _normalize_newlines(text: str) -> str:
@@ -3448,7 +3515,7 @@ def _bootstrap_entry_files(
     selected_bridges: dict[str, BridgeSpec],
 ) -> tuple[list[str], set[str]]:
     """Called from step_materialize (step 6), before the bridge writer runs: root AGENTS.md/
-    CLAUDE.md (and any future bridge of the same shape, e.g. GEMINI.md, see `root_entry_files`
+    CLAUDE.md/GEMINI.md (and any future bridge of the same shape, see `root_entry_files`
     below) still carrying TEMPLATE_BOOTSTRAP_MARKER on their first line are the template's own
     (a bare clone opened before `init` -- see the root files themselves and
     .act/skills/act-setup/SKILL.md), so they are removed here to make way for the real
@@ -3482,15 +3549,13 @@ def _bootstrap_entry_files(
         return _do
 
     # Every root-level bootstrap entry file the template ships: derived from BRIDGES itself (kind
-    # "verbatim", dest with no "/") rather than a hardcoded ("AGENTS.md", "CLAUDE.md") pair, so a
-    # bridge added there later (e.g. GEMINI.md) is covered automatically, without touching this
-    # function again. GEMINI.md ships as a bootstrap file too (Gemini CLI reads it, not AGENTS.md)
-    # but has no project bridge, so it is added by name and simply removed.
+    # "verbatim", dest with no "/") rather than a hardcoded ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+    # list, so a bridge added there later is covered automatically, without touching this
+    # function again.
     root_entry_names = [
         spec["dest"] for spec in BRIDGES.values()
         if spec["kind"] == "verbatim" and spec["dest"].endswith(".md") and "/" not in spec["dest"]
     ]
-    root_entry_names += [name for name in _BOOTSTRAP_ONLY_FILES if name not in root_entry_names]
     root_entry_files = [(name, f"{Path(name).stem}.template.md") for name in root_entry_names]
     for rel_path, backup_name in root_entry_files:
         if not (root / rel_path).is_file():
@@ -3559,6 +3624,53 @@ def _readme_with_format(text: str, readme_format: str) -> str:
             f"- [{h}](#{re.sub(r'[^a-z0-9 -]', '', h.lower()).replace(' ', '-')})" for h in headings) + "\n\n"
         shaped = shaped.replace("Describe what this project does.\n", contents + "Describe what this project does.\n", 1)
     return shaped
+
+
+def _root_has_readme(root: Path) -> bool:
+    """Whether the project root holds a README: any entry whose name, in any letter case, is `readme` or starts
+    with `readme.` (README.md, readme.rst, README.txt, README). The directory is listed, not asked for one fixed
+    name, so a README of another letter case counts on a case-sensitive file system too. A README only under
+    docs/ is not one."""
+    try:
+        return any(entry.name.lower() == "readme" or entry.name.lower().startswith("readme.")
+                   for entry in root.iterdir())
+    except OSError:
+        return False
+
+
+def _write_project_readme(root: Path, cfg: ProjectConfig) -> str:
+    """Writes the root README.md from the bridge .act/bridges/project-readme.md, shaped by the `readme-format`
+    switch (or left as the bridge has it when the project has its own format file). Returns the format used, for
+    the step message. The caller has made sure that no README is there."""
+    src = root / ".act" / "bridges" / "project-readme.md"
+    text = src.read_text(encoding="utf-8")
+    for token, value in _config_tokens(cfg).items():
+        text = text.replace(token, value)
+    if cfg["owner"] == "unknown":
+        text = text.replace("Maintained by unknown.\n\n", "")
+    if (root / PROJECT_FORMATS_DIR / "project-readme.md").is_file():
+        readme_format = "minimal"  # the project's own format file decides; act-audit-docs checks against it
+        used = "project format file"
+    else:
+        readme_format = _format_switch(root, "readme-format", README_FORMATS, "standard")
+        used = f"format {readme_format}"
+    _write_new_file(root / "README.md", _readme_with_format(text, readme_format))
+    return used
+
+
+def step_project_readme(root: Path, plan: bool, cfg: ProjectConfig) -> tuple[Optional[Path], str]:
+    """Step 8 with `--target`: the scaffold README.md when the root has no README of any name (`_root_has_readme`);
+    one that is there is never touched. Returns (path written or None, message). A bridge source that is missing
+    (a docked project with an older `.act/`) is named, not an error."""
+    if _root_has_readme(root):
+        return None, "README already present, left unchanged"
+    # under --plan a target without its own .act/ yet gets the template's, which has the source
+    if not (root / ".act" / "bridges" / "project-readme.md").is_file() and not (plan and not (root / ".act").is_dir()):
+        return None, "README.md not created: .act/bridges/project-readme.md is missing"
+    if plan:
+        return None, "README.md would be created (project skeleton)"
+    used = _write_project_readme(root, cfg)
+    return root / "README.md", f"README.md created (project skeleton, {used})"
 
 
 def _starter_block(path: Path) -> str:
@@ -3650,20 +3762,7 @@ def _step_own_docs(
     def replace_root_readme(plan: bool) -> str:
         if plan:
             return "README.md would be replaced with a project skeleton"
-        src = root / ".act" / "bridges" / "project-readme.md"
-        text = src.read_text(encoding="utf-8")
-        for token, value in _config_tokens(cfg).items():
-            text = text.replace(token, value)
-        if cfg["owner"] == "unknown":
-            text = text.replace("Maintained by unknown.\n\n", "")
-        if (root / PROJECT_FORMATS_DIR / "project-readme.md").is_file():
-            readme_format = "minimal"  # the project's own format file decides; act-audit-docs checks against it
-            used = "project format file"
-        else:
-            readme_format = _format_switch(root, "readme-format", README_FORMATS, "standard")
-            used = f"format {readme_format}"
-        _write_new_file(root / "README.md", _readme_with_format(text, readme_format))
-        return f"README.md replaced with a project skeleton ({used})"
+        return f"README.md replaced with a project skeleton ({_write_project_readme(root, cfg)})"
 
     def remove_changelog(plan: bool) -> str:
         if plan:
@@ -4590,13 +4689,14 @@ def _step_materialize_all(root: Path, plan: bool, interactive: bool, cfg: Projec
                          pending_booking, note_paths, imported_paths)
 
 
-def _step_own_files_target(root: Path, plan: bool) -> list[Path]:
-    """Step 8 with `--target`: nothing of the template's own to decide, only the project changelog.
-    Returns the root files for the commit."""
+def _step_own_files_target(root: Path, plan: bool, cfg: ProjectConfig) -> list[Path]:
+    """Step 8 with `--target`: nothing of the template's own to decide, only the project README (when the root has
+    none) and the project changelog. Returns the root files for the commit."""
+    readme_path, readme_message = step_project_readme(root, plan, cfg)
     changelog_path, changelog_message = step_project_changelog(root, plan)
-    _print_step(8, "skipped in --target mode (docking onto an existing project, nothing of the template's own to decide); "
-                + changelog_message)
-    return [changelog_path] if changelog_path is not None else []
+    _print_step(8, "template's own files skipped in --target mode (docking onto an existing project, nothing of the "
+                f"template's own to decide); {readme_message}; {changelog_message}")
+    return [path for path in (readme_path, changelog_path) if path is not None]
 
 
 def _step_own_files_in_place(root: Path, plan: bool, interactive: bool, cfg: ProjectConfig, verify_commit: str,
@@ -4698,7 +4798,7 @@ def main(argv: list[str]) -> int:
     _print_step(7, "; ".join(gitfiles_messages))
 
     if is_target:
-        own_root_files = _step_own_files_target(root, plan)
+        own_root_files = _step_own_files_target(root, plan, cfg)
     else:
         own_root_files = _step_own_files_in_place(root, plan, interactive, cfg, git.verify_commit, notes)
 

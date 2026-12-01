@@ -432,12 +432,12 @@ def template_units() -> tuple:
 
 def init_destinations() -> set:
     """Files init.py writes but never overwrites: the skeleton under docs/ai/ and the bridges
-    except AGENTS.md/CLAUDE.md (those stay until --finish by design) and the hook merge into
+    except AGENTS.md/CLAUDE.md/GEMINI.md (those stay until --finish by design) and the hook merge into
     .claude/settings.json (a merge, not a write). Read from init.py itself, not repeated here."""
     init_mod = _load_init()
     dests = {dest for _src, dest in init_mod.skeleton_files(TEMPLATE_ACT / "skeleton")}
     dests |= {spec["dest"] for spec in init_mod.BRIDGES.values()
-              if spec["kind"] != "json-merge" and spec["dest"] not in ("AGENTS.md", "CLAUDE.md")}
+              if spec["kind"] != "json-merge" and spec["dest"] not in ("AGENTS.md", "CLAUDE.md", "GEMINI.md")}
     dests.add(actlib.LEGACY_RULES_FILE)  # a project's own rule file at its old place collides as well
     return dests
 
@@ -531,7 +531,7 @@ def validate(root: Path, scan: dict, rows: list, on_disk: bool, moved_first=lamb
         if protected and action in ("delete", "legacy"):
             problems.append(f"{where}: note {note!r} forbids {action!r}")
         if protected and action == "adopt":
-            bridge_dests = {"AGENTS.md", "CLAUDE.md", "docs/ai/rules.md", "docs/ai/local/rules.md", ".claude/settings.json"}
+            bridge_dests = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "docs/ai/rules.md", "docs/ai/local/rules.md", ".claude/settings.json"}
             if path in bridge_dests or any(t in bridge_dests for t in _targets(row)):
                 problems.append(f"{where}: note {note!r} forbids a bridge overwrite")
         if action != "keep" and any(marker in note for marker in LINK_MARKERS):

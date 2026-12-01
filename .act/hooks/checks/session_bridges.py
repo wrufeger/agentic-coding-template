@@ -38,6 +38,7 @@ def _refresh_board(root: Path) -> None:
 _BRIDGE_MAP = {
     "CLAUDE.md": "CLAUDE.md",
     "AGENTS.md": "AGENTS.md",
+    "GEMINI.md": "GEMINI.md",
     actlib.RULES_FILE: "rules.md",
 }
 

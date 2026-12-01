@@ -30,6 +30,7 @@ false alarms and a truer `update.py --plan`.
 - Every worker start is refused when its scope entry cannot be written, an unrestricted one behind a linked `.act-local` too.
 
 ### Added
+- The bridge `GEMINI.md` for Gemini CLI, written while `gemini` is among `tools`, like `CLAUDE.md` for `claude-code`; migration `015` creates it in a project that already lists `gemini`; an existing file is never overwritten.
 - The update offers the package `teach` to a project that used the teaching skills (`.act-local/learn/`,
   `docs/learn/`, `docs/presentation/*.md` or `teach-lessons: docs`); it only reads the project for that.
 - A project with `copilot` and without `claude-code` in `tools` gets the template's hooks as
@@ -37,6 +38,7 @@ false alarms and a truer `update.py --plan`.
   changed or running twice.
 
 ### Changed
+- `init.py --target`, and so `adopt.py --apply`, writes the scaffold `README.md` when the root has no README (any name or case: `readme.rst`, `README`); an existing one stays, `update.py` adds none.
 - The refusal of an overlapping worker start also names a worker that already finished or never started: the fallback
   frees it after three hours (15 minutes of a quiet transcript in a later session), or the owner deletes its entry file.
 - `worker-run-watch` now also watches every Python and Node call with inline code (`-c`, `-e`, `-p`) or a program from
@@ -67,6 +69,7 @@ false alarms and a truer `update.py --plan`.
   inline interpreter code as writing; `R-role-worker` points to the full list of refused git forms in `checks.md`.
 
 ### Fixed
+- `init.py` no longer ticks the coding sets `vue` and `nuxt` for a project below version 3 (`vue: ^2.7`, `nuxt: 2.x`, stack hint `Vue 2`) and names each set left out; the profile stays `full`.
 - `outside-root` no longer reads `--regexp=`, `--expression=`, `-e<v>` or `git grep -e` values as paths, nor
   `--text` of the project's `.act/scripts/feedback.py` run by Python with no prior directory change.
 - `secret-scan` no longer reports an unquoted value in a Markdown file that is one backtick-quoted call or member
