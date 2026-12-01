@@ -69,6 +69,8 @@ false alarms and a truer `update.py --plan`.
   inline interpreter code as writing; `R-role-worker` points to the full list of refused git forms in `checks.md`.
 
 ### Fixed
+- `outside-root` now reads a Bash read by input redirection without a program (`$(< F)`, `` `< F` ``, a statement `< F`, also in a shell's `-c` text) like `cat F`: a path outside the project and its allowed places is refused.
+- `write-guard` now reads the `-c` code of `Start-Process pwsh -ArgumentList` (also `-FilePath`, a comma list with blanks, `@( )`) and perl's glued code (`perl -e'...'`) like `pwsh -c '...'` and `perl -e '...'`.
 - `init.py` no longer ticks the coding sets `vue` and `nuxt` for a project below version 3 (`vue: ^2.7`, `nuxt: 2.x`, stack hint `Vue 2`) and names each set left out; the profile stays `full`.
 - `outside-root` no longer reads `--regexp=`, `--expression=`, `-e<v>` or `git grep -e` values as paths, nor
   `--text` of the project's `.act/scripts/feedback.py` run by Python with no prior directory change.

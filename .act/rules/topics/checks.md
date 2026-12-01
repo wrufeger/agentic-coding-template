@@ -882,13 +882,17 @@ readings lead to) and the literal text piped on. What a command is refused for a
 y`; so is a call of the value (`Set-Alias cat Set-Content; cat .act/x y`, `Set-Alias git Set-Content; git .act/x y`),
 while `Set-Alias ll Get-ChildItem; ll .act` and a call before the definition stay free. A large or branching set of
 aliases ends in the scan's budget (the command is then the one target no check may place). `saps`, `start` and `icm`
-are read like `Start-Process` and `Invoke-Command`. The program text behind a code flag of `perl` or `ruby` (`-e`,
+are read like `Start-Process` and `Invoke-Command`. The code a `Start-Process` of `pwsh` or `powershell` (the
+program is the first word or the value of `-FilePath`; `.exe` and a folder in front of it do not matter) hands its
+child shell behind `-c` or `-Command` in its argument list (the value of `-ArgumentList` or `-Args`, or the word after
+the program; a comma list with or without blanks at the commas, also in `@( ... )`, or one string) is read like `pwsh
+-c '<code>'`: `Start-Process pwsh -ArgumentList '-c', 'Set-Content .act/x y'` is refused. The program text behind a code flag of `perl` or `ruby` (`-e`,
 `-ne` ...) is judged by its path-like pieces (those with a `/` or `\` or starting with `.`), each a possible target
 like any other path, for `write-guard` and for `git-metadata-guard` alike: `ruby -e "File.write('.act/x','y')"` is
 refused, `perl -ne "print" .act/hooks/a.py` is free, and so is a program that names no path; for
 `git-metadata-guard`, `perl -e 'print ".git/config"'` is refused as well (the text is judged, not what the code does;
-code glued to the flag, `perl -e'...'`, is not read). Limits: a drive made with `New-PSDrive` is not seen (a name with
-its letter is read as that drive letter); an alias counts within the same command only, from the statement that
+for `perl` the code glued to the flag as one quoted text, `perl -e'...'`, `-le"..."`, is read like the separate
+form). Limits: a drive made with `New-PSDrive` is not seen (a name with its letter is read as that drive letter); an alias counts within the same command only, from the statement that
 defines it on: an alias defined inside a script block, and a nested `pwsh -c` (it starts without the aliases of the
 text around it) do not see it.
 

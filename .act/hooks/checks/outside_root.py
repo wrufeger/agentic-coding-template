@@ -154,7 +154,7 @@ import actlib
 
 from .brace_expand import MAX_BRACE_RESULTS, expand_braces
 from .command_parse import Parse, parse_for
-from .command_words import _strip_command_prefix
+from .command_words import _drop_escaping_backslashes, _join_substitutions, _strip_command_prefix
 from .inline_code import mentions_interpreter
 from .common import _TOOL_PATH_FIELDS, _check_mode, _note_hit, _shell_command, _target_class
 from .powershell_targets import (
@@ -173,11 +173,17 @@ from .secret_read import (
 )
 from .shell_targets import (
     _GIT_WRITES_WORKER_SCOPE,
+    _SEPARATOR_OPS,
     _SHELL_NAMES,
+    _ansi_c_unquote,
+    _collect_dq_expansion,
     _command_name,
     _heredoc_may_feed_shell,
+    _join_line_continuations,
+    _line_mode_tokens,
     _operands,
     _resolve_path,
+    _shell_tokens,
     _to_native_path,
     _wsl_command_line,
     _wsl_native_word,
@@ -2175,6 +2181,135 @@ def _shell_word_lists(parse: Parse) -> list[list[str]]:
         return _coarse_word_lists(parse.command)
 
 
+_MAX_BARE_READ_DEPTH = 4  # nesting of `$(...)` texts looked into for a read without a program
+# The redirections of other descriptors than the input one (a descriptor number in front of them is theirs).
+_OUTPUT_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", ">&"})
+
+
+def _substitution_texts(word: str) -> list[str]:
+    """The text inside each `$(...)` that the lexer left in `word` (a `"..."` run: an unquoted one is cut into
+    tokens that are read as they are) and the backtick spans of `word` (`word.subs`), each once. A `$(` the
+    lexer read inside single quotes (live mark "'") or as an escaped `$` inside double quotes (mark "E") is text and gives
+    nothing; a word without `live` (read by a nested scan) counts as live, as it does for the lexer. The end of
+    a `$(` is found by the lexer's own walk (`_collect_dq_expansion`), so a substitution inside it is read when
+    that text is, and the work grows with the length of the word, not with the number of its substitutions."""
+    texts: list[str] = [str(span) for span in getattr(word, "subs", ())]
+    for piece in getattr(word, "parts", (word,)):
+        shown = str(piece)
+        live = getattr(piece, "live", None)
+        at = shown.find("$(")
+        while at >= 0:
+            if live is not None and len(live) == len(shown) and live[at] in ("'", "E"):
+                at = shown.find("$(", at + 2)
+                continue
+            end = _collect_dq_expansion(shown, at + 1, [])
+            texts.append(shown[at + 2:end - 1] if end > at + 2 and shown[end - 1] == ")" else shown[at + 2:end])
+            at = shown.find("$(", end)
+    return texts
+
+
+def _shell_c_text(words: list[str]) -> Optional[str]:
+    """The command line behind the `-c` flag of a shell (`bash -c '...'`), read the way the lexer hands it on
+    (`_command_word_lists_new`): a flag `-c`, `-command`, `/c` or a short-flag group with a `c`, the next word with
+    its quotes resolved. None for any other command."""
+    stripped = _strip_command_prefix(words)
+    if not stripped or _command_name(stripped[0]) not in _SHELL_NAMES:
+        return None
+    args = stripped[1:]
+    for index, arg in enumerate(args[:-1]):
+        flag = str(arg)
+        if flag.lower() in ("-c", "-command", "/c") or (
+            flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]
+        ):
+            return _ansi_c_unquote(_drop_escaping_backslashes(args[index + 1]))
+    return None
+
+
+def _bare_input_reads(command: str, depth: int = 0) -> list[str]:
+    """The operands of every read by input redirection without a program: a simple command whose only word is
+    the operand of one plain `<` (`$(< F)`, `$(<F)`, a backtick span `< F`, a statement `< F`), with at most
+    redirections of other descriptors next to it (`2>/dev/null`, `2>&1`, `>/dev/null`). The lexer drops the `<`,
+    so such a command comes back as a command named `F`, which no scan reads as a place; the tokens are read here
+    to tell it from `$(F)`. Looked into: the commands of the text, the texts of `$(...)` inside double quotes and
+    of backtick spans (not of single-quoted ones; the unquoted `$(...)` are tokens of the text itself) and the
+    `-c` text of a shell (`bash -c 'x=$(< F)'`). A command with another word, a descriptor in front of the `<`,
+    another input operator (`<<`, `<<<`, `<&`, `<>`, `<(`) or a second `<` is not one: it keeps the reading it
+    always had."""
+    if depth > _MAX_BARE_READ_DEPTH or "<" not in command:
+        return []
+    command = _join_line_continuations(command)
+    tokens = None
+    for attempt in (lambda: _line_mode_tokens(command, True), lambda: _shell_tokens(command, True, True)):
+        try:
+            tokens = attempt()
+            break
+        except ValueError:
+            continue
+    if tokens is None:
+        return []
+    tokens = _join_substitutions(tokens, command)
+    found: list[str] = []
+    nested: list[str] = []
+    plain: list[str] = []  # the words of the simple command that are no operand of a redirection and no descriptor
+    operators: list[str] = []
+    operand = ""
+    operator = ""  # the redirection whose operand is read next
+    for token, is_operator in [*tokens, ("\n", True)]:
+        if not is_operator:
+            if operator == "<":
+                operand = str(token)
+            elif not operator:
+                plain.append(token)
+            operator = ""
+            nested.extend(_substitution_texts(token))
+            continue
+        if token not in _SEPARATOR_OPS:
+            if token in _OUTPUT_REDIRECTS and plain and str(plain[-1]).isdigit():
+                plain.pop()  # `2>/dev/null`: the 2 is the descriptor of the redirection
+            operators.append(str(token))
+            operator = str(token)
+            continue
+        operator = ""
+        if not plain and operand and sorted(operators)[:1] == ["<"] and operators.count("<") == 1 and all(
+            item == "<" or item in _OUTPUT_REDIRECTS for item in operators
+        ):
+            found.append(operand)
+        elif plain:
+            text = _shell_c_text(plain)
+            if text is not None:
+                nested.append(text)
+        plain = []
+        operators = []
+        operand = ""
+    for text in nested:
+        found.extend(_bare_input_reads(text, depth + 1))
+    return found
+
+
+def _bare_reads_as_cat(lists: list[list[str]], command: str) -> list[list[str]]:
+    """`lists` (the commands of `command` as `_shell_word_lists` reads them) with a `cat <operand>` put behind
+    each command that is a read by input redirection without a program (`_bare_input_reads`): the command is
+    named `F` (and may carry the words of other redirections), and what it stands for is judged the way `cat F`
+    is at the same place (the directory it runs in, the allowed places, a variable or substitution in `F`). The
+    command itself stays as it was read, so nothing is judged less than before: as many commands as there are
+    such reads get the `cat`, each against a read of the same text."""
+    pending: dict[str, int] = {}
+    for operand in _bare_input_reads(command):
+        pending[operand] = pending.get(operand, 0) + 1
+    if not pending:
+        return lists
+    result: list[list[str]] = []
+    for words in lists:
+        result.append(words)
+        key = str(words[0]) if words else ""
+        if key and pending.get(key, 0) > 0 and not getattr(words, "ps_text", False):
+            pending[key] -= 1
+            item = _Words(["cat", words[0]])
+            item.literal_values = bool(getattr(words, "literal_values", False))
+            result.append(item)
+    return result
+
+
 # Programs whose `-c` text is code of a language, not a command line.
 _CODE_INTERPRETERS = _INTERPRETERS - {"pwsh", "powershell"}
 
@@ -2411,8 +2546,11 @@ def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Par
             judge.scanner_failed(exc)
     try:
         # The inside of a shell arithmetic expression is no command line (PowerShell has none of that syntax).
-        shell_lists = _shell_word_lists(parse.for_text(
-            command if powershell else _without_url_loop_words(_without_arithmetic(command))))
+        shell_text = command if powershell else _without_url_loop_words(_without_arithmetic(command))
+        shell_lists = _shell_word_lists(parse.for_text(shell_text))
+        if not powershell:
+            # `$(< F)`, `` `< F` `` and a statement `< F` read F like `cat F` (Bash only: not a syntax of PowerShell)
+            shell_lists = _bare_reads_as_cat(shell_lists, shell_text)
         groups.append(_mark_shell_lists(shell_lists) if powershell else shell_lists)
     except Exception as exc:  # noqa: BLE001
         judge.scanner_failed(exc)

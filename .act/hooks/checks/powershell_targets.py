@@ -1150,10 +1150,25 @@ def _extract_dash_c(args: list[str]) -> Optional[str]:
 _PS_CODE_FLAG_RE = re.compile(r"^-[A-Za-z0-9]*[eE]$")
 
 
-def _inline_code_values(args: list[str]) -> list[str]:
+# A perl code flag with its code glued to it as one quoted text (`-e'...'`, `-le"..."`): the flag is letters only and
+# ends in `e` or `E`, the text behind it is one single-quoted or one double-quoted string written as the word is.
+_PS_GLUED_CODE_RE = re.compile(
+    r"""^(-[A-Za-z]*[eE])(?:'(?:[^']|'')*'|"(?:[^"`]|`.|"")*")$""", re.DOTALL
+)
+
+
+def _inline_code_values(args: list[str], glued: bool = False) -> list[str]:
     """The words behind the code flags of a perl/ruby call (`-e`, `-E`, `-ne`, `-pe` ...: a flag that ends in `e`),
-    the program text the call runs; the only words of such a call that are no file operands."""
-    return [args[index + 1] for index, arg in enumerate(args[:-1]) if _PS_CODE_FLAG_RE.match(arg)]
+    the program text the call runs; the only words of such a call that are no file operands. With `glued` (a perl
+    call) the code written as one quoted text right behind the flag (`-e'...'`, `-le"..."`) is one too: the word
+    as the tokenizer read it, without the flag (`_PS_GLUED_CODE_RE`, matched on the word as it was written)."""
+    values = [args[index + 1] for index, arg in enumerate(args[:-1]) if _PS_CODE_FLAG_RE.match(arg)]
+    if glued:
+        for arg in args:
+            match = _PS_GLUED_CODE_RE.match(str(getattr(arg, "raw", arg)))
+            if match and str(arg).startswith(match.group(1)):
+                values.append(str(arg)[len(match.group(1)):])
+    return values
 
 
 # Where the text of a perl/ruby program is cut into pieces: blanks, quotes, brackets and the characters that join
@@ -1178,6 +1193,117 @@ def _extract_ps_command_flag(args: list[str]) -> Optional[str]:
     for index, arg in enumerate(args):
         if arg.lower() in ("-c", "-command") and index + 1 < len(args):
             return args[index + 1]
+    return None
+
+
+_PS_START_NAMES = frozenset({"start-process", "saps", "start"})
+_PS_CHILD_SHELLS = frozenset({"pwsh", "powershell"})
+# The parameters of Start-Process that take the next word as their value (the program and the argument list are
+# looked for among the words that are no parameter and no such value).
+_PS_START_VALUE_FLAGS = frozenset({
+    "filepath", "argumentlist", "args", "workingdirectory", "verb", "windowstyle", "credential",
+    "redirectstandarderror", "redirectstandardinput", "redirectstandardoutput",
+})
+_PS_CODE_ELEMENT_RE = re.compile(r"^-(?:c|command)\s+(.+)$", re.IGNORECASE | re.DOTALL)
+
+
+def _ps_paren_depth(text: str) -> int:
+    """How many parentheses `text` leaves open outside quotes (a quote ends at its own quote, `''`/`""` inside it
+    is a quote character, a backtick escapes outside single quotes)."""
+    depth = 0
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        index += 1
+        if char == "`" and quote != "'":
+            index += 1
+        elif quote:
+            if char == quote:
+                if index < len(text) and text[index] == quote:
+                    index += 1
+                else:
+                    quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+    return depth
+
+
+def _ps_argument_list(args: list[str], index: int) -> tuple[str, int]:
+    """The argument list that starts at the word `args[index]`, as written, and the index behind it. The
+    tokenizer cuts a list at its blanks: the following words belong to it while the text so far ends with a comma
+    or the next word starts with one (`'-c', 'x'`, `'-c' , 'x'`), and in `@( ... )` until the parenthesis closes."""
+    text = str(getattr(args[index], "raw", args[index]))
+    index += 1
+    while index < len(args):
+        following = str(getattr(args[index], "raw", args[index]))
+        if text.lstrip().startswith("@(") and _ps_paren_depth(text) > 0:
+            pass
+        elif not (text.endswith(",") or following.startswith(",")):
+            break
+        text += " " + following
+        index += 1
+    return text, index
+
+
+def _start_process_pwsh_code(words: list[str]) -> Optional[str]:
+    """The code a `Start-Process` (`saps`, `start`) of `pwsh` or `powershell` hands to the child shell with `-c` or
+    `-Command`. The program is the value of `-FilePath` or the first positional word (also `.exe`, also with a
+    folder in front: its last part counts). The argument list is the value of `-ArgumentList` or `-Args`, or the
+    next positional word after the program; read as written (`_ps_argument_list`: a comma list with or without a
+    blank at the comma, also in `@( ... )`, or one string). The code is the element behind an element `-c`/`-Command`
+    (any case), or the rest of an element that starts with `-c ` or `-Command `. None for any other call, program or
+    argument list: those keep the reading they always had."""
+    if not words or str(words[0]).lower() not in _PS_START_NAMES:
+        return None
+    program: Optional[str] = None
+    listed: Optional[str] = None
+    args = words[1:]
+    index = 0
+    while index < len(args):
+        raw = str(getattr(args[index], "raw", args[index]))
+        if raw.startswith("-") and len(raw) > 1:
+            key = raw[1:].lower()
+            if ":" in key:  # `-Name:value`: the value is attached, the next word is another one
+                index += 1
+            elif key in ("argumentlist", "args") and index + 1 < len(args):
+                listed, index = _ps_argument_list(args, index + 1)
+            elif key == "filepath" and index + 1 < len(args):
+                program = str(args[index + 1])
+                index += 2
+            elif key in _PS_START_VALUE_FLAGS:
+                index += 2
+            else:
+                index += 1
+            continue
+        if program is None:
+            program = str(args[index])
+            index += 1
+        elif listed is None:
+            listed, index = _ps_argument_list(args, index)
+        else:
+            index += 1
+    if program is None or listed is None:
+        return None
+    name = program.lower().replace("\\", "/").rsplit("/", 1)[-1]
+    if name.endswith(".exe"):
+        name = name[:-4]
+    if name not in _PS_CHILD_SHELLS:
+        return None
+    text = listed.strip()
+    if text.startswith("@(") and text.endswith(")"):
+        text = text[2:-1]
+    elements = [_ps_unquote(part) for part in _ps_split_arguments(text)]
+    for position, element in enumerate(elements):
+        if element.lower() in ("-c", "-command"):
+            return elements[position + 1] if position + 1 < len(elements) else None
+        match = _PS_CODE_ELEMENT_RE.match(element)
+        if match:
+            return match.group(1)
     return None
 
 
@@ -1746,7 +1872,7 @@ def _broad_guard_candidates(words: list[str]) -> list[str]:
             if value is not None:
                 candidates.append(value)
         elif kind == "perl_inplace":
-            for code in _inline_code_values(effective[1:]):
+            for code in _inline_code_values(effective[1:], glued=name == "perl"):
                 candidates.extend(_inline_code_paths(code))
         elif kind is not None and kind not in _BROAD_SKIP_KINDS:
             positionals, values = _ps_split_args(effective[1:])
@@ -2157,6 +2283,22 @@ def _flush_ps_statement(
     is noted for a later move there (_TrackedDirs.note_created).
     See the module docstring for which cmdlets/constructs are recognized, and for what `broad`/`depth` do."""
     cwds = tracked.possible
+
+    def _read_nested_ps(inner: Optional[str]) -> None:
+        """The text a nested `pwsh -c` (or `cmd /c`, or the code of a `Start-Process pwsh`) runs, scanned once with
+        this same scanner from the whole tracked set."""
+        if inner is not None and depth >= _PS_MAX_SCAN_DEPTH:
+            result.add(_unplaced_target(_TOO_DEEP))
+        elif inner is not None:
+            inner_targets = _powershell_write_targets(inner, base_cwd, git_writes, broad, depth + 1, tracked)
+            if inner_targets is None:
+                # Not evaluable (Invoke-Expression, an open quote): where it writes is unknown. It stays one
+                # dynamic target holding the inner text, which the checks refuse by that text (the guard of
+                # the template's own files) or by definition (the worker write scope), never a silent pass.
+                result.add(f"$(nested command: {inner})")
+            else:
+                result.update(inner_targets)
+
     for raw in redirect_targets:
         resolved_targets = _resolve_ps_targets(raw, tracked)
         result.update(resolved_targets)
@@ -2186,18 +2328,7 @@ def _flush_ps_statement(
             # module's own tokenizer than to Bash's (which reads "\x" as an escaped "x", silently
             # corrupting a Windows path; 2026-09-23 review fix). Recursed with this same scanner
             # for both, not shell_targets' Bash one — once, from the whole tracked set.
-            inner = _extract_cmd_c(args) if name in _CMD_NAMES else _extract_ps_command_flag(args)
-            if inner is not None and depth >= _PS_MAX_SCAN_DEPTH:
-                result.add(_unplaced_target(_TOO_DEEP))
-            elif inner is not None:
-                inner_targets = _powershell_write_targets(inner, base_cwd, git_writes, broad, depth + 1, tracked)
-                if inner_targets is None:
-                    # Not evaluable (Invoke-Expression, an open quote): where it writes is unknown. It stays one
-                    # dynamic target holding the inner text, which the checks refuse by that text (the guard of
-                    # the template's own files) or by definition (the worker write scope), never a silent pass.
-                    result.add(f"$(nested command: {inner})")
-                else:
-                    result.update(inner_targets)
+            _read_nested_ps(_extract_cmd_c(args) if name in _CMD_NAMES else _extract_ps_command_flag(args))
         elif name == "wsl":
             # `wsl [options] [--] <command line>`: the line runs inside WSL and is read by the Bash
             # scanner (shell_targets._wsl_targets), where `/mnt/<x>/...` is drive <X>:; the words are
@@ -2227,6 +2358,8 @@ def _flush_ps_statement(
                     tracked.note_filed(resolved_targets, removal=kind == "all_operands" or (kind == "move" and raw != destination))
             if creation is not None and creation_certain:
                 tracked.note_created(creation[0], creation[1])
+            # The code a `Start-Process pwsh -ArgumentList '-c', '<code>'` hands to the child shell: read like `pwsh -c`.
+            _read_nested_ps(_start_process_pwsh_code(words))
         if broad:
             for raw in _broad_guard_candidates(words) + assigned_candidates:
                 candidate = raw.strip()
