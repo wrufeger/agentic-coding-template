@@ -133,14 +133,15 @@ def _group_fingerprint(tgroup: "rules.TemplateGroup") -> str:
 # rules / coding areas — built from rules.py's own parser + classifier
 # ---------------------------------------------------------------------------
 
-def _own_rule_id(prefix: str, own: "rules.OwnRule", used: set[str]) -> str:
+def _own_rule_id(prefix: str, own: "rules.OwnRule", used: set[str], own_seen: Optional[set[str]] = None) -> str:
     """`id` if the project already gave the own rule one, else a generated "<prefix>-local-<slug>"
     (a settings-file own rule is a normal "R-local-…"/"CR-local-…" rule id, not a free-
     floating note) — de-duplicated against `used` if the slug collides. The slug is built from the
     *scanned* (secret-redacted) text, not the raw one, and drops any "<setup:...>" placeholder
     outright rather than turning it into slug words — an id must never itself carry a secret
-    fragment that the body text just had replaced out of it."""
-    if own.id:
+    fragment that the body text just had replaced out of it. A second own rule with an id `own_seen` already holds
+    gets the generated id too: two entries with one id would be skipped on import."""
+    if own.id and not (own_seen and own.id in own_seen):
         return own.id
     scanned = re.sub(r"<setup:[^>]*>", "", sf.scan(own.text).text)
     slug = re.sub(r"[^a-z0-9]+", "-", scanned.lower()).strip("-")[:40] or "rule"
@@ -206,9 +207,11 @@ def build_rules_area(root: Path, show_all: bool) -> Optional[sf.SettingsArea]:
                                              override_by_id.get(group_id), fingerprint))
 
     used_ids = seen | set(override_by_id)
+    own_seen: set[str] = set()
     for own in project.own_rules:
-        own_id = _own_rule_id("R", own, used_ids)
+        own_id = _own_rule_id("R", own, used_ids, own_seen)
         used_ids.add(own_id)
+        own_seen.add(own_id)
         entries.append(sf.SettingsEntry(symbol="+", id=own_id, body=own.text))
 
     if not entries:
@@ -251,9 +254,11 @@ def build_coding_area(root: Path, show_all: bool) -> Optional[sf.SettingsArea]:
             groups.append(sf.SettingsGroup(label=set_label, entries=group_entries))
 
     used_ids = seen | set(override_by_id)
+    own_seen: set[str] = set()
     for own in project.own_rules:
-        own_id = _own_rule_id("CR", own, used_ids)
+        own_id = _own_rule_id("CR", own, used_ids, own_seen)
         used_ids.add(own_id)
+        own_seen.add(own_id)
         flat.append(sf.SettingsEntry(symbol="+", id=own_id, body=own.text))
 
     if flat:

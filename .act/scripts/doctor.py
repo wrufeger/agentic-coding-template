@@ -472,15 +472,19 @@ def _off_and_override_entries(project: rules.ProjectFile) -> list[tuple[str, int
 def check_dead_and_stale(
     root: Path, project: rules.ProjectFile, area: rules.Area, area_name: str,
     accept_ids: set[str], accept_all: bool,
-) -> tuple[list[Finding], list[EffectiveOverride], dict[str, str]]:
-    """Returns (findings, effective overrides still valid, candidate hashes for the lock file) —
+) -> tuple[list[Finding], list[EffectiveOverride], dict[str, str], set[str]]:
+    """Returns (findings, effective overrides still valid, candidate hashes for the lock file, ids whose recorded
+    baseline stays untouched) —
     the hashes are collected here but written once for both areas together by the caller, so a
     single .act-lock.json write covers the whole run."""
     corpus = _build_corpus(root, area_name)
+    # Kept apart from the corpus: other readers of the corpus (the settings import) mean the template by it.
+    package_rules = rules.package_rule_ids(root, area_name)
     project_rel = _rel(project.path, root)
     findings: list[Finding] = []
     effective: list[EffectiveOverride] = []
     candidates: dict[str, str] = {}
+    keep: set[str] = set()
 
     for bad_path, reason in corpus.unreadable:
         findings.append(Finding(
@@ -493,6 +497,14 @@ def check_dead_and_stale(
             effective.append(EffectiveOverride(id=gid, area=area_name, kind=kind, path=project_rel, line=line))
             body = corpus.groups[gid].body
             candidates[gid] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        elif gid in package_rules:
+            # a rule an active package brings: replaced or switched off like a template rule, with the same baseline
+            effective.append(EffectiveOverride(id=gid, area=area_name, kind=kind, path=project_rel, line=line))
+            candidates[gid] = hashlib.sha256(package_rules[gid][1].body.encode("utf-8")).hexdigest()
+        elif rules.package_rule_unloaded(root, area_name, gid):
+            # its package is recorded but its rule file is missing or differs (package-broken reports that): not
+            # dead, and the recorded baseline stays as it is
+            keep.add(gid)
         elif gid in corpus.retired:
             sources = ", ".join(_rel(p, root) for p in corpus.retired[gid])
             findings.append(Finding(
@@ -502,10 +514,10 @@ def check_dead_and_stale(
         else:
             findings.append(Finding(
                 path=project_rel, line=line, kind="dead-id",
-                message=f"`{gid}` no longer exists in the template — this {kind} has no effect",
+                message=f"`{gid}` no longer exists in the template or an active package — this {kind} has no effect",
             ))
 
-    return findings, effective, candidates
+    return findings, effective, candidates, keep
 
 
 SKILL_KEY_PREFIX = "skill:"
@@ -585,6 +597,7 @@ class UnknownAcceptId(Exception):
 
 def apply_override_hashes(
     root: Path, candidates: dict[str, tuple[str, str, int]], accept_ids: set[str], accept_all: bool,
+    keep_ids: Optional[set[str]] = None,
 ) -> list[Finding]:
     """`candidates` maps id -> (new_hash, project_path, project_line). Compares against the
     baseline recorded in .act-lock.json § "overrides"; a first sighting is recorded silently, a
@@ -597,7 +610,7 @@ def apply_override_hashes(
     skills, unreadable = skill_overrides(root)
     review = own_rules_review_mode(root)
     to_write = {gid: h for gid, h in recorded.items()
-                if gid in candidates or (gid.startswith(SKILL_KEY_PREFIX)
+                if gid in candidates or gid in (keep_ids or ()) or (gid.startswith(SKILL_KEY_PREFIX)
                     and (gid[len(SKILL_KEY_PREFIX):] in skills or gid[len(SKILL_KEY_PREFIX):] in unreadable
                          or UNKNOWN_SKILLS in unreadable))}
     findings: list[Finding] = []
@@ -4114,17 +4127,19 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings: list[Finding] = []
     effective: list[EffectiveOverride] = []
     hash_candidates: dict[str, tuple[str, str, int]] = {}
+    keep_ids: set[str] = set()
 
     for area_name, area in rules.AREAS.items():
         project = _parse_area(root, area)
         if project is None:
             continue  # nothing materialized yet for this area — not a finding, just nothing to check
         findings += check_validate(root, project, area)
-        dead, area_effective, candidates = check_dead_and_stale(
+        dead, area_effective, candidates, area_keep = check_dead_and_stale(
             root, project, area, area_name, accept_ids, accept_all,
         )
         findings += dead
         effective += area_effective
+        keep_ids |= area_keep
         project_rel = _rel(project.path, root)
         line_by_id = {o.id: o.line for o in area_effective}
         for gid, new_hash in candidates.items():
@@ -4132,7 +4147,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
         if area_name == "coding":
             findings += check_disabled_use_missing(root, project)
 
-    findings += apply_override_hashes(root, hash_candidates, accept_ids, accept_all)
+    findings += apply_override_hashes(root, hash_candidates, accept_ids, accept_all, keep_ids)
     findings += check_act_refs(root)
     findings += check_bridge_files(root)
     findings += check_duplicate_units(root)

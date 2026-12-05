@@ -74,6 +74,8 @@ A unit whose name equals a template unit of the same kind:
   line: the row of that id is the one `disables` switches off, so the package's own rule would be off itself. To
   replace a rule, list it under `## disables` and bring a rule of the package's own id `R-<id>-<name>`. In
   `post-template/` a template rule id extends that rule and its row stays checked.
+  A project replaces a package's rule like one of the template: `` - replaces `R-<id>-<name>`: <text> `` under
+  `## Overrides` of `docs/ai/local/rules.md`; a text that says the rule is off switches it off.
 
 A new unit must be named `<id>-<name>` (rule ids `R-<id>-<name>`; scripts and check modules `<id>_<name>.py`, the
 id's hyphens written as underscores). The only exceptions are template units that moved into a package and keep their

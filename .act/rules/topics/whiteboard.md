@@ -14,9 +14,12 @@ former identity.
 
 ## When
 
-After the answered inbox entries (`R-human-inbox-first`), before new work of your own — unless the
-human has just asked for something else; then right after that. Only the owner's own file: another
-person's whiteboard is processed by their own session, never by yours — read it, never write it.
+The session start only reports. Name what it reports in one line of your first answer, then wait: the owner may
+still be typing, and an editor that saves an older buffer brings back what you removed. Process the entries once
+the owner says they are done writing, in whatever words (a bare "continue" is not such a word): after the answered
+inbox entries (`R-human-inbox-first`), before new work of your own — unless they have just asked for something
+else; then right after that. Only the owner's own file: another person's whiteboard is processed by their own
+session, never by yours — read it, never write it.
 
 ## The kind of an entry
 
@@ -47,24 +50,26 @@ A reminder whose date is not `YYYY-MM-DD` counts as a reminder on an event, so i
 4. **A due reminder, or one whose event has come** — file what it asks for: a todo for the human
    (`entries.py new todo --for <identity>`), a backlog item or a task when the work is yours; the
    reminder's wording goes in whole, as a quote.
-5. **Answer block** only where something needs the human; form and limits as in `docs/ai/README.md`:
-   below a `---` line, date and heading, at most three lines of text, a closing line
-   naming the inbox questions, tasks and pages it refers to; at most three blocks per entry. Your
+5. **Answer block** only for an entry that stays in the file (a draft, or one you filed nothing for and that needs
+   the human); form and limits as in `docs/ai/README.md`: below a `---` line, date and heading, at most three
+   lines of text, a closing line naming the pages it refers to; at most three blocks per entry. Your
    block heading is bold while new or updated; once the human has edited the entry since, turn the
    headings of your earlier blocks there plain.
-6. **Done with an entry** — nothing more needed from the human, no draft: move its full wording
-   verbatim (a quote block, with its date and source file) into the backlog item, question, todo, task
-   or concept page it became, then remove the section from the whiteboard. The human's own text is never
-   shortened or reworded on the way (`R-human-text`) — moving it whole, as the whiteboard's own rules say, is
-   not editing it. A note, and an event reminder whose event has not come, stay.
-7. **Write as little as possible** into the human's file, and re-read it right before every write:
-   they may have it open in an editor, and a buffer saved later silently undoes your change.
+6. **Filed means moved, in the same step** — as soon as an entry has become a backlog item, question, todo, task or
+   concept page, also while a question about it is still open in the inbox: move its full wording verbatim (a quote
+   block, with its date and source file) there, then remove the section from the whiteboard. The human's own text
+   is never shortened or reworded on the way (`R-human-text`) — moving it whole, as the whiteboard's own rules say,
+   is not editing it. A note, and an event reminder whose event has not come, stay.
+7. **Write as little as possible** into the human's file, and re-read it right before every write: an entry that
+   changed after their word is not finished; leave it until the next one.
 
 ## Close
 
-Once the file is as you leave it, run `python .act/scripts/whiteboard.py --check` once more: an entry
-it names as new, changed or due that you have not handled was written while you worked — handle it first;
-event reminders still to check may remain. Then `python .act/scripts/whiteboard.py --seen`: it records the
+Once the file is as you leave it, run `python .act/scripts/whiteboard.py --check` once more: an entry it names as
+new, changed or due that you have not handled was written while you worked. Then do not run `--seen`, which would mark
+it as handled: the next session start names it again, and it waits for the owner's next word. With nothing unhandled
+left (event reminders still to check may remain), run `python .act/scripts/whiteboard.py --seen`: it records the
 current state of every entry and the day, and names the ones it marks as processed, so the next session start
-reports only what the human changes after this, and a due reminder stays quiet until its entry changes.
+reports only what the human changes after this, and a due reminder stays quiet until its entry changes. A title it
+names that you did not handle is taken up at once.
 What was filed (backlog item, question, todo, task, concept page) gets its journal entry as usual.

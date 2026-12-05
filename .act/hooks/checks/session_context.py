@@ -154,6 +154,41 @@ def _output_depth_line(config: dict[str, str]) -> Optional[str]:
             f"treated as normal (docs/ai/config.md)")
 
 
+_CHAT_SHORTCUT_LIMIT = 600
+
+
+def _chat_shortcuts_line(config: dict[str, str]) -> Optional[str]:
+    """One line naming the chat shortcuts of the project (`chat:<abbreviation>` rows of docs/ai/config.md,
+    value = what it stands for), in the order of the file; the list is cut at whole entries after
+    _CHAT_SHORTCUT_LIMIT characters. None when no usable row exists."""
+    entries: list[str] = []
+    for key, value in config.items():
+        if key[:5].lower() != "chat:":
+            continue
+        short = key[5:].strip().strip("`").strip()
+        text = str(value).strip().strip("`").strip()
+        if not short or not text or text.lower() == "(not set)":
+            continue
+        entries.append(f'{short} = "{text}"')
+    if not entries:
+        return None
+    shown: list[str] = []
+    size = 0
+    for entry in entries:
+        added = len(entry) + (3 if shown else 0)
+        if size + added > _CHAT_SHORTCUT_LIMIT:
+            continue  # too long for what is left: skipped, counted in `+n more`, the next may still fit
+        shown.append(entry)
+        size += added
+    if not shown:
+        return f"[act] chat shortcuts: {len(entries)} in docs/ai/config.md (too long to list here)"
+    listed = " · ".join(shown)
+    if len(shown) < len(entries):
+        listed += f" · +{len(entries) - len(shown)} more"
+    return (f"[act] chat shortcuts: {listed} (docs/ai/config.md; a message that is only a shortcut, "
+            "in any letter case, means its text)")
+
+
 _BOARD_AT_START_VALUES = ("on", "off")
 _EXCERPT_MARK = "\x00act-board-excerpt\x00"
 
@@ -350,7 +385,8 @@ def _whiteboard_notes(rel: str, new: list[str], due: list[str], check: list[str]
     that are due, event reminders to check — each with the count, the first few titles
     (whiteboard.titles_text) and what to do about them."""
     import whiteboard  # deferred, as in _whiteboard_pending
-    done = "process them per the whiteboard topic, then `python .act/scripts/whiteboard.py --seen`"
+    done = ("name them in one line; process them only once their owner says they are done writing (whiteboard "
+            "topic), then `python .act/scripts/whiteboard.py --seen`")
     notes: list[str] = []
     if new:
         notes.append(f"[act] whiteboard: {len(new)} new or changed in {rel} — {whiteboard.titles_text(new)} — {done}")
@@ -358,7 +394,7 @@ def _whiteboard_notes(rel: str, new: list[str], due: list[str], check: list[str]
         notes.append(f"[act] whiteboard: {len(due)} due in {rel} — {whiteboard.titles_text(due)} — {done}")
     if check:
         notes.append(f"[act] whiteboard: {len(check)} to check in {rel} — {whiteboard.titles_text(check)} — "
-                     "has the event come? If so, process the entry per the whiteboard topic; if not, leave it")
+                     "has the event come? If so, treat the entry as due; if not, leave it")
     return notes
 
 

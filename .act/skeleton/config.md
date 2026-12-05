@@ -166,6 +166,15 @@ tool's own interface displays — see `docs/README.md` for the per-tool display 
 only what is needed — no interim status, one answer per question; `verbose` writes answers out —
 the question as understood, reasons, notes on code it wrote and what to watch out for.
 
+## Chat shortcuts
+
+| Key | Value |
+| :--- | :--- |
+
+Abbreviations for what you often write in chat, one row each: the key `chat:<abbreviation>`, the value the text it
+stands for, for example `chat:c` with the value `continue`. The session start names them once; a message that is only
+an abbreviation, in any letter case, means its text. The prefix keeps them apart from the settings on this page.
+
 ## Session length
 
 | Key | Value |

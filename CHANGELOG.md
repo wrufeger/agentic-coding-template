@@ -37,8 +37,14 @@ false alarms and a truer `update.py --plan`.
   `.github/hooks/act.json`; `update.py` renews and removes it, and `doctor.py` reports it missing, outdated,
   changed or running twice.
 - `python .act/scripts/worker_scopes.py` lists this session's not-ended worker entries; `--free <id>` marks one ended only when the session's transcript proves that its worker ended, so no entry blocks until the time limit just for that.
+- The board and the session-start excerpt say when a list was cut: `- … +N more (docs/ai/inbox/)` below a cut group or the answered list, and the excerpt's `+N more` counts every open entry not shown.
+- `whiteboard.py --check` hints when a file has `###` headings but no `## ` entry (one block); the session-start whiteboard notes now wait for the owner to finish writing and treat an event reminder as due once it came.
+- The session start names the project's chat shortcuts (`chat:<abbreviation>` rows of `docs/ai/config.md`, value = meaning) in one line next to the output depth.
+- An own rule keeps its id also when written as `` `R-x` — text ``, bold (`` **`R-x`:** text ``, with a title too) or `` **`R-x`** — text ``; `rules.py --validate` notes an id-like start that is not read as an id.
+- `rules.py --list` shows an own rule as `[+] <id> — <first sentence>` (the sentence alone without an id), cut at about 100 characters.
 
 ### Changed
+- Whiteboard entries are processed only once their owner says they are done writing, and then leave the file in the same step. An existing `docs/ai/README.md` keeps its text; the new one is `.act/skeleton/README.md`.
 - `init.py --target`, and so `adopt.py --apply`, writes the scaffold `README.md` when the root has no README (any name or case: `readme.rst`, `README`); an existing one stays, `update.py` adds none.
 - The refusal of an overlapping worker start also names a worker that already finished or never started: the fallback
   frees it after three hours (15 minutes of a quiet transcript in a later session), or the owner deletes its entry file.
@@ -122,6 +128,7 @@ false alarms and a truer `update.py --plan`.
 - Migration `010` also finds the oldest wording of the `.gitattributes` comment ("Generated bridges (…)") in the file and in the lock; it keeps CRLF line ends.
 - `config.py` skips fenced code blocks when it looks for `## Packages` or a settings block; migration `011` adds a missing blank line before the section it inserts.
 - No script, hook or migration passes `newline` to `Path.write_text` (Python 3.10 and later only); they write the same bytes through `write_bytes`.
+- A `replaces` line for a rule that an active package brings is no dead id any more in `doctor.py` and `rules.py --validate`; doctor keeps the `changed since` baseline for it. A removed package or an unknown id stays a finding.
 
 ### Security
 - The git checks read a PowerShell variable assignment in every form (`$r=git commit`, `$x.y =`, `$a, $b =`, `??=`); the

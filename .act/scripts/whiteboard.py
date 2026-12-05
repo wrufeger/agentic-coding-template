@@ -37,6 +37,8 @@
 #             whiteboard: <rel path> — N to check: "Reminder after release: y"                              [0]
 #             (each line only when it applies; none of them: the next line)
 #             whiteboard: <rel path> — nothing new                                                          [0]
+#             whiteboard: <rel path> — only `## ` headings are entries, so the whole file counts as one block:
+#                 turn the `###` headings into `## `   (extra line, only for a file with `###` headings and no `##`) [0]
 #   --seen:   whiteboard: <rel path> — N new, changed or due recorded as processed: "A", "B" (M entries in total) [0]
 #             whiteboard: <rel path> — nothing new (M entries in total)                                     [0]
 #             (N and the titles are what --check would have reported just before, without the to-check line)
@@ -83,7 +85,8 @@ _HEADING_RE = re.compile(r"^## (\S.*?)\s*$")
 _FALLBACK_TEXT = (
     "# Whiteboard — {identity}\n\n"
     "Your own ideas, bugs, notes and reminders for this project, one `## <kind>: <title>` section each —\n"
-    "only you write entries here. The next session start picks up what is new, changed or due.\n\n"
+    "only you write entries here. The next session start names what is new, changed or due;\n"
+    "say when you are done writing.\n\n"
     "---\n"
 )
 _KIND_RE = re.compile(r"^(idea|idee|bug|note|notiz|reminder|erinnerung)((?:\s[^:]*)?):", re.IGNORECASE)
@@ -205,6 +208,35 @@ def sections(text: str) -> list[tuple[str, str]]:
         used.add(key)
         result.append((key, _hash(body)))
     return result
+
+
+_DEEP_HEADING_RE = re.compile(r"^#{3,}\s+\S")
+
+
+def deep_headings_only(text: str) -> bool:
+    """True when the text has a heading of level 3 or deeper outside a code fence and no `## ` entry
+    (same fence handling as sections(): a fence open at the end hides nothing)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").split("\n")
+    blocks, unclosed = _split(lines, True)
+    if unclosed:
+        blocks, _again = _split(lines, False)
+    if len(blocks) > 1:
+        return False
+    fenced = not unclosed
+    fence_char, fence_len = "", 0
+    for line in lines:
+        if fenced:
+            if fence_char:
+                if re.match(r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_len) + r",})\s*$", line):
+                    fence_char, fence_len = "", 0
+                continue
+            opener = _FENCE_OPEN_RE.match(line)
+            if opener and not (opener.group(1)[0] == "`" and "`" in opener.group(2)):
+                fence_char, fence_len = opener.group(1)[0], len(opener.group(1))
+                continue
+        if _DEEP_HEADING_RE.match(line):
+            return True
+    return False
 
 
 def classify(key: str) -> tuple[str, Optional[datetime.date]]:
@@ -525,6 +557,13 @@ def _run_cli(root: Path, mode: str) -> int:
         print(f"whiteboard: {rel} — {len(found.check)} to check: {titles_text(found.check)}")
     if not found:
         print(f"whiteboard: {rel} — nothing new")
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    if deep_headings_only(text):
+        print(f"whiteboard: {rel} — only `## ` headings are entries, so the whole file counts as one block: "
+              "turn the `###` headings into `## `")
     return 0
 
 

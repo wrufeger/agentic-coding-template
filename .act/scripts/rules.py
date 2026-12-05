@@ -31,7 +31,10 @@
 #   --validate: one finding per line as "<path>:<line>: <message>", nothing printed and exit 0 if
 #     there are no findings. Text under "Own rules" that is not read as a rule (a heading, prose, a
 #     table, a code fence) follows as "<path>:<line>: note: <message>", one per run of such lines —
-#     a note never changes the exit code. Own rules are "- ", "* " or "+ " bullets.
+#     a note never changes the exit code, nor does the note for an own-rule bullet that starts like an id (R-... or
+#     CR-...) and was not read as one. Own rules are "- ", "* " or "+ " bullets; one may start with its id as
+#     "`id`: text" (any id), or, for R-.../CR-... ids, as "`ID` — text", "**`ID`:** text", "**`ID`**: text",
+#     "**`ID` — Title:** text" or "**`ID`** — text"; --list shows it as "[+] id — first sentence" (cut at 100).
 #   Claude Code's own rules files (.claude/rules/**/*.md): --list adds "[c] <path> — ..." per file with its
 #     `paths:` patterns; --validate warns about a pattern that matches no project file and notes a file
 #     without `paths:` (loads at every start). Warnings and notes never change the exit code.
@@ -192,6 +195,22 @@ RE_BULLET = re.compile(r"^[-*+]\s+")
 # "* * *" / "- - -" is a thematic break, not a bullet.
 RE_THEMATIC_BREAK = re.compile(r"^(?:\*\s*){3,}$|^(?:-\s*){3,}$|^(?:\+\s*){3,}$")
 RE_OWN = re.compile(r"^[-*+]\s+(?:`(?P<id>[^`]+)`:\s*)?(?P<text>.*)$")
+# Further ways to start an own rule with its id, for ids of the form R-... / CR-... only (lower-case words joined by
+# hyphens): "`ID` — text" (em dash, en dash or a spaced hyphen), "**`ID`:** text", "**`ID`**: text",
+# "**`ID` — Title:** text" and "**`ID`** — text". The old "`id`: text" keeps reading any id (RE_OWN).
+_OWN_ID = r"(?:R|CR)(?:-[a-z0-9]+)+"
+_OWN_SEP = r"(?:\s+[—–]\s+|\s+-\s+)"
+_OWN_START = r"^[-*+]\s+"
+RE_OWN_DASH = re.compile(_OWN_START + r"`(?P<id>" + _OWN_ID + r")`" + _OWN_SEP + r"(?P<text>\S.*)$")
+RE_OWN_BOLD = re.compile(_OWN_START + r"\*\*`(?P<id>" + _OWN_ID + r")`(?::\*\*|\*\*:)\s*(?P<text>.*)$")
+RE_OWN_BOLD_TITLE = re.compile(_OWN_START + r"\*\*`(?P<id>" + _OWN_ID + r")`" + _OWN_SEP
+                               + r"(?P<title>\S.*?):\*\*\s*(?P<text>.*)$")
+RE_OWN_BOLD_DASH = re.compile(_OWN_START + r"\*\*`(?P<id>" + _OWN_ID + r")`\*\*" + _OWN_SEP + r"(?P<text>\S.*)$")
+# A bullet that starts like an id (in backticks or bare, also bold) — what --validate notes when it was not read as one.
+RE_OWN_ID_SHAPED = re.compile(_OWN_START + r"(?:\*\*)?`?(?P<id>" + _OWN_ID + r")(?![\w-])")
+LIST_LINE_WIDTH = 100
+
+
 RE_HEADING = re.compile(r"^##\s+`(?P<id>[^`]+)`\s*(?:—\s*(?P<title>.+))?\s*$")
 RE_HEADER_FIELD = re.compile(r"^(?P<key>summary|requires|retired):\s*(?P<value>.*)$", re.IGNORECASE)
 
@@ -347,6 +366,23 @@ def _read_continuation(lines: list[str], index: int, first: str) -> tuple[str, i
             text += " " + stripped
         index += 1
     return text, index
+
+
+def split_own_rule(stripped: str) -> tuple[Optional[str], str]:
+    """(id or None, text) of an own-rule bullet's first line. The text keeps its meaning without the id: for the bold
+    form with a title it is "**Title:** text", else just the text; so "- `id`: text", which other code writes back,
+    reads back as the same id and text."""
+    own = RE_OWN.match(stripped)
+    if own and own.group("id"):
+        return own.group("id"), own.group("text")
+    for pattern in (RE_OWN_DASH, RE_OWN_BOLD, RE_OWN_BOLD_DASH):
+        match = pattern.match(stripped)
+        if match:
+            return match.group("id"), match.group("text").strip()
+    match = RE_OWN_BOLD_TITLE.match(stripped)
+    if match:
+        return match.group("id"), f"**{match.group('title')}:** {match.group('text')}".strip()
+    return None, (own.group("text") if own else stripped[2:])
 
 
 def parse_project_file(path: Path, area: Area) -> ProjectFile:
@@ -518,17 +554,21 @@ def parse_project_file(path: Path, area: Area) -> ProjectFile:
 
             if current_section in (None, "unknown", "own-rules") and _is_bullet(stripped):
                 flush_pending()
-                own = RE_OWN.match(stripped)
+                own_id, own_text = split_own_rule(stripped)
+                if own_id is None:
+                    shaped = RE_OWN_ID_SHAPED.match(stripped)
+                    if shaped:
+                        hints.append((line_no, f"own rule starts with `{shaped.group('id')}` but is not read as an "
+                                               "id — write it as '- `ID`: text' or '- `ID` — text'"))
                 # Indented continuation lines and an indented list directly below belong to this
                 # same rule's text (see _read_continuation).
-                rule_text, i = _read_continuation(
-                    lines, i, (own.group("text") if own else stripped[2:]).strip())
-                own_rules.append(OwnRule(id=own.group("id") if own else None,
-                                          text=rule_text, line=line_no))
+                rule_text, i = _read_continuation(lines, i, own_text.strip())
+                own_rules.append(OwnRule(id=own_id, text=rule_text, line=line_no))
                 continue
             if current_section == "excluded" and _is_bullet(stripped):
-                own = RE_OWN.match(stripped)
-                if own and own.group("id"):
+                # only the old form counts here: a dash or bold form is ordinary prose in such a section
+                excluded_own = RE_OWN.match(stripped)
+                if excluded_own and excluded_own.group("id"):
                     findings.append((line_no,
                         "rule-shaped bullet found outside '## Own rules' (section recognized as "
                         "something else) — ignored"))
@@ -615,6 +655,85 @@ def parse_template_set(path: Path, origin: str) -> TemplateSet:
     return TemplateSet(path=path, origin=origin, summary=summary, requires=requires, groups=groups)
 
 
+_PACKAGE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+_PACKAGE_RULE_FILE_RE = {
+    "core": re.compile(r"^(?:pre|post)-template/rules/[^/\\:]+\.md$"),
+    "coding": re.compile(r"^(?:pre|post)-template/coding/[^/\\:]+\.md$"),
+}
+
+
+def _recorded_packages(root: Path) -> "dict[str, dict]":
+    """The lock's package record, only entries with a valid id; {} for an unreadable lock. Never raises."""
+    try:
+        packages = actlib.read_packages(root)
+    except Exception:  # noqa: BLE001 - an unreadable lock means no package rules, never a crash
+        return {}
+    return {pid: entry for pid, entry in sorted(packages.items()) if _PACKAGE_ID_RE.match(pid)}
+
+
+def _rule_file_intact(folder: Path, rel: str, recorded: object) -> bool:
+    """One rule file against its own hash in the lock (a lock without a hash for it: readable is enough)."""
+    try:
+        data = (folder / rel).read_bytes()
+        return not isinstance(recorded, str) or actlib.lock_hash(data) == recorded
+    except (OSError, ValueError):
+        return False
+
+
+def package_rule_ids(root: Path, area_name: str) -> dict[str, tuple[Path, TemplateGroup]]:
+    """The rules the project's active packages bring for the area ("core": their rules/ files, "coding": their
+    coding/ sets), by id: (file, group). Active is what the lock's `packages` record lists; each rule file counts on
+    its own: one that is missing, differs from its own hash in the lock or cannot be read as UTF-8 contributes
+    nothing, and nothing else of the package (its README, its skills) matters. Never raises; {} for a project
+    without packages."""
+    found: dict[str, tuple[Path, TemplateGroup]] = {}
+    wanted = _PACKAGE_RULE_FILE_RE.get(area_name)
+    if wanted is None:
+        return found
+    for package_id, entry in _recorded_packages(root).items():
+        files = entry.get("files")
+        if not isinstance(files, dict):
+            continue
+        folder = root / ".act-local" / "packages" / package_id
+        for rel in sorted(files):
+            if not isinstance(rel, str) or not wanted.match(rel) or not _rule_file_intact(folder, rel, files[rel]):
+                continue
+            path = folder / rel
+            try:
+                tset = parse_template_set(path, "package")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for gid, group in tset.groups.items():
+                found.setdefault(gid, (path, group))
+    return found
+
+
+def package_rule_unloaded(root: Path, area_name: str, gid: str) -> bool:
+    """Whether `gid` belongs to a package the lock records but whose rule file cannot be read or differs from the
+    lock now (so package_rule_ids() lacks it): the package is reported as broken elsewhere, and a rule id of it is
+    neither dead nor to be forgotten. "core": the id is among the package's recorded `units` ("rule:<id>"), which is
+    certain. "coding": a recorded unit names the set, not its groups, so the naming rule is taken: the id starts
+    with `CR-<package id>-` and the package has a coding file that is not intact."""
+    wanted = _PACKAGE_RULE_FILE_RE.get(area_name)
+    if wanted is None or gid in package_rule_ids(root, area_name):
+        return False
+    for package_id, entry in _recorded_packages(root).items():
+        files = entry.get("files")
+        if not isinstance(files, dict):
+            continue
+        if area_name == "core":
+            units = entry.get("units")
+            if not (isinstance(units, list) and f"rule:{gid}" in units):
+                continue
+        elif not gid.startswith(f"CR-{package_id}-"):
+            continue
+        folder = root / ".act-local" / "packages" / package_id
+        if any(isinstance(rel, str) and wanted.match(rel) and not _rule_file_intact(folder, rel, recorded)
+               for rel, recorded in files.items()):
+            return True
+    return False
+
+
 def resolve_template_set(project_set: ProjectSet, root: Optional[Path] = None,
                          act_dir: Optional[Path] = None) -> Optional[TemplateSet]:
     """The template set a project file's import points at. With `act_dir` (a fetched .act/, to preview an
@@ -675,6 +794,27 @@ def cmd_effective(project: ProjectFile, area: Area) -> str:
     return "\n\n".join(out) + ("\n" if out else "")
 
 
+def _first_sentence(text: str) -> str:
+    """Up to the first '.', '!' or '?' followed by white space or the end that is not inside a code span (backticks);
+    the whole text when there is none."""
+    in_code = False
+    for index, char in enumerate(text):
+        if char == "`":
+            in_code = not in_code
+        elif not in_code and char in ".!?" and (index + 1 == len(text) or text[index + 1].isspace()):
+            return text[:index + 1]
+    return text
+
+
+def _own_list_line(own: OwnRule) -> str:
+    """The --list line of an own rule: `[+] <id> — <first sentence>`, or `[+] <first sentence>` without an id; the
+    whole line is cut at about LIST_LINE_WIDTH characters with an ellipsis."""
+    text = _one_line(own.text.split("\n", 1)[0])  # a nested list below the rule is no part of its first sentence
+    sentence = _first_sentence(text)
+    line = f"[+] {own.id} — {sentence}" if own.id else f"[+] {sentence}"
+    return line if len(line) <= LIST_LINE_WIDTH else line[:LIST_LINE_WIDTH - 1].rstrip() + "…"
+
+
 def cmd_list(project: ProjectFile, area: Area) -> str:
     override_by_id = {o.id: o for o in project.overrides}
     lines: list[str] = []
@@ -700,8 +840,7 @@ def cmd_list(project: ProjectFile, area: Area) -> str:
                 gsummary = f" — {_one_line(override_by_id[gid].text)}"
             lines.append(f"    [{symbol}] {gid}{gsummary}")
     for own in project.own_rules:
-        label = own.id or (_one_line(own.text)[:40] + ("…" if len(_one_line(own.text)) > 40 else ""))
-        lines.append(f"[+] {label}")
+        lines.append(_own_list_line(own))
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -795,8 +934,10 @@ def cmd_validate(project: ProjectFile, area: Area, root: Path) -> list[str]:
                     f"{rel}:1: rule file {rule_file} is new in the template and not imported here, so its "
                     f"rules never load — run {ADD_MISSING_COMMAND} to enter it")
 
+    from_packages = package_rule_ids(root, area.name)
     for override in project.overrides:
-        if override.id not in known_ids:
+        if (override.id not in known_ids and override.id not in from_packages
+                and not package_rule_unloaded(root, area.name, override.id)):
             findings.append(
                 f"{rel}:{override.line}: `{override.id}` is not part of any included rule set"
             )

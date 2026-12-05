@@ -746,6 +746,10 @@ def read_advisory_lines(root: Path) -> list[str]:
         return []
 
 
+def _more_inbox(count: int) -> str:
+    return f"… +{count} more (docs/ai/inbox/)"
+
+
 def render_board(
     branch_label: str,
     commit: Optional[dict[str, str]],
@@ -765,8 +769,13 @@ def render_board(
     footer: bool = True,
     update_line: Optional[str] = None,
     advisory_lines: Optional[list[str]] = None,
+    hidden_mine: int = 0,
+    hidden_all: int = 0,
+    hidden_answered: int = 0,
 ) -> str:
-    """`update_line` (a pending template update) goes under "Status" when that section is shown.
+    """`hidden_mine`, `hidden_all` and `hidden_answered` (entries cut from the lists above) each add one
+    `… +N more (docs/ai/inbox/)` line below their list; nothing is added when they are 0.
+    `update_line` (a pending template update) goes under "Status" when that section is shown.
     `advisory_lines` (active critical template advisories) go right below the title, whatever sections follow.
     `footer` False leaves the closing "Generated" lines out (the session-start excerpt).
     `generated_at` None (mode `shared`) leaves the timestamp out; with `commit` and `dirty` None
@@ -802,16 +811,22 @@ def render_board(
     if waiting_mine is not None or answered_entries is not None:
         lines.append("## Waiting for you")
         combined = list(waiting_mine or []) + list(waiting_all or [])
-        if combined:
-            lines.extend(f"- {entry}" for entry in combined)
+        lines.extend(f"- {entry}" for entry in waiting_mine or [])
+        if hidden_mine:
+            lines.append(f"- {_more_inbox(hidden_mine)}")
+        lines.extend(f"- {entry}" for entry in waiting_all or [])
+        if hidden_all:
+            lines.append(f"- {_more_inbox(hidden_all)}")
         if waiting_other_count:
             lines.append(f"- For others: {waiting_other_count} waiting")
-        if not combined and not waiting_other_count:
+        if not combined and not waiting_other_count and not hidden_mine and not hidden_all:
             lines.append("- (none)")
         lines.append("")
         lines.append("### Answered — the assistant processes these")
         if answered_entries:
             lines.extend(f"- {entry}" for entry in answered_entries)
+            if hidden_answered:
+                lines.append(f"- {_more_inbox(hidden_answered)}")
         else:
             lines.append("- (none)")
         lines.append("")
@@ -857,24 +872,32 @@ EXCERPT_LIMIT = 2000      # characters of the session-start board excerpt
 EXCERPT_LINE_LIMIT = 300  # characters per excerpt line
 
 
-def _excerpt_section(header: list[str], items: list[str], room: int, more_line: str) -> list[str]:
-    """`header` plus as many of `items` as fit in `room` characters; the rest becomes one
-    `+N more` line (itself counted). With no items: `- (none)`. Never less than the header."""
+def _excerpt_section(header: list[str], items: list[str], room: int, more_line: str,
+                     extra: int = 0, tail: Optional[str] = None) -> list[str]:
+    """`header` plus as many of `items` as fit in `room` characters; the rest, plus `extra` entries that
+    never made it into `items`, becomes one `+N more` line (itself counted). `tail` is a closing line that
+    is no entry: always shown after the `+N more` line, never part of N. With nothing at all: `- (none)`.
+    Never less than the header."""
     lines = list(header)
     used = sum(len(ln) + 1 for ln in lines)
-    if not items:
-        return lines + ["- (none)"]
+    tail_line = f"- {tail}" if tail else ""
+    if not items and not extra:
+        return lines + ([tail_line] if tail_line else ["- (none)"])
+    if tail_line:
+        used += len(tail_line) + 1
     kept: list[str] = []
     for index, item in enumerate(items):
         line = f"- {item}"
-        left = len(items) - index - 1
+        left = len(items) - index - 1 + extra
         reserve = 0 if left == 0 else len(more_line.format(n=left)) + 1
         if used + len(line) + 1 + reserve > room:
             break
         kept.append(line)
         used += len(line) + 1
-    if len(kept) < len(items):
-        kept.append(more_line.format(n=len(items) - len(kept)))
+    if len(kept) < len(items) or extra:
+        kept.append(more_line.format(n=len(items) - len(kept) + extra))
+    if tail_line:
+        kept.append(tail_line)
     return lines + kept
 
 
@@ -897,35 +920,41 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
         return value if len(value) <= EXCERPT_LINE_LIMIT - 2 else value[:EXCERPT_LINE_LIMIT - 3] + "…"
 
     waiting: list[str] = []
+    waiting_extra = 0
+    answered_extra = 0
+    others_line: Optional[str] = None
     answered: list[str] = []
     tasks: list[str] = []
     if inbox_entries is not None:
         open_entries, answered_all = split_entries(inbox_entries)
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
         waiting = [_format_entry(e) for e in mine_open[:OPEN_LIMIT] + all_open[:OPEN_LIMIT]]
+        waiting_extra = max(len(mine_open) - OPEN_LIMIT, 0) + max(len(all_open) - OPEN_LIMIT, 0)
         if other_open:
-            waiting.append(f"For others: {len(other_open)} waiting")
+            others_line = cut(f"For others: {len(other_open)} waiting")
         answered = [_format_entry(e) for e in answered_all[:ANSWERED_LIMIT]]
+        answered_extra = max(len(answered_all) - ANSWERED_LIMIT, 0)
     if all_tasks is not None:
         own = [t for t in all_tasks if _is_own_task(t, my_identity)]
         tasks = [_task_line(t) for t in _order_tasks(own)]
-    if not (waiting or answered or tasks):
+    if not (waiting or answered or tasks or others_line):
         return ""
     more = f"… +{{n}} more (full board: {board_file})"
-    # Fixed costs of the later sections (heading + one line) are held back while an earlier one fills.
-    hold = 90
+    # Each later section keeps its fixed lines (heading, a `+N more` line, for the waiting section the
+    # `For others` line, and the blank line before it) out of what an earlier section may take.
+    more_cost = len("- " + more.format(n=9999)) + 1
     parts = [
-        ("tasks", ["## Open tasks"], [cut(x) for x in tasks]),
-        ("answered", ["### Answered — the assistant processes these"], [cut(x) for x in answered]),
-        ("waiting", ["## Waiting for you"], [cut(x) for x in waiting]),
+        ("tasks", ["## Open tasks"], [cut(x) for x in tasks], 0, None),
+        ("answered", ["### Answered — the assistant processes these"], [cut(x) for x in answered],
+         answered_extra, None),
+        ("waiting", ["## Waiting for you"], [cut(x) for x in waiting], waiting_extra, others_line),
     ]
+    fixed = [len(header[0]) + 1 + more_cost + 1 + (len(tail) + 3 if tail else 0) for _, header, _, _, tail in parts]
     built: dict[str, list[str]] = {}
     used = 0
-    for position, (name, header, items) in enumerate(parts):
-        later = hold * (len(parts) - position - 1)
-        if name == "waiting":
-            later = 0
-        built[name] = _excerpt_section(header, items, max(limit - used - later, 0), "- " + more)
+    for position, (name, header, items, extra, tail) in enumerate(parts):
+        later = sum(fixed[position + 1:])
+        built[name] = _excerpt_section(header, items, max(limit - used - later, 0), "- " + more, extra, tail)
         used += sum(len(ln) + 1 for ln in built[name]) + 1
     out: list[str] = []
     for name in ("tasks", "waiting", "answered"):  # shown in this order; budgeted tasks, answered, waiting
@@ -1125,6 +1154,9 @@ def main(argv: list[str]) -> int:
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
         mine_answered, all_answered, _other_answered = _group_by_recipient(answered_all, my_identity)
 
+        hidden_mine = max(len(mine_open) - OPEN_LIMIT, 0)
+        hidden_all = max(len(all_open) - OPEN_LIMIT, 0)
+        hidden_answered = max(len(answered_all) - ANSWERED_LIMIT, 0)
         waiting_mine = [_format_entry(e) for e in mine_open[:OPEN_LIMIT]]
         waiting_all = [_format_entry(e) for e in all_open[:OPEN_LIMIT]]
         # The summary's own count below is the full "open" total (mine + all + other), not the
@@ -1138,6 +1170,7 @@ def main(argv: list[str]) -> int:
         view_entries = sorted(mine_open + all_open + mine_answered + all_answered, key=_sort_key)
     else:
         waiting_mine = waiting_all = answered_entries = None
+        hidden_mine = hidden_all = hidden_answered = 0
         waiting_mine_total = waiting_all_total = 0
         waiting_other_count = 0
         view_entries = []
@@ -1148,6 +1181,7 @@ def main(argv: list[str]) -> int:
         waiting_other_count, answered_entries, task_titles, backlog_titles, generated_at,
         heading=None, decisions=decisions, others=others, update_line=read_update_line(root),
         advisory_lines=read_advisory_lines(root),
+        hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
     )
 
     board_path = root / board_rel
@@ -1163,6 +1197,7 @@ def main(argv: list[str]) -> int:
             waiting_other_count, answered_entries, task_titles, backlog_titles, None,
             heading=my_identity, decisions=decisions,
             others=others_own_files if others_value == "on" else None,
+            hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
         )
         actlib.write_text_lf(root / "docs" / "ai" / versioned_name, versioned_content)
 
