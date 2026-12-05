@@ -25,8 +25,10 @@ already past the newest release keeps its state.
 3. **Consent before step 5** (`.act/` is replaced): rerun without `--plan`, or with `--yes` only once the human
    agreed. If the project edited `.act/` since the last update, ask what to do and pass
    `--on-local-changes rescue|discard|abort` (`rescue` moves the edits to `docs/ai/local/`).
-   The consent covers the commit the plan showed (`[1/10]` names it): the real run, within an hour, applies that
-   commit and says so when the source moved on since.
+   The consent covers the commit the plan showed (`[1/10]` names it), with no time limit, as long as nothing else
+   was installed meanwhile: the real run applies that commit and says so when the source moved on since. A plan is
+   applied only in the act-update run that made it; a new act-update always starts again with a fresh `--plan` for
+   the newest state. A plan that no longer fits stops the real run before any fetch: run `--plan` again.
 4. A project from before the changelog file is offered `CHANGELOG.md` by migration `007-changelog-file` (the plan
    lists it). Tell the human before step 3 that the row `changelog` = `off` under § Formats in `docs/ai/config.md`
    declines it; `config.py` cannot set a missing row, `.act/skeleton/config.md` shows its shape.

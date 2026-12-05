@@ -44,6 +44,7 @@ false alarms and a truer `update.py --plan`.
 - `rules.py --list` shows an own rule as `[+] <id> — <first sentence>` (the sentence alone without an id), cut at about 100 characters.
 
 ### Changed
+- `update.py --plan` no longer expires. A real run applies the plan only if source, channel, `--ref` and installed commit match; otherwise it stops before fetching, keeps the file and asks for a new `--plan`. `--plan` clears the old file first.
 - Rule `R-work-record-now`: an addition to an open entry goes into the section it changes; history and the open part sit at the bottom, headings in `language-docs`, the answer label stays last.
 - Rule `R-work-record-now`: a point handed from one entry to another is written into the receiver, with its origin, in the same step; only then does the giver note the hand-over.
 - Rule `R-human-ask`: before a step goes to the human for lack of access or knowledge, the set-up ways are checked (integrations doc, MCP servers, other sessions); the todo names what was checked.

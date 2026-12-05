@@ -51,10 +51,13 @@
 #   user chose abort at step 2 or declined at step 4, --catch-up found .act/ hand-edited, or the
 #   installed version is older than v2.2.0 -- that project goes through act-adopt; nothing is changed).
 #
-# The plan binds the consent: a git source's --plan writes .act-local/update-plan.json (source, channel,
-#   --ref argument, resolved ref, the fetched commit, time). A real run within an hour of it, with the same
-#   source, channel and no --ref, applies exactly that commit (and says so when the source moved on);
-#   a real run that ends with exit 0 removes the file. Limit: a plain-folder source has no commit, so it
+# The plan binds the consent: a git source's --plan removes any old plan file first, then writes
+#   .act-local/update-plan.json (source, channel, --ref argument, resolved ref, the fetched commit, the
+#   installed commit, time). The plan has no time limit. A real run whose source, channel, --ref argument and
+#   installed commit equal the plan's applies exactly that commit (and says so when the source moved on);
+#   a plan that does not fit (or cannot be read) stops the real run with exit 1 before any fetch, changes
+#   nothing and keeps the file: run --plan again. A run with --ref ignores the plan. A real run that ends
+#   with exit 0 removes the file. Limit: a plain-folder source has no commit, so it
 #   gets no plan file and a real run ignores any plan. A fetched tree that is itself a set-up project
 #   (.act-lock.json and docs/ai/config.md at its root) is refused, with the address to use instead.
 
@@ -880,7 +883,6 @@ def _downgrade_warning(checkout: Path, fetched: Optional[str], source: str) -> O
 # ---------------------------------------------------------------------------
 
 _PLAN_FILE = "update-plan.json"
-_PLAN_MAX_AGE_S = 3600
 _REMOTE_URL = re.compile(r"^(?!file://)[A-Za-z][A-Za-z0-9+.-]*://", re.IGNORECASE)  # file:// is a local folder
 _REMOTE_SCP = re.compile(r"^[^@/\s]+@[^:/\s]+:")
 
@@ -902,7 +904,7 @@ def _write_plan(root: Path, source: str, channel: str, ref_arg: str, resolved_re
         return
     data = {
         "source": source, "channel": channel, "ref_arg": ref_arg, "resolved_ref": resolved_ref,
-        "commit": commit, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "commit": commit, "installed_commit": _installed_state(root)[1], "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -919,11 +921,12 @@ def _drop_plan(root: Path) -> None:
         pass
 
 
-def _load_plan(root: Path, source: str, channel: str, args: argparse.Namespace) -> tuple[Optional[dict], str]:
-    """(plan to apply, "") or (None, line to print). A plain-folder source ignores any plan silently."""
+def _load_plan(root: Path, source: str, channel: str, args: argparse.Namespace) -> tuple[Optional[dict], str, bool]:
+    """(plan to apply, line to print, stop). A plain-folder source ignores any plan silently. stop is True when
+    a plan file exists that does not fit this run (or cannot be read) and the run names no --ref."""
     path = _plan_path(root)
     if args.plan or not path.is_file() or _is_plain_dir(source):
-        return None, ""
+        return None, "", False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         created_text = str(data["created"])
@@ -933,24 +936,26 @@ def _load_plan(root: Path, source: str, channel: str, args: argparse.Namespace) 
             raise ValueError("bad created or commit")
         fields = {k: str(data[k]) for k in ("source", "channel", "ref_arg", "resolved_ref")}
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return None, f"plan from ? not used: {path} is not readable ({exc.__class__.__name__})"
-    age = (datetime.now(timezone.utc) - created).total_seconds()
+        return None, f"plan from ? not used: {path} is not readable ({exc.__class__.__name__})", not args.ref
+    installed = data.get("installed_commit") if isinstance(data, dict) else None
     reason = ""
     if args.ref:
-        reason = "this run names --ref"
-    elif age > _PLAN_MAX_AGE_S:
-        reason = f"older than {_PLAN_MAX_AGE_S // 60} minutes"
-    elif age < -60:
+        return None, f"plan from {created_text} not used: this run names --ref", False
+    if (datetime.now(timezone.utc) - created).total_seconds() < -60:
         reason = "created in the future"
+    elif not isinstance(installed, str):
+        reason = "made by an older update.py"
     elif fields["source"] != source:
         reason = "it was made for another source"
     elif fields["channel"] != channel:
         reason = "it was made for another channel"
     elif fields["ref_arg"] != (args.ref or ""):
         reason = "it was made with another --ref"
+    elif installed != _installed_state(root)[1]:
+        reason = "another template state was installed since it was made"
     if reason:
-        return None, f"plan from {created_text} not used: {reason}"
-    return {**fields, "commit": commit}, ""
+        return None, f"plan from {created_text} not used: {reason}", True
+    return {**fields, "commit": commit, "created": created_text}, "", False
 
 
 def _rev_of(checkout: Path, name: str) -> str:
@@ -4258,6 +4263,9 @@ def main(argv: list[str]) -> int:
         print("\n".join(lines))
         return code
 
+    if args.plan:  # a --plan that fails must leave no plan behind
+        _drop_plan(actlib.repo_root())
+
     too_old = _too_old_message(actlib.repo_root())
     if too_old:
         print(f"update.py: {too_old}", file=sys.stderr)
@@ -4300,6 +4308,13 @@ def main(argv: list[str]) -> int:
     # aim this one run elsewhere, so they leave the local update note alone.
     own_state = not (args.channel or args.source or args.ref)
     follows_tip_without_tags = False
+    used_plan, plan_line, plan_stop = _load_plan(root, source, channel, args)
+    if plan_stop:
+        print(f"update.py: {plan_line}\nupdate.py: nothing was fetched or changed, the plan file is kept. Run "
+              "`python .act/scripts/update.py --plan` again and apply what it shows.", file=sys.stderr)
+        return 1
+    if plan_line:
+        print(f"[act] {plan_line}")
     pending_release_note = None  # written only once the fetched source passed the project-source check
     if not args.ref:
         _channel_hint_once(root, channel_origin, plan)
@@ -4325,9 +4340,8 @@ def main(argv: list[str]) -> int:
                     pending_release_note = _release_result(release_tag or "", release_tag_commit)
                 print(f"[act] channel release: {release_text}")
 
-    used_plan, plan_line = _load_plan(root, source, channel, args)
-    if plan_line:
-        print(f"[act] {plan_line}")
+    if used_plan:
+        print(f"[act] using the plan from {used_plan['created']} (commit {used_plan['commit'][:7]})")
     tmp_root = Path(root) / ".act-local" / "update-tmp"
     _rmtree_robust(tmp_root)
     tmp_root.mkdir(parents=True, exist_ok=True)
