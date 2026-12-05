@@ -10,18 +10,18 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
-The teaching skills `act-teach` and `act-slides` move into the package `teach`, which the update offers; fewer
-false alarms and a truer `update.py --plan`.
+## [2.8.0] - 2026-12-05
+
+Security checks close the bypasses through git options, further git commands, `wsl`, `$(…)` and PowerShell; the teaching skills move into the package `teach`; the status line, worker refusals and `update.py --plan` get quieter and truer.
 
 ### Highlights
-- The skills `act-teach` and `act-slides` are no longer part of the template; they come as the package `teach`
-  (`/act-packages add teach`), and the `standard` profile no longer lists them.
-- `update.py --plan` judges rule moves against the fetched template's rule files, so a `docs/ai/local/rules.md`
-  that only a move would change is named as one the update writes into and leaves out of its commit.
-- `security_scan --deps` and the deps-scan check show the smallest osv-scanner fix newer than the installed one; a
-  finding without one is marked as a likely range artifact, cross-checked by npm, pnpm, composer or pip-audit.
+- **Teaching skills are a package:** `act-teach` and `act-slides` are now the package `teach` (`/act-packages add teach`); the `standard` profile no longer lists them.
+- **Four bypasses closed:** a secret read via `git --attr-source`; worker git commands (`receive-pack`, `worktree`, `gc`, `fetch`, `clone`); `wsl` and `$(…)` detours; PowerShell forms (`. git reset`, `cmd /c git`). Older projects: one warning.
+- **`update.py --plan` is truer:** it judges rule moves against the fetched template, so a `docs/ai/local/rules.md` that only a move would change is named as one the update writes into and leaves out of its commit.
+- **Osv fix hints:** `security_scan --deps` and the deps-scan check show the smallest osv-scanner fix newer than the installed one; a finding without one is marked a likely range artifact, cross-checked by npm, pnpm, composer or pip-audit.
+- **Quieter status line:** it shows only what is new, as in `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: open questions, todos in their first 24 hours, a waiting update, the context with its limit.
 
-### Upgrading
+### Upgrading from v2.7.0
 - Using `act-teach` or `act-slides`: run `/act-packages add teach` after the update; an unedited copy of the two
   skills goes with the update, an edited one stays.
 - The update adds a `PermissionDenied` hook entry to `.claude/settings.json`; start a new session so Claude Code reads it.
@@ -53,7 +53,6 @@ false alarms and a truer `update.py --plan`.
 - An answered inbox question is the dated approval for exactly the step and text it names; after a refusal by the tool's permission check, no second attempt before a narrow permission is in place.
 - Rule `R-work-handover`: from `context-hint` on no worker starts for a new topic; a request is only booked, running work is committed, then `/clear`. A higher limit needs the human's explicit number.
 - The orchestrator's `PROTECTED FILES CHANGED` report adds that the change is expected and no error when the call ran the template's `update.py`, `packages.py`, `init.py` or `adopt.py`.
-- The status line shows only what is new, as in `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: open questions for you, todos in their first 24 hours, a waiting update, the context with its `context-hint` limit.
 - Whiteboard entries are processed only once their owner says they are done writing, and then leave the file in the same step. An existing `docs/ai/README.md` keeps its text; the new one is `.act/skeleton/README.md`.
 - `init.py --target`, and so `adopt.py --apply`, writes the scaffold `README.md` when the root has no README (any name or case: `readme.rst`, `README`); an existing one stays, `update.py` adds none.
 - The refusal of an overlapping worker start also names a worker that already finished or never started: the fallback
@@ -76,9 +75,7 @@ false alarms and a truer `update.py --plan`.
   shutil.rmtree(r'<literal path>')"`, or file by file.
 - The hashes of generated files (`CLAUDE.md`, `AGENTS.md`, `docs/ai/local/rules.md`, `.github/hooks/act.json`) moved
   from `.act-local/cache.json` into `.act-lock.json`, so a fresh clone renews a stale bridge; migration `014` moves them.
-- The refusal of a Bash or PowerShell call by `git-discard`, `commit-pathspec`, `worker-git-write`,
-  `git-metadata-guard`, `recursive-delete`, `template-write-guard` and `worker-write-scope` ends with: nothing of the
-  call ran, also not the steps around.
+- A refusal of a Bash or PowerShell call by `git-discard`, `commit-pathspec`, `worker-git-write`, `git-metadata-guard`, `recursive-delete`, `template-write-guard` or `worker-write-scope` ends with: nothing of the call ran.
 - The refusals of `worker-git-write` and `worker-write-scope` end with a way out for a worker: name the git step, or
   the file and the change, in the result (read-only: return it); `worker-git-write` also points to the list of refused
   forms.
