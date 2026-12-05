@@ -44,6 +44,7 @@ false alarms and a truer `update.py --plan`.
 - `rules.py --list` shows an own rule as `[+] <id> — <first sentence>` (the sentence alone without an id), cut at about 100 characters.
 
 ### Changed
+- The orchestrator's `PROTECTED FILES CHANGED` report adds that the change is expected and no error when the call ran the template's `update.py`, `packages.py`, `init.py` or `adopt.py`.
 - The status line shows only what is new, as in `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: open questions for you, todos in their first 24 hours, a waiting update, the context with its `context-hint` limit.
 - Whiteboard entries are processed only once their owner says they are done writing, and then leave the file in the same step. An existing `docs/ai/README.md` keeps its text; the new one is `.act/skeleton/README.md`.
 - `init.py --target`, and so `adopt.py --apply`, writes the scaffold `README.md` when the root has no README (any name or case: `readme.rst`, `README`); an existing one stays, `update.py` adds none.

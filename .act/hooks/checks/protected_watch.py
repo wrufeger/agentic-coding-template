@@ -81,6 +81,10 @@
 #     PowerShell, cmd) expands anything in a key, a value or a path: an argument with a character outside a
 #     small safe set is written as a Python string literal with `\xNN` escapes, one that begins with `@`
 #     (PowerShell splatting) or `-` or holds a comma (PowerShell array) is put in double quotes.
+#     An orchestrator call that ran one of the template's own writers (`_template_writer`: `update.py`,
+#     `packages.py`, `init.py` or `adopt.py` under `.act/scripts/` in a Bash or PowerShell command) gets one
+#     more line: such a run writes these files on purpose, so the change is expected and no error, and the
+#     context does not ask to tell the human.
 #     One exception, the orchestrator's call only (`_own_skill_copies`): an added or modified file whose path is
 #     exactly (case-sensitive) a destination the copy step itself lists (init.copy_targets for the project's
 #     `tools`, plus own skills from the lock's `copies`), not in the lock's `removed_by_user`, and whose bytes
@@ -1549,6 +1553,22 @@ def _describe(root: str, change: dict) -> str:
     return text
 
 
+_TEMPLATE_WRITERS = ("update.py", "packages.py", "init.py", "adopt.py")
+
+
+def _template_writer(payload: dict) -> str | None:
+    """The template script (`.act/scripts/<name>`, one of _TEMPLATE_WRITERS) that a Bash or PowerShell call of
+    the orchestrator ran, or None: such a run writes hook entries, settings and skill copies on purpose."""
+    if payload.get("agent_id") or payload.get("tool_name") not in ("Bash", "PowerShell"):
+        return None
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return None
+    command = command.replace("\\", "/")
+    return next((name for name in _TEMPLATE_WRITERS if f".act/scripts/{name}" in command), None)
+
+
 def _who(payload: dict) -> str:
     agent_id = payload.get("agent_id")
     if not agent_id:
@@ -1740,13 +1760,21 @@ def _report(event: str, payload: dict, root: str, base: str, changes: list, resu
     commands = []
     for change, result in zip(changes[:_MAX_LISTED], results):
         commands.extend(f"  {line}" for line in _restore_commands(base, change, result["kept"]))
+    writer = _template_writer(payload)
+    expected = (
+        f"This call ran the template's {writer}, which writes these files on purpose: expected during an update "
+        "or install, not an error."
+    ) if writer else ""
     context = (
         f"[act] protected-watch: {head} (R-safe-git-metadata).\n" + "\n".join(lines)
-        + "\nReported only; the new state is the reference from now on. If this was not intended, tell the human now. "
-        "To put back the previous version the human runs (the assistant's own writes to hooks and git config are refused):\n"
+        + (f"\n{expected} No need to alarm the human; the new state is the reference from now on. " if writer else
+           "\nReported only; the new state is the reference from now on. If this was not intended, tell the human now. ")
+        + "To put back the previous version the human runs (the assistant's own writes to hooks and git config are refused):\n"
         + "\n".join(commands)
     )
     message = f"⚠️ PROTECTED FILES CHANGED by {who} (reported only):\n" + "\n".join(lines)
+    if writer:
+        message += f"\nℹ️ {expected}"
     return {"context": context, "message": message}
 
 
