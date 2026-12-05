@@ -21,3 +21,6 @@ field = shared); the board lists tasks for others apart (`board-others` in `docs
 the body is written as duration and tokens, never person-days: `~45 min · ~600k tkn fresh · ~15M tkn cache` plus
 the assumption behind it, worked out from `python .act/scripts/usage.py --estimates` (runs × median, up to the
 80th percentile) or, without measured runs, from experience in the same form.
+
+An addition to the goal or the check criteria is worked into them, not appended below; what is still
+missing stands last, after `---`, under `## Open` (`R-work-record-now`).

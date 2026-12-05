@@ -44,6 +44,13 @@ false alarms and a truer `update.py --plan`.
 - `rules.py --list` shows an own rule as `[+] <id> — <first sentence>` (the sentence alone without an id), cut at about 100 characters.
 
 ### Changed
+- Rule `R-work-record-now`: an addition to an open entry goes into the section it changes; history and the open part sit at the bottom, headings in `language-docs`, the answer label stays last.
+- Rule `R-work-record-now`: a point handed from one entry to another is written into the receiver, with its origin, in the same step; only then does the giver note the hand-over.
+- Rule `R-human-ask`: before a step goes to the human for lack of access or knowledge, the set-up ways are checked (integrations doc, MCP servers, other sessions); the todo names what was checked.
+- Rule `R-cost-wait`: when a worker's final message says it waits for its own background work and that work has ended, the orchestrator checks the result directly instead of waiting on.
+- Assignment header `Tests:` names the files and folders the runs really read, no parent folder; the runs work in the throwaway folder, with `TEMP`/`TMP`/`TMPDIR` pointed there where the runner allows.
+- An answered inbox question is the dated approval for exactly the step and text it names; after a refusal by the tool's permission check, no second attempt before a narrow permission is in place.
+- Rule `R-work-handover`: from `context-hint` on no worker starts for a new topic; a request is only booked, running work is committed, then `/clear`. A higher limit needs the human's explicit number.
 - The orchestrator's `PROTECTED FILES CHANGED` report adds that the change is expected and no error when the call ran the template's `update.py`, `packages.py`, `init.py` or `adopt.py`.
 - The status line shows only what is new, as in `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: open questions for you, todos in their first 24 hours, a waiting update, the context with its `context-hint` limit.
 - Whiteboard entries are processed only once their owner says they are done writing, and then leave the file in the same step. An existing `docs/ai/README.md` keeps its text; the new one is `.act/skeleton/README.md`.

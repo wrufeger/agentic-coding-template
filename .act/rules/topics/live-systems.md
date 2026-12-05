@@ -19,6 +19,10 @@ carry over to the next similar case on its own — a new case needs a new approv
 assignment quotes it with its date and the plan it was given for; a summary such as "approved" does not
 carry it, and the approval covers only the steps that plan names.
 
+An answered inbox question is the dated approval for exactly the step and the text it names, dated by the
+answer. A question that leaves out the target, or the text the step would send, gives no approval with its
+answer.
+
 ## Before any changing action
 
 Save the current state first — a backup, an export, a copy of the configuration file — and name
@@ -59,7 +63,8 @@ tag (title, notes, pre-release flag): published by `act-release` as its last ste
   script goes to `feedback.py --add --kind bug`. Writing into an issue or PR while working follows the same flow,
   never on the assistant's own initiative.
 - **Approval:** a preview plus the human's explicit "yes" in the chat, per action, is the dated
-  approval for exactly that action. Show what will be sent — target, title, text, labels — and write
+  approval for exactly that action; so is an answered inbox question that names the target and the text.
+  Show what will be sent — target, title, text, labels — and write
   exactly that, nothing more; one "yes" covers one action, never the next one. A draft PR/MR is not
   a published one: making it ready is its own "yes" (see "Making something visible" above), and `forge.py` cannot do it —
   the human in the web interface, or the orchestrator after that "yes".

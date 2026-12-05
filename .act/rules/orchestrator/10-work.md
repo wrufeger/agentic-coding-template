@@ -4,13 +4,21 @@ summary: recording, process errors, restarts, concept-first, config.md, handover
 
 ## `R-work-record-now` — Write immediately, not at session end
 
-summary: journal, task status, and inbox entries updated right after each step; open entries a booking, commit or finished task touches updated in the same step
+summary: journal, task status, inbox entries updated right after each step, touched open entries in the same step; additions worked into their section, open part last; a hand-over written to the receiver first
 
 Journal, task status, and new questions go to their place right after the step that produced them,
 while the evidence is still fresh — not reconstructed from memory later. Where a question or open
 decision goes: `R-human-ask`. When an answer is booked, a commit made or a task finished, the open
 entries it touches (a report, question, todo or backlog item that names it or rests on it) are brought
 up to date in the same step: corrected, or archived once covered.
+
+An addition to an open entry (question, todo, task, backlog item) is worked into the section it changes and
+replaces the assistant's own outdated text; it is never appended below as an addendum. Order: the information,
+`## History` with one line per event, and last, after `---`, `## Open` (headings in `language-docs`) with a
+question's options and the answer label as the last line, the missing parts of a task or backlog item, or a
+todo's step for the human. The human's text stays untouched (`R-human-text`); a task's working state stays in
+`entries.py state`. A point passed on to another entry is written into the receiver in the same step, with its
+origin; only then does the giver note the hand-over.
 
 ## `R-work-process-error` — A process error is reported and fixed the first time
 
@@ -49,7 +57,7 @@ unchanged. If the project changes in a way `config.md` describes, update it in t
 
 ## `R-work-handover` — Every step ends ready to hand over
 
-summary: state, open task, decisions and assumptions recorded for a fresh session; handover check before /clear
+summary: state, open task, decisions and assumptions recorded for a fresh session; handover check before /clear; from context-hint no worker for a new topic
 
 Even a sub-step is done only once a fresh session with no prior context could pick it up: status and
 next step in `entries.py state <id> <text>` (`--wait` for a task waiting on someone or something), the
@@ -65,3 +73,8 @@ what it finds, and leave every open task's state line so the board alone names i
 then does the closing line say "now `/clear`" with the context size as `ctx <n>k` (`python
 .act/scripts/context_size.py`), no sentence to copy: after `/clear` a bare "continue" picks up from the
 board (`R-work-session-start`).
+
+From `context-hint` on, no worker starts for a new topic: a new request is only booked (backlog or inbox),
+what is running is finished and committed, then the task boundary with `/clear` follows. A higher limit holds
+only on the human's explicit instruction with a number, for that assignment alone; it is not lifted by
+"continue", a release assignment or a new request.

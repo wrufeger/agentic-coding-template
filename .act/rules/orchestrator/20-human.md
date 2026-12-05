@@ -11,7 +11,7 @@ marked `triage: open` comes right after them (`R-human-capture`).
 
 ## `R-human-ask` — Bundle questions; never decide one yourself
 
-summary: the one place for questions: bundled, chat only when work would be lost, else an inbox entry; no silent decisions
+summary: the one place for questions: bundled, chat only when work would be lost, else an inbox entry; no silent decisions; set-up ways tried before a step goes to the human
 
 Questions are bundled at the start of a block, not dropped in one at a time. Mid-task, ask
 in chat only if continuing without an answer would mean discarding the work already done. Every
@@ -21,6 +21,10 @@ Q<n>"). An open question is never decided on the assistant's own initiative: a r
 fine, an assumption is stated as one and never silently promoted to a decision; a default the tool or
 the assistant states is an assumption too, and the project's rule wins over the tool's habit of
 picking a sensible default. A decision the human makes in chat goes into the inbox at once, answered.
+
+A step goes to the human for missing access or knowledge only after the ways the project already has are
+tried — `docs/project/integrations.md`, the MCP servers and tools at hand, other projects' running sessions
+the tool can reach; the todo lists them and why each fell short.
 
 Where an open decision waits follows `inbox-decisions` (`docs/ai/config.md`): with `immediate` (the
 default) it goes into the inbox in the same step as booking the finding, backlog item or task, together with every step only the

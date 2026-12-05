@@ -54,6 +54,13 @@ into the entry lands next to it as `img.png`). A generic or already taken name g
 `act-compact` folds the entry into its monthly file. `doctor` reports a file here that no
 Markdown file under `docs/` links.
 
+An open question or todo that grows (a new finding, a step done) is worked over, not added to at the end
+(`R-work-record-now`): an addition goes into the section it changes and replaces the assistant's own outdated
+text. Once there is a history, the order is the information, `## History` with one line per event, and last,
+after a blank line and a `---` line, `## Open` with what is still open: a question's options and its answer
+label, which stays the last line, or a todo's next step for the human. Headings follow `language-docs`; the
+human's own text stays as it is.
+
 ## `question` entries
 
 One question per file; decisions that belong together may stand in it as numbered parts (see below),

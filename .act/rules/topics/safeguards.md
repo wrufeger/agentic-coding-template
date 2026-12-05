@@ -55,6 +55,15 @@ next stop reads the transcript again). The hook says the same for a model the hu
 **different mechanism** — the assistant's own file tools instead of a shell command — is the
 obvious next step instead, and is often already the fix. Try it once, then report.
 
+## A refusal by the tool's permission check
+
+A rule changes no check of the tool itself. When the tool's permission check refuses a step the human has
+approved (in chat or through an answered inbox question, `topics/live-systems.md`), the orchestrator asks the
+human once for a narrow permission for exactly that tool and target in the local settings, written on the
+human's word, or leaves the step to the human; a worker hands the refusal back with its result. Until that
+permission is in place there is no second attempt, not even after a confirmation in chat, and a different
+tool counts as one.
+
 ## Preventing is cheaper than any of these loops
 
 - **Never a secret on the command line** (`R-safe-no-secret-cli`) — neither as an argument nor as an

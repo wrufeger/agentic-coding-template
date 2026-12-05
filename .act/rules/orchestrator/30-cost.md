@@ -22,7 +22,11 @@ The template's roles come before the tool's own agents (`Explore`, `general-purp
 `Write scope: <glob>[, <glob> ...]` (relative to the project root; `none` = read-only, and the only
 value for a role without a Write tool, which returns its result as text — a brief file is written by
 the orchestrator; throwaway material under `.act-local/tmp/` is free for every worker), `Cap: <n>`
-(tool calls; a note at the cap, refusal from 1.5×) and, where something runs, `Tests: <glob>[, <glob> ...]` (the tree it reads).
+(tool calls; a note at the cap, refusal from 1.5×) and, where something runs, `Tests: <glob>[, <glob> ...]` (the
+files and folders its runs really read, never a parent folder of them: a broad line blocks parallel builders
+through `worker-scope-overlap`). The runs work in the task's throwaway folder (`R-work-throwaway`), with
+`TEMP`/`TMP`/`TMPDIR` pointed there where the project's test runner allows it; what a test tool puts in the
+system temp on its own stays allowed.
 Checked mechanically by `worker-write-scope`, `worker-cap` and `worker-scope-overlap`. The tier follows
 from the role; a `Tier:` line names a deviation only; more reasoning:
 `builder-high`/`reviewer-high`. The estimate (`~<n> min · ~<n> tkn fresh · ~<n> tkn cache`, wall-clock
@@ -60,12 +64,14 @@ a second failure is red; the full checks follow the last builder.
 
 ## `R-cost-wait` — Let a started worker finish
 
-summary: letting a started worker finish; checking in only past the estimate
+summary: letting a started worker finish; checking in only past the estimate; no waiting on background work that has ended
 
 A worker reports back on its own when it is done; polling its status does not speed it up. Start it,
 then work on something independent or wait; check in only once the runtime clearly exceeds the
 estimate. Checked mechanically by `status-poll`. An addition from the human that concerns the running
-assignment does not wait for its end (`R-cost-amend`). Details: `topics/checks.md`.
+assignment does not wait for its end (`R-cost-amend`). A worker whose last message only announces that it
+waits for background work of its own that has already ended will not report again: the orchestrator checks
+its result directly. Details: `topics/checks.md`.
 
 ## `R-cost-amend` — Amend a running assignment instead of queuing a second
 
