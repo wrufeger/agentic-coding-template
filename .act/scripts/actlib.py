@@ -680,7 +680,7 @@ def drop_package(root: Path, package_id: str) -> bool:
 
 # ---------------------------------------------------------------------------
 # Pending template update — the result of the session-start background check
-# (.act-local/update-check-result.json), read by the session start, the board and the status line
+# (.act-local/update-check-result.json), read by the session start, the board and the status line (as `/act-update`)
 # ---------------------------------------------------------------------------
 
 _STABLE_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -726,7 +726,7 @@ def pending_update(root: Path) -> Optional[dict]:
     release = str(data.get("release") or "")
     label = str(data.get("label") or "").strip()
     if not _UPDATE_LABEL_RE.fullmatch(label):
-        label = ""  # a hand-edited value must not break the one-line status line; fall back below
+        label = ""  # a hand-edited value must not break a one-line display; fall back below
     if release:
         if data.get("channel") != "release" or channel != "release":
             return None
@@ -789,7 +789,7 @@ def locked_commit(root: Path) -> str:
 
 
 def remote_commit_label(root: Path, commit: str) -> str:
-    """What the status line and the board show for a template tip: its date -- `DD.MM.YYYY` when
+    """What the board shows for a template tip: its date -- `DD.MM.YYYY` when
     `language-docs` is German, else `YYYY-MM-DD` -- when it can be read without the network (a local
     source, or a commit the project repository already holds); otherwise the short hash."""
     lock = _read_json(root / ".act-lock.json") or {}

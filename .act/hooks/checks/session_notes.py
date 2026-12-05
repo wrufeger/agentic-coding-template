@@ -56,9 +56,8 @@ def _load_statusline():
 
 
 def _count_inbox_open(root: Path) -> int:
-    """Open inbox entries addressed to this identity or to everyone -- the very number the status
-    line shows as "waiting for you" (statusline._waiting_summary()), loaded by path so the two can
-    never count differently. 0 when the status line module or the board cannot be used."""
+    """Open inbox entries addressed to this identity or to everyone (statusline._waiting_summary()),
+    loaded by path so the two can never count differently. 0 when the status line module or the board cannot be used."""
     module = _load_statusline()
     return 0 if module is None else module._waiting_summary(root)[0]
 

@@ -294,7 +294,7 @@ def _commit_day(repo: Path, commit: str) -> Optional[str]:
 
 
 def _remote_commit_label(root: Path, commit: str) -> str:
-    """What the status line and the board show for a remote tip: its date or its short hash
+    """What the board and the session start show for a remote tip: its date or its short hash
     (actlib.remote_commit_label, shared with update.py)."""
     return actlib.remote_commit_label(root, commit)
 

@@ -70,9 +70,9 @@
 #     exists, or the text is empty. board.py reads the same file back and shows its last non-blank
 #     line next to the task's title. The first state for a task also writes "started: <timestamp>"
 #     into the task file's versioned header (the line then ends "— task marked started"), which is
-#     what board.py and the status line count as a running task; a note on a task not begun yet
+#     what board.py counts as a running task; a note on a task not begun yet
 #     belongs in the task file itself, not in `state`. With `--wait` the line reads "State
-#     <YYYY-MM-DD HH:MM> (wait): <text>": the task is then shown as waiting (board, status line)
+#     <YYYY-MM-DD HH:MM> (wait): <text>": the task is then shown as waiting (board)
 #     until the next plain `state` line; lines without the marker keep reading as before.
 #   "start": writes "started: <timestamp>" into the task's header without a state line —
 #     "entries: <id> marked started" or "entries: <id> already started (<value>)", exit 0; the same

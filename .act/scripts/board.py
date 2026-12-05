@@ -87,7 +87,7 @@ OTHERS_LIMIT = 10     # per list in the "Others" section
 STATE_DIR = Path(".act-local/state")
 FOR_RE = re.compile(r"(?im)^for:\s*(.+?)\s*$")
 # A task's "started:" header (entries.py state / start): with it the task counts as running or
-# waiting (classify_task()), without it as new — the board marks it, the status line counts all three.
+# waiting (classify_task()), without it as new — the board marks and counts all three.
 STARTED_RE = re.compile(r"(?im)^started:\s*(\S+)\s*$")
 STATUS_RE = re.compile(r"(?im)^status:\s*(\S+)\s*$")
 ID_RE = re.compile(r"(?im)^id:\s*(\S+)\s*$")

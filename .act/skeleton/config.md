@@ -98,11 +98,14 @@ copies and import lines back.
 
 ## Status line
 
-Claude Code's status line (`statusLine` in `.claude/settings.json`) shows what is waiting for you
-in `docs/ai/inbox/` and how many open tasks there are — set by the template the first time there is
-none yet. To turn it off for good: set your own `statusLine` command, even a trivial one — the
-template only ever replaces its own previously generated entry, never a different one, so yours
-then stays untouched by every later update. Removing the `statusLine` key outright turns it off
+Claude Code's status line (`statusLine` in `.claude/settings.json`) shows only what is new, for
+example `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: every open question for you
+until it is answered, an open todo during its first 24 hours, `/act-update` while a template update
+waits, and the context size with the `context-hint` limit. The template sets it the first time
+there is none yet; the board keeps the full list. To turn it off for good: set your own
+`statusLine` command, even a trivial one — the template only ever replaces its own previously
+generated entry, never a different one, so yours then stays untouched by every later update.
+Removing the `statusLine` key outright turns it off
 only until the next `init`/`update` run, which finds none set and adds the template's entry again
 (unless a user-wide one exists by then, see below) — not a lasting way to turn it off. If a
 user-wide `statusLine` already exists (`~/.claude/settings.json`), the project is left with none of
@@ -212,10 +215,10 @@ overwritten; one that contradicts `off` is reported once. The session start appl
 `context-hint`: a token count, or `off`. Once the session's context (the input of its last model call,
 read from the transcript) reaches this value, and again at each further multiple of it, the assistant
 gets a one-time note to suggest `/clear` or a new session at the next task boundary
-(`R-work-handover`); the status line shows the size as `ctx <n>k` either way. Every step of a long
-session re-sends the whole context, so a fresh session after a finished task is the largest saving
-there is. `task-wait-hours`: a started task counts as *waiting* rather than *running* in the status
-line and on the board when any one of these holds: its last state line was written with
+(`R-work-handover`); the status line shows the size as `ctx <n>k/<limit>k`, with `off` as
+`ctx <n>k`. Every step of a long session re-sends the whole context, so a fresh session after a
+finished task is the largest saving there is. `task-wait-hours`: a started task counts as *waiting*
+rather than *running* on the board when any one of these holds: its last state line was written with
 `entries.py state <id> --wait`; that line is older than this many hours (without a dated state line,
 the task's `started:` time counts instead); or an open inbox todo or question names its id (reports
 and notes do not count). A missing or malformed value counts as the default.

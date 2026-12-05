@@ -292,7 +292,7 @@ def _chat_language_short(config: dict[str, str]) -> str:
 
 def _human_line(state: dict) -> Optional[str]:
     """The `systemMessage`: one line with the rule files loaded, chat language, and the inbox: entries
-    answered but not yet processed, and the open ones (the status line's "waiting for you" count) --
+    answered but not yet processed, and the open ones (the board's "Waiting for you" count) --
     preceded by one line per active template advisory (state["advisory"]), when there are any."""
     advisory_lines = [str(line) for line in state.get("advisory") or []]
     if advisory_lines:

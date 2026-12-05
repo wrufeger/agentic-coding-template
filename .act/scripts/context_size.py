@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Purpose: Context size of the running Claude Code session, for the status line ("ctx 127k") and
-#          for the one-time /clear hint (checks/context_hint.py). Every model call of the main
+# Purpose: Context size of the running Claude Code session, for the status line ("ctx 127k/180k": size
+#          and `context-hint` limit) and for the one-time /clear hint (checks/context_hint.py). Every model call of the main
 #          session is recorded in its transcript (~/.claude/projects/<project>/<session>.jsonl;
 #          ~ is %USERPROFILE% on Windows) with `usage`: fresh input, cache creation and cache read
 #          together are the context that call sent along. The last such call of the main session
@@ -112,8 +112,9 @@ def format_tokens(tokens: int) -> str:
     return f"{round(tokens / 1000)}k" if tokens >= 1000 else str(tokens)
 
 
-def status_segment(payload: dict) -> Optional[str]:
-    """`ctx 127k` for the status line from stdin; the transcript is read only when the stdin JSON has no
+def status_segment(payload: dict, limit: Optional[int] = None) -> Optional[str]:
+    """`ctx 127k` for the status line from stdin, `ctx 127k/180k` when `limit` (the `context-hint`
+    threshold, see hint_threshold()) is given; the transcript is read only when the stdin JSON has no
     `context_window` at all (older Claude Code). `context_window` with a null `current_usage` (session
     start, right after /compact) gives None: the transcript would show the size from before the compaction."""
     try:
@@ -122,7 +123,10 @@ def status_segment(payload: dict) -> Optional[str]:
             path = payload.get("transcript_path")
             if isinstance(path, str) and path:
                 tokens = last_context_tokens(Path(path))
-        return None if tokens is None else f"ctx {format_tokens(tokens)}"
+        if tokens is None:
+            return None
+        text = f"ctx {format_tokens(tokens)}"
+        return text if limit is None else f"{text}/{format_tokens(limit)}"
     except Exception:  # noqa: BLE001
         return None
 
