@@ -102,6 +102,30 @@ class Doc:
     rows: list[Row]
 
 
+_FENCE_RE = re.compile(r"[ \t]*(`{3,}|~{3,})")
+
+
+def _fenced(lines: list[str]) -> set[int]:
+    """Indices of the lines of fenced code blocks, the fence lines themselves included. The rules of the migration
+    that adds `## Packages`: a fence opens with three or more backticks or tildes (indented or not) and closes with a
+    line of the same character, at least as long, with nothing after it; an unclosed fence runs to the end."""
+    found: set[int] = set()
+    fence: Optional[str] = None
+    for index, line in enumerate(lines):
+        text = line.rstrip("\r\n")
+        marker = _FENCE_RE.match(text)
+        if fence is not None:
+            found.add(index)
+            if marker and marker.group(1)[:1] == fence[:1] and len(marker.group(1)) >= len(fence) \
+                    and not text[marker.end():].strip():
+                fence = None
+            continue
+        if marker:
+            fence = marker.group(1)
+            found.add(index)
+    return found
+
+
 def _parse(text: str) -> Doc:
     """Split `text` at "\\n" only (a "\\r" stays on its line) and collect the table rows with their
     section, skipping header and separator rows by shape, never by wording."""
@@ -541,7 +565,10 @@ def _settings_blocks(lines: list[str], package_id: str) -> list[tuple[int, int]]
     """(index of the opening mark, index of the closing mark) of each complete settings block of the package."""
     found: list[tuple[int, int]] = []
     start: Optional[int] = None
+    fenced = _fenced(lines)
     for index, line in enumerate(lines):
+        if index in fenced:
+            continue
         stripped = line.strip()
         opening = _SETTINGS_MARK_RE.match(stripped)
         if opening:
@@ -585,13 +612,18 @@ def package_settings(text: str, package_id: str) -> dict[str, str]:
 def _insert_after(lines: list[str]) -> int:
     """The index after which a new settings block goes: the last line of the last block in § Packages, else of the
     section's first table. Raises PackageSettingError when there is no such section or no table in it."""
-    heading = next((i for i, line in enumerate(lines) if PACKAGES_SECTION_RE.match(line.strip())), None)
+    fenced = _fenced(lines)
+    heading = next((i for i, line in enumerate(lines) if i not in fenced and PACKAGES_SECTION_RE.match(line.strip())),
+                   None)
     if heading is None:
         raise PackageSettingError("docs/ai/config.md has no section `## Packages` (see `.act/skeleton/config.md`)")
-    end = next((i for i in range(heading + 1, len(lines)) if lines[i].strip().startswith("#")), len(lines))
+    end = next((i for i in range(heading + 1, len(lines))
+                if i not in fenced and lines[i].strip().startswith("#")), len(lines))
     inside: set[int] = set()
     last_block = None
     for index in range(heading + 1, end):
+        if index in fenced:
+            continue
         closing = _SETTINGS_END_RE.match(lines[index].strip())
         if closing:
             for start, stop in _settings_blocks(lines, closing.group(1)):
@@ -601,7 +633,8 @@ def _insert_after(lines: list[str]) -> int:
     if last_block is not None:
         return last_block
     first = next((i for i in range(heading + 1, end)
-                  if i not in inside and lines[i].strip().startswith("|") and lines[i].strip().endswith("|")), None)
+                  if i not in inside and i not in fenced and lines[i].strip().startswith("|")
+                  and lines[i].strip().endswith("|")), None)
     if first is None:
         raise PackageSettingError("section `## Packages` of docs/ai/config.md has no table")
     last = first

@@ -56,6 +56,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `update.py` | Pull a newer state of the template into an already-initialized project. Ten steps, always in the same order: fetch the template into a temp… | skill `act-update` (`--plan` and `--versions` alone are direct (skill `act-version`); names each active package's `requires-template` and a newer zip, fetches no package and runs no package code) |
 | `usage.py` | Local usage counter — how often each role starts, at which tier/model; how often each skill, slash command, script and checklist is used… | direct |
 | `whiteboard.py` | The per-person whiteboard `docs/ai/whiteboard-<identity>.md` — one versioned file for every person on a project, written by that person as… | direct (session start and init call it; run by hand to record entries as processed) |
+| `worker_scopes.py` | Free the recorded write scope of a worker of THIS session that demonstrably ended. The orchestrator's Agent/Task start records an entry… | direct (the overlap refusal names it; `--free` only with a transcript proof that the worker ended) |
 
 ## Libraries (no CLI, imported only)
 
@@ -1509,4 +1510,19 @@ options:
   --check     list new, changed, due and to-check entries (default)
   --seen      record every entry as processed
   --ensure    create docs/ai/README.md and the own whiteboard if missing
+```
+
+## `worker_scopes.py`
+
+Call: direct (the overlap refusal names it; `--free` only with a transcript proof that the worker ended)
+
+```text
+usage: worker_scopes.py [-h] [--free ID]
+
+List the not-ended worker entries of this session, or free one whose worker's end the session's
+transcript proves (nothing is deleted; an entry without proof stays).
+
+options:
+  -h, --help  show this help message and exit
+  --free ID   tool_use_id of the entry to free (only with a proof of its end)
 ```

@@ -58,9 +58,11 @@ reword, do nothing. The sentence follows the most frequent class of the window w
 reads already carries that sentence (the role's bridge, `docs/ai/local/rules.md`, `docs/project/coding_rules.md` or a rule file
 the workers load; compared without backticks, emphasis and line breaks), the options become report to the template,
 adopt anyway, reword, do nothing, the question names those files, and only the blocks after the last commit of the
-carrying file (without a commit, its modification date) count, from the day after it.
+carrying file (without a commit, its modification date) count, from the day after it. When the proposal is not the `read-only-scope` sentence, a class of that kind was counted and a blocked role has no write
+tool (its bridge `tools:` names neither `Write` nor `Edit`) and does not carry it, option a) adds the `read-only-scope` sentence for those roles.
 The sentences are these:
 
+- `cd_git`: Git in another folder runs only as `git -C <folder written out> <command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run, and never from a script or interpreter with `cwd=` set to that folder.
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.
 - `write_scope` (`inline-code`): Write a file with the Write or Edit tool inside your `Write scope:`, not through inline interpreter code; name any other file and the change it needs in your result.
 - `write_scope` (`read-only-scope`): Your assignment is read-only (`Write scope: none`): write no file, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
@@ -794,6 +796,13 @@ A relative pattern (`src/**`) is the usual case; an absolute path inside the pro
 outside the project root is refused, unless it lies in a directory listed in
 `permissions.additionalDirectories` (a sibling checkout: `../other/.act/**` or its absolute path).
 
+An entry of `Write scope:` or `Tests:` that has no `*` (nor `?`, `[`) and no `/` at its end but names an existing
+folder below the project would match that path alone and nothing below it.
+`worker-write-scope` refuses such a start in `block` mode (exit 2, before anything is recorded) and in `warn` mode
+says so and goes on; the text names the way out: "`docs` is a folder: write `docs/` for everything below it". A file,
+a path that does not exist, `none`, a `Tests:` word that is dropped as no plausible path, and the project folder
+itself keep the earlier reading; `\` counts as `/`.
+
 `worker-write-scope` (`docs/ai/config.md` § Checks) checks it; for a Bash command this is
 best-effort (it catches redirection and the common write commands, not a full shell parse): writes
 made from inside a script file stay invisible to it. There is no cap on the number of write targets in one
@@ -934,7 +943,10 @@ a shell target, against the directory the call runs in (a `cd` before it counts)
 no brace or tilde expansion, and no Git-Bash drive form - on Windows a literal such as `/d/work/x` is the folder `d`
 on the drive of the directory the call runs in. The refusal says to write the file with Write/Edit and, for a file
 outside the scope, to name the file and the change it needs in the result (a read-only assignment: to return the
-content or the change).
+content or the change). On Windows, when the literal starts with `/<letter>/` (any letter), the refusal also says how
+Python reads it (`<drive>:/<letter>/...`, not drive `D:`) and to write the path relative or as `D:/...`, between the
+Write/Edit advice and the way out; that is text only, the verdict and its class stay, and `/tmp/...`, `//server/...`,
+`\\?\...` and other platforms get no such sentence.
 
 Limits of that reading (what stays unseen; it catches the common form, not every form):
 - the program is not in the command: a script file run by path (`python /tmp/x.py`), code held in a
@@ -991,7 +1003,25 @@ the entry stores) names this call's `toolUseId`, has `requestShape` exactly `for
 files, the newest first, are read. A start the owner declined in a dialog has no event and stays until the
 fallback. The refusal names `TaskStop` as the way out, and for a worker that already finished or never started
 the fallback (three hours; in a later session once the transcript has been quiet for 15 minutes) or the owner
-deleting its entry file under `.act-local/worker-scopes/`. The entry under `.act-local/worker-scopes/` stays after a stop, marked as ended, so that a worker
+deleting its entry file under `.act-local/worker-scopes/`. It also says that an entry without a `Write scope:` line
+counts as everything until its worker demonstrably ends or the time limit passes, and that a reading worker with
+`Write scope: none` and no `Tests:` line never blocks (every assignment carries that head, tool-owned worker types
+included). For an entry
+of the current session it names `python .act/scripts/worker_scopes.py --free <id>` too.
+
+`python .act/scripts/worker_scopes.py` (no argument) lists the not-ended entries of the current session
+(`CLAUDE_CODE_SESSION_ID`) with their start, pattern and whether the end is proven, and changes nothing. With
+`--free <id>` it marks one entry ended (the mark the hook sets; nothing is deleted) and prints the entry and the
+proof with its timestamp, only when all of this holds, else it prints the reason, exits 1 and changes nothing: `<id>`
+has the form of the entry file names; the entry exists, is readable and is not ended; its `session` is the current
+session; its `transcript_path` is `<session>.jsonl` in this project's folder under `~/.claude/projects/`; and that
+transcript proves the end, either by a `tool_result` of the call whose `toolUseResult` has the status `completed`
+and no `isAsync` (a start receipt is no end), or by a queued task notification naming the id with the status
+`completed`, `failed` or `stopped`. The latest such line counts, when it is not older than the entry's start time and
+the worker's own transcript (`<session>/subagents/agent-<id>.jsonl`) exists and did not change after it (a resumed
+worker writes there). A truncated or unparsable line is skipped; more than 300 MB or 30 seconds of
+reading refuses with that message. A script run by a worker frees only what is proven ended, so it has no lock of
+its own. The entry under `.act-local/worker-scopes/` stays after a stop, marked as ended, so that a worker
 continued with a message (`SendMessage`) is bound to its own scope again: its restart clears the mark, and
 it counts as running once more. A call that cannot be bound to an entry (no `meta.json` of the agent, no
 entry under its `toolUseId`) is refused as before while a restricted scope is registered for a running

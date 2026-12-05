@@ -2818,7 +2818,7 @@ def remember_tier_proposals(root: Path, filed: dict[str, int]) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {key: {"count": count, "filed": filed_on} for key, (count, filed_on) in memory.items()}
-        path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        path.write_bytes((json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     except OSError:
         return False
     return True
@@ -2980,6 +2980,8 @@ class RefusalProposal:
     workers: dict[str, int]  # role -> refusals counted for the question
     sentence: str            # the sentence the question proposes
     carried: dict[str, list[Path]] = field(default_factory=dict)  # role -> files that carry the sentence already
+    read_only_sentence: str = ""  # the `read-only-scope` sentence option a) adds, with the roles it is for
+    read_only_roles: list[str] = field(default_factory=list)
 
 
 def _refusal_sentence(check: str, classes: dict[str, int], lines: dict[str, str]) -> str:
@@ -2989,6 +2991,33 @@ def _refusal_sentence(check: str, classes: dict[str, int], lines: dict[str, str]
     return (lines.get(f"{check}:{top_class}") or lines.get(check)
             or f"Before a call that `{check}` may refuse, read what it allows in `.act/rules/topics/checks.md`; "
                "a refusal is not retried another way.")
+
+
+def _bridge_is_read_only(root: Path, name: str) -> bool:
+    """True when the bridge `.claude/agents/<name>.md` has a `tools:` line that names tools but neither `Write` nor
+    `Edit` (nor `*`, all tools); a missing or unreadable bridge, or one without such a line, is not read-only."""
+    try:
+        text = (root / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    parsed = frontmatter.parse_frontmatter(text)
+    tools = parsed.fields.get("tools") if parsed.ok else None
+    if tools is None:
+        return False
+    names = {word.strip().strip("'\"") for word in tools.strip().strip("[]").replace(",", " ").split()}
+    return bool(names) and not names & {"Write", "Edit", "*"}
+
+
+def _read_only_roles(root: Path, roles: list[str], sentence: str) -> list[str]:
+    """The roles among `roles` whose bridge (for a `<role>-high` also the base role's) is read-only and that carry
+    `sentence` in no file they read."""
+    carried = _carrying_files(root, sentence, roles)
+    found: list[str] = []
+    for role in roles:
+        base = role[:-len("-high")] if role.endswith("-high") else role
+        if role not in carried and all(_bridge_is_read_only(root, name) for name in dict.fromkeys((role, base))):
+            found.append(role)
+    return found
 
 
 def _new_refusal_proposals(root: Path) -> list[RefusalProposal]:
@@ -3034,18 +3063,25 @@ def _new_refusal_proposals(root: Path) -> list[RefusalProposal]:
             if sum(workers.values()) < _REFUSAL_THRESHOLD:
                 continue
             carried = {role: files for role, files in carried.items() if role in workers}
-        found.append(RefusalProposal(check, workers, sentence, carried))
+        extra = lines.get(f"{check}:read-only-scope", "")
+        extra_roles: list[str] = []
+        if (extra and (class_counts.get(check) or {}).get("read-only-scope", 0) >= 1
+                and _normalise_sentence(extra) != _normalise_sentence(sentence)):
+            extra_roles = _read_only_roles(root, sorted(workers), extra)
+        found.append(RefusalProposal(check, workers, sentence, carried, extra if extra_roles else "", extra_roles))
     return found
 
 
 def refusal_question_text(check: str, workers: dict[str, int], line: str, language: str,
                           classes: dict[str, int] | None = None, feedback_local: bool = False,
-                          carried: dict[str, list[str]] | None = None) -> tuple[str, str]:
+                          carried: dict[str, list[str]] | None = None, read_only_sentence: str = "",
+                          read_only_roles: list[str] | None = None) -> tuple[str, str]:
     """(title, body) of the question for a check that refused workers often. The first option, the
     recommended one, adopts `line`; no option changes the check. `carried` (role -> the files that carry `line`
     already, from _carrying_files) gives another form when the top role is in it: the recommended option is a report
     to the template instead (a backlog entry here with `feedback: local`), adopting the line becomes the second, and
-    the text names those files; `workers` then holds only the blocks counted after their last change."""
+    the text names those files; `workers` then holds only the blocks counted after their last change.
+    `read_only_sentence` with `read_only_roles` adds a second sentence, for the read-only roles, to option a)."""
     def loc(en: str, de: str) -> str:
         return actlib.localized(language, en, de)
 
@@ -3055,6 +3091,13 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
     class_split = ", ".join(f"`{word}` {number}" for word, number in
                             sorted((classes or {}).items(), key=lambda item: (-item[1], item[0])))
     carried = carried or {}
+    extra_en = extra_de = ""
+    if read_only_sentence and read_only_roles:
+        role_text = ", ".join(f"`{role}`" for role in read_only_roles)
+        extra_en = (f"For the read-only role(s) {role_text}, which have no write tool, add this sentence to their own bridges as well: "
+                    f"\"{read_only_sentence}\" ")
+        extra_de = (f"Für die lesende(n) Rolle(n) {role_text}, die kein Schreibwerkzeug haben, auch diesen Satz "
+                    f"in deren eigene Bridges aufnehmen: \"{read_only_sentence}\" ")
     carrying = list(dict.fromkeys(name for role in workers for name in carried.get(role, [])))
     carried_role = top in carried
     carrying_text = ", ".join(f"`{name}`" for name in carrying)
@@ -3104,11 +3147,12 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
             hint, "",
             "- **a)** " + loc(f"(Recommended) Report: file {report_en}. {carrying_text} already carries this "
                               f"sentence, so a local line would only repeat it; the workers ({split}) still ran "
-                              "into the check, which is worth knowing upstream. Effort: one report, a few minutes.",
+                              "into the check, which is worth knowing upstream. " + extra_en
+                              + "Effort: one report, a few minutes.",
                               f"(Empfehlung) Melden: {report_de} anlegen. {carrying_text} trägt diesen Satz schon, "
                               f"eine lokale Zeile würde ihn nur wiederholen; die Worker ({split}) sind trotzdem in "
-                              "die Prüfung gelaufen, das ist für die Vorlage wissenswert. Aufwand: eine Meldung, "
-                              "ein paar Minuten."),
+                              "die Prüfung gelaufen, das ist für die Vorlage wissenswert. " + extra_de
+                              + "Aufwand: eine Meldung, ein paar Minuten."),
             "",
             "- **b)** " + loc(f"Adopt anyway: put this sentence {where_en}: \"{line}\" Effort: one line, a few minutes.",
                               f"Trotzdem übernehmen: diesen Satz {where_de}: \"{line}\" Aufwand: eine Zeile, ein paar "
@@ -3129,9 +3173,9 @@ def refusal_question_text(check: str, workers: dict[str, int], line: str, langua
     lines = [
         hint, "",
         "- **a)** " + loc(f"(Recommended) Adopt: put this sentence {where_en}: \"{line}\" "
-                          "Effort: one line, a few minutes.",
+                          + extra_en + "Effort: one line, a few minutes.",
                           f"(Empfehlung) Übernehmen: diesen Satz {where_de}: \"{line}\" "
-                          "Aufwand: eine Zeile, ein paar Minuten."),
+                          + extra_de + "Aufwand: eine Zeile, ein paar Minuten."),
         "",
         "- **b)** " + loc("Reword: say in the answer how the sentence should read or where it belongs. Effort: one "
                           "sentence from you.",
@@ -3165,7 +3209,8 @@ def file_refusal_questions(root: Path) -> list[Path]:
         check = proposal.check
         carried = {role: [_shown_path(root, path) for path in files] for role, files in proposal.carried.items()}
         title, body = refusal_question_text(check, proposal.workers, proposal.sentence, language,
-                                            class_counts.get(check) or {}, feedback_local, carried)
+                                            class_counts.get(check) or {}, feedback_local, carried,
+                                            proposal.read_only_sentence, proposal.read_only_roles)
         try:
             path, _ = entries.create_entry(root, "question", title, body=body, answer_block=True,
                                            slug=f"worker-refusals-{check}")

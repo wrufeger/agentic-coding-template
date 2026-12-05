@@ -36,6 +36,7 @@ false alarms and a truer `update.py --plan`.
 - A project with `copilot` and without `claude-code` in `tools` gets the template's hooks as
   `.github/hooks/act.json`; `update.py` renews and removes it, and `doctor.py` reports it missing, outdated,
   changed or running twice.
+- `python .act/scripts/worker_scopes.py` lists this session's not-ended worker entries; `--free <id>` marks one ended only when the session's transcript proves that its worker ended, so no entry blocks until the time limit just for that.
 
 ### Changed
 - `init.py --target`, and so `adopt.py --apply`, writes the scaffold `README.md` when the root has no README (any name or case: `readme.rst`, `README`); an existing one stays, `update.py` adds none.
@@ -67,6 +68,11 @@ false alarms and a truer `update.py --plan`.
   forms.
 - The `write_scope` sentence for a read-only assignment (`Write scope: none`) now also names a redirect, `tee` and
   inline interpreter code as writing; `R-role-worker` points to the full list of refused git forms in `checks.md`.
+- The worker rule on git in another folder now states the whole form: `git -C <folder written out>`, alone in its call, no `cd` or `pushd`, no script or interpreter with `cwd=` set to that folder; the rule no longer sends the worker to `checks.md`.
+- The doctor question on counted refusals adds, to option a), the `read-only-scope` sentence for blocked roles that have no write tool and do not carry it yet, when refusals of that kind were counted; otherwise the text is unchanged.
+- The refusal of an overlapping start says that a start without `Write scope:` counts as everything until its worker ends or the time limit passes, that `Write scope: none` without `Tests:` never blocks, and names `--free`.
+- `worker-write-scope` refuses a start whose `Write scope:` or `Tests:` names an existing folder without `*` or a trailing `/` (`docs`), and names the way out: write `docs/`. A `Tests:` word dropped before stays dropped.
+- `init.py --target` warns when the template checkout has changed, new or deleted files under `.act/`: they are copied as they are, the lock names `HEAD`.
 
 ### Fixed
 - `outside-root` now reads a Bash read by input redirection without a program (`$(< F)`, `` `< F` ``, a statement `< F`, also in a shell's `-c` text) like `cat F`: a path outside the project and its allowed places is refused.
@@ -109,6 +115,13 @@ false alarms and a truer `update.py --plan`.
   text, so `git -C "<text>" status` is no longer refused for that text.
 - `template-write-guard`: a target that names `.act-local` in an unknown folder (a loop variable) now asks to show the
   place instead of the text about moving or removing `.act-local`; the refusal itself is unchanged.
+- The refusal of inline interpreter code with a Git-Bash drive path (`/d/x`) says on Windows how Python reads it and to write the path relative or as `D:/...`; the verdict is unchanged.
+- `update.py` stops with exit 1 and changes nothing when `.act-lock.json` is there but cannot be read (conflict marks, broken JSON, a folder, a dangling link), also with `--plan`; a link to a readable lock and a missing lock behave as before.
+- `update.py --versions` and the daily background check offer no update when the source's tip is an ancestor of the installed commit (read-only, no fetch, 2 s per git call); a recorded note is cleared. If git cannot tell, nothing changes.
+- The `update.py` doctor step no longer subtracts refusal questions from the finding count of `doctor.py`; only the tier questions, which that count includes, are taken off.
+- Migration `010` also finds the oldest wording of the `.gitattributes` comment ("Generated bridges (…)") in the file and in the lock; it keeps CRLF line ends.
+- `config.py` skips fenced code blocks when it looks for `## Packages` or a settings block; migration `011` adds a missing blank line before the section it inserts.
+- No script, hook or migration passes `newline` to `Path.write_text` (Python 3.10 and later only); they write the same bytes through `write_bytes`.
 
 ### Security
 - The git checks read a PowerShell variable assignment in every form (`$r=git commit`, `$x.y =`, `$a, $b =`, `??=`); the

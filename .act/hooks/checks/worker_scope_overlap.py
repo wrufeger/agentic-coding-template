@@ -57,7 +57,10 @@
 # A worker that crashed without a stop, finished without one the observer can read, or never started (a dialog
 # the owner declined has no event) leaves its entry until the TTL (or, in a later session, until its transcript
 # has been quiet for _OTHER_SESSION_QUIET); the message names the ways to free it sooner (stop it with TaskStop,
-# or the owner deletes the entry file).
+# or the owner deletes the entry file; for an entry of the current session also `scripts/worker_scopes.py --free`,
+# which frees it only when the session's transcript shows the worker's end). The message of an entry without a
+# `Write scope:` line says that it counts as everything until its worker demonstrably ends or the time limit passes,
+# and that a reading worker with `Write scope: none` and no `Tests:` line never blocks.
 #
 # A session that ends takes its workers with it, but their entries stay, and TaskStop of a later session does not
 # know them. An entry stores the session id of its start ("session"). In another session an entry counts as ended
@@ -404,6 +407,12 @@ def check_worker_scope_overlap(payload: dict) -> int:
             f"{quiet} minutes; to free it sooner the owner deletes the entry of worker {path.stem} under "
             "`.act-local/worker-scopes/`."
         )
+        session_now = payload.get("session_id")
+        if isinstance(session_now, str) and session_now and entry.get("session") == session_now:
+            free += (
+                " If that worker's transcript shows that it ended, `python .act/scripts/worker_scopes.py --free "
+                f"{path.stem}` frees the entry now (without a transcript proof of its end it refuses)."
+            )
         if state == "unreadable":
             free = (
                 "That worker belongs to an earlier session and its transcript could not be read "
@@ -423,6 +432,12 @@ def check_worker_scope_overlap(payload: dict) -> int:
                 f"{int(_OTHER_SESSION_QUIET.total_seconds() // 60)} minutes ago, so it counts as still running: "
                 "wait until the transcript has been quiet that long (the worker ended with its session), or "
                 "test/write an isolated copy (a clone or worktree)."
+            )
+        if "unrestricted" in (new.get("mode"), entry.get("mode")):
+            free += (
+                " An assignment without a `Write scope:` line counts as everything until its worker demonstrably "
+                "ends or the time limit passes; a reading worker with `Write scope: none` and no "
+                "`Tests:` line never blocks (every assignment carries that head, also for the tool-owned worker types)."
             )
         clash = _scopes_overlap(new, entry)
         reads = _tests_overlap(new, entry)

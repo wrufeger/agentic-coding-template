@@ -335,6 +335,21 @@ def _run_advisory_lookup(root: Path) -> None:
         pass
 
 
+def _tip_is_behind_installed(root: Path, tip: str) -> bool:
+    """True when the source's tip commit is provably an ancestor of the installed commit: the project is ahead
+    of the source, and offering its older tip would offer a downgrade (what `update.py --versions` denies).
+    update.py reads refs and local history only, never fetches, never runs fetched code; anything it cannot
+    tell, or any failure, is False."""
+    try:
+        import update  # deferred like advisory: a broken update.py must not stop the lookup
+        template = actlib.read_lock_at(root) or {}
+        template = template.get("template") or {}
+        source, installed = str(template.get("source") or ""), str(template.get("commit") or "")
+        return bool(source and installed and update._installed_is_ahead(root, source, tip, installed))
+    except Exception:
+        return False
+
+
 def _run_update_lookup(root: Path) -> None:
     """The update half of the background process: the actual
     network lookup, isolated from the SessionStart hook so its result can only ever help the
@@ -355,6 +370,9 @@ def _run_update_lookup(root: Path) -> None:
                 # the default or `release` in config.md on a source without any release tag (a local
                 # copy, a young repository): follow the tip, as update.py does in the same case
                 remote_commit = _remote_update_available(root)
+                if remote_commit and _tip_is_behind_installed(root, remote_commit):
+                    actlib.record_update_result(root, None)
+                    return
                 result = ({"channel": "latest", "remote_commit": remote_commit, "tip_fallback": True,
                            "label": _remote_commit_label(root, remote_commit),
                            "installed_commit": _locked_commit(root)}
@@ -368,6 +386,9 @@ def _run_update_lookup(root: Path) -> None:
                     return
         else:
             remote_commit = _remote_update_available(root)
+            if remote_commit and _tip_is_behind_installed(root, remote_commit):
+                actlib.record_update_result(root, None)
+                return
             result = ({"channel": "latest", "remote_commit": remote_commit,
                        "label": _remote_commit_label(root, remote_commit),
                        "installed_commit": _locked_commit(root)} if remote_commit else None)

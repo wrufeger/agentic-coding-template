@@ -104,6 +104,7 @@ SCRIPT_INFO: dict[str, dict[str, str]] = {
     "update.py": {"kind": "skill", "skill": "act-update", "note": "`--plan` and `--versions` alone are direct (skill `act-version`); names each active package's `requires-template` and a newer zip, fetches no package and runs no package code"},
     "unit_copies.py": {"kind": "direct", "note": "session start and update.py call it; run by hand to create the copies at once"},
     "usage.py": {"kind": "direct"},
+    "worker_scopes.py": {"kind": "direct", "note": "the overlap refusal names it; `--free` only with a transcript proof that the worker ended"},
 }
 
 

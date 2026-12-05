@@ -69,18 +69,15 @@ def content_hash(path: Path) -> str:
 def write_manifest(act_dir: Path) -> int:
     """Write .act/MANIFEST.json from disk and return the number of files it lists.
 
-    `newline="\\n"` pins the file itself to LF regardless of platform: without it, `write_text`
+    Writing bytes pins the file itself to LF regardless of platform: `write_text`
     on Windows translates "\\n" to "\\r\\n" on write, so a manifest generated there would carry
     CRLF while `.gitattributes` (`eol=lf`) stores it as LF in git -- every checkout/clone would
     then see a raw byte difference and `manifest_fingerprint()` below exists to fold that away,
     but only if the file on disk was written the same way it is compared."""
     files = collect_files(act_dir)
     manifest_path = _manifest_path(act_dir)
-    manifest_path.write_text(
-        json.dumps(files, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    manifest_path.write_bytes(
+        (json.dumps(files, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"))
     return len(files)
 
 

@@ -10,7 +10,8 @@
 #            - Else the section of the skeleton (heading, table with `packages-unverified`, `packages-sources` and
 #              `packages-update` and their defaults, the three paragraphs that explain them) is inserted, a literal
 #              copy below, directly before the heading `## Archive` when the file has one outside a code fence (that
-#              is its place in the skeleton), else at the end of the file after one blank line. Its lines end like the
+#              is its place in the skeleton), else at the end of the file. Where text stands directly before it, one
+#              blank line is added; blank lines already there stay. Its lines end like the
 #              file's own (the first line ending found; LF in a file without any).
 #          Everything else stays byte for byte; a second run finds the section and does nothing. No other file is
 #          touched. The file is replaced through a temporary file created exclusively next to it (a name of its own,
@@ -119,6 +120,17 @@ def _headings(data: bytes) -> tuple[bool, int | None, int]:
     return has, archive, eol or b"\n"
 
 
+def _spaced(head: bytes, eol: bytes) -> bytes:
+    """`head` (the text before the section) with one blank line added when its last line holds text; blank lines that
+    stand there stay as they are, and a `head` without any text too."""
+    lines = _LINE_RE.findall(head)
+    if not head.strip() or not lines:
+        return head
+    if not head.endswith((b"\n", b"\r")):
+        head += eol
+    return head + eol if _body(lines[-1]).strip() else head
+
+
 def _insert(data: bytes) -> bytes | None:
     """The data with the section added, or None when there is nothing to add."""
     has, archive, eol = _headings(data)
@@ -126,14 +138,8 @@ def _insert(data: bytes) -> bytes | None:
         return None
     block = SECTION.encode("utf-8").replace(b"\n", eol)
     if archive is not None:
-        return data[:archive] + block + eol + data[archive:]
-    lines = _LINE_RE.findall(data)
-    head = data
-    if data and not data.endswith((b"\n", b"\r")):
-        head += eol
-    if lines and _body(lines[-1]).strip():
-        head += eol
-    return head + block
+        return _spaced(data[:archive], eol) + block + eol + data[archive:]
+    return _spaced(data, eol) + block
 
 
 def _describe(data: bytes | None) -> str:

@@ -59,6 +59,10 @@ LOCK = ".act-lock.json"
 # the first comment line of the template's .gitattributes block names the file; its old and its new wording
 COMMENT_OLD = "# Generated bridges: CLAUDE.md, AGENTS.md, and docs/ai/rules.md are"
 COMMENT_NEW = "# Generated bridges: CLAUDE.md, AGENTS.md, and docs/ai/local/rules.md are"
+# the oldest shipped wording has a parenthesis after "Generated bridges"; one pattern finds both wordings
+# (the parenthesis holds no closing bracket)
+_HEAD = "# Generated bridges"
+COMMENT_OLD_RE = re.compile(re.escape(_HEAD) + r"(?: \([^)\r\n]*\))?" + re.escape(COMMENT_OLD[len(_HEAD):]))
 # how the template's rule file says imports resolve: the old sentence and the one that replaces it
 SENTENCE_OLD = "Imports resolve relative to this file (`docs/ai/`), hence the `../../`."
 SENTENCE_NEW = "Imports resolve relative to this file (`docs/ai/local/`), hence the `../../../`."
@@ -184,7 +188,8 @@ def _attributes_text(data: bytes) -> bytes:
     the new path has one already."""
     pattern = "/" + OLD
     new_pattern = "/" + NEW
-    data = re.sub(rb"(?m)^" + re.escape(COMMENT_OLD.encode("utf-8")) + rb"(?=\r?$)", COMMENT_NEW.encode("utf-8"), data)
+    comment = re.compile(b"(?m)^" + COMMENT_OLD_RE.pattern.encode("utf-8") + rb"(?=\r?$)")
+    data = comment.sub(COMMENT_NEW.encode("utf-8"), data)
     if re.search(rb"(?m)^" + re.escape(new_pattern.encode("utf-8")) + rb"(?=[ \t]|\r?$)", data):
         return data
     return re.sub(rb"(?m)^" + re.escape(pattern.encode("utf-8")) + rb"(?=[ \t]|\r?$)", new_pattern.encode("utf-8"), data)
@@ -345,7 +350,7 @@ def apply(root: Path) -> tuple[str, list[str]]:
     lines = applied.get(ATTRIBUTES) if isinstance(applied, dict) else None
     if isinstance(lines, list):
         pattern = "/" + OLD
-        renamed = [COMMENT_NEW if line == COMMENT_OLD else
+        renamed = [COMMENT_NEW if isinstance(line, str) and COMMENT_OLD_RE.fullmatch(line) else
                    ("/" + NEW + line[len(pattern):]) if isinstance(line, str)
                    and (line == pattern or line.startswith(pattern + " ") or line.startswith(pattern + "\t")) else line
                    for line in lines]

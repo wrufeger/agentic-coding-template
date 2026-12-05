@@ -72,6 +72,8 @@ import stat
 import subprocess
 import sys
 import unicodedata
+import urllib.parse
+import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -567,6 +569,20 @@ def _source_commit_day(root: Path, source: str, commit: str) -> str:
         return day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""
 
 
+def _lock_unreadable(root: Path) -> str:
+    """A text when `.act-lock.json` is there (a file, a folder, a link, also one that leads nowhere) but
+    actlib.read_lock_at cannot read it (conflict marks, broken JSON, not UTF-8, a folder or a dangling link
+    in its place), else "". A missing lock is no problem here, and a link that leads to a readable lock
+    is read as it is. Every run that reaches the update refuses on it, before anything is written: the
+    lock is the record the update rewrites."""
+    path = root / ".act-lock.json"
+    if not os.path.lexists(path) or actlib.read_lock_at(root) is not None:
+        return ""
+    if not path.is_file():
+        return ".act-lock.json is a folder or a link that leads nowhere, not a readable file"
+    return ".act-lock.json cannot be read (conflict marks or broken JSON)"
+
+
 def _versions_short(root: Path, source: str, channel: str, version: str, commit: str, tag_of_installed: str,
                     refs: Optional[RemoteRefs], reason: str, take: str, tip_fallback: bool) -> list[str]:
     """The three lines `/act-version` shows: what is installed and when it came in, the newest state
@@ -602,16 +618,73 @@ def _versions_short(root: Path, source: str, channel: str, version: str, commit:
     return [line1, line2, line3]
 
 
+_AHEAD_TIMEOUT = 2  # seconds per git call of _installed_is_ahead (/act-version has 8 s in all)
+
+
+def _local_repo_path(source: str) -> Optional[Path]:
+    """The folder of `source` when it is a local git repository (a work tree with `.git` as folder or
+    file, or a bare repository), else None. A `file://` URL and a path with `~` are read as a folder."""
+    text = source.strip()
+    if text.lower().startswith("file://"):
+        parsed = urllib.parse.urlparse(text)
+        if parsed.netloc and parsed.netloc != "localhost":
+            return None
+        text = urllib.request.url2pathname(parsed.path)
+    path = Path(os.path.expanduser(text))
+    try:
+        if not path.is_dir():
+            return None
+        if (path / ".git").exists() or ((path / "HEAD").is_file() and (path / "objects").is_dir()):
+            return path
+    except OSError:
+        return None
+    return None
+
+
+def _installed_is_ahead(root: Path, source: str, tip: str, installed: str) -> bool:
+    """True when the source's tip is provably an ancestor of the installed commit. Read-only git on the
+    source when that is a local repository, else (or when it cannot tell) on the project itself; never a
+    fetch (no lazy fetch of a partial clone either). Each git call has _AHEAD_TIMEOUT seconds; a call that
+    fails or runs out of time means "not decidable", so False."""
+    folders = [folder for folder in (_local_repo_path(source), root) if folder is not None]
+    for folder in folders:
+        try:
+            if _tip_is_ancestor(folder, tip, installed):
+                return True
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+    return False
+
+
+def _tip_is_ancestor(folder: Path, tip: str, installed: str) -> bool:
+    """Whether `tip` is a proper ancestor of `installed` in the history of `folder`: read-only git, no lazy
+    fetch of a partial clone, _AHEAD_TIMEOUT seconds per call (TimeoutExpired reaches the caller)."""
+    if tip == installed:
+        return False
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+
+    def git_ok(*args: str) -> bool:
+        return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, timeout=_AHEAD_TIMEOUT,
+                              env=env).returncode == 0
+
+    return (git_ok("cat-file", "-e", f"{installed}^{{commit}}")
+            and git_ok("merge-base", "--is-ancestor", tip, installed))
+
+
 def _versions_report(root: Path, source: str, channel: str, origin: str, show_all: bool,
                      falls_back: bool = False, record: bool = False, short: bool = False) -> tuple[int, list[str]]:
     """Lines for `--versions`: the installed version, the channel, the releases and the default
     branch tip of the source, and what act-update would take. Reads refs only (git ls-remote),
-    never clones; the only thing it writes is the local update note (actlib.record_update_result),
-    and only with `record` (the project's own channel and source, not a one-off override). Returns
-    (exit code, lines); a source that cannot be read still shows the installed state, with the reason. `falls_back`: the release channel follows the tip
-    of a source without release tags, as act-update does then (_release_falls_back). `short`: three
-    lines (_versions_short) instead of the full list; the long lines stay as they are, a project's
-    tooling may read them."""
+    never clones. On the latest channel a tip that is provably an ancestor of the installed commit
+    (_installed_is_ahead: read-only, in a local source first, else in the project) offers nothing:
+    "the installed commit is ahead of <branch> <tip>", in the long and the short form and in the
+    recorded note alike; when git cannot tell, the answer stays as it was. The only thing it writes is
+    the local update note (actlib.record_update_result), and only with `record` (the project's own
+    channel and source, not a one-off override). Returns (exit code, lines); a source that cannot be
+    read still shows the installed state, with the reason. `falls_back`: the release channel follows
+    the tip of a source without release tags, as act-update does then (_release_falls_back). `short`:
+    three lines (_versions_short) instead of the full list; the long lines stay as they are, a
+    project's tooling may read them."""
     version, commit = _installed_state(root)
     refs, reason = _read_remote_refs(source, root) if source else (None, "no source recorded in .act-lock.json")
     tag_of_installed = ""
@@ -624,6 +697,7 @@ def _versions_report(root: Path, source: str, channel: str, origin: str, show_al
             commit_text = f"commit {commit[:7]}" + (", not a release tag" if refs is not None else "")
     else:
         commit_text = "commit unknown"
+    ahead = False
     lines = [f"ACT {version or 'unknown'} installed ({commit_text}) · channel: {channel} ({origin})"]
     if source:
         lines.append(f"source:   {_mask_url_user(source)}")
@@ -687,6 +761,9 @@ def _versions_report(root: Path, source: str, channel: str, origin: str, show_al
             take = "unknown, the lock records no installed commit"
         elif commit == refs.head_commit:
             take = "nothing, up to date"
+        elif _installed_is_ahead(root, source, refs.head_commit, commit):
+            ahead = True
+            take = f"nothing, the installed commit is ahead of {branch} {refs.head_commit[:7]}"
         else:
             take = f"{branch} {refs.head_commit[:7]}"
     lines.append(f"act-update would take: {take}")
@@ -702,7 +779,7 @@ def _versions_report(root: Path, source: str, channel: str, origin: str, show_al
                 else:
                     actlib.record_update_result(root, None)
         elif refs.head_commit and commit:
-            if commit == refs.head_commit:
+            if commit == refs.head_commit or ahead:
                 actlib.record_update_result(root, None)
             else:
                 actlib.record_update_result(
@@ -3397,7 +3474,7 @@ def step_migrate(root: Path, plan: bool, first: bool = False,
             try:
                 leftover.parent.mkdir(parents=True, exist_ok=True)
                 # ASCII escapes: a path that is not valid UTF-8 (read back as lone surrogates) round-trips
-                leftover.write_text(json.dumps(changed), encoding="utf-8", newline="\n")
+                leftover.write_bytes(json.dumps(changed).encode("utf-8"))
                 where = f"listed in {leftover.relative_to(root).as_posix()}, the next update commits them"
             except (OSError, ValueError) as write_exc:
                 where = f"could not be listed in {leftover.name} ({write_exc.__class__.__name__}: {write_exc})"
@@ -3584,9 +3661,11 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     numbers = [rel for rel in all_reports if "-tier-numbers-" in Path(rel).name]
     reports = [rel for rel in all_reports if rel not in numbers]
     questions = [rel for rel in wrote if rel not in all_reports]
-    # doctor.py's closing count includes the tier proposals, which went into questions, not the report.
+    # doctor.py's closing count includes the tier proposals (one numbers report and one question each),
+    # which went into questions, not the report. Its other questions (refusals, choices) are not
+    # findings of that count: a choice question stands for findings the count holds anyway.
     count_match = re.match(r"(\d+) finding", lines[-1].strip()) if lines else None
-    count = str(max(int(count_match.group(1)) - len(questions), 0)) if count_match else "some"
+    count = str(max(int(count_match.group(1)) - len(numbers), 0)) if count_match else "some"
     parts = []
     if reports or not questions:
         parts.append(f"{count} finding(s) -> {', '.join(reports) if reports else 'docs/ai/inbox/'}")
@@ -4193,6 +4272,14 @@ def main(argv: list[str]) -> int:
 
     plan = args.plan
     root = actlib.repo_root()
+    lock_problem = _lock_unreadable(root)
+    if lock_problem:
+        changed = ("nothing was changed" if os.environ.get(_SELF_RELAUNCH_GUARD_ENV) != "1" else
+                   ".act/ was already replaced by the older update script that started this run (`git status` "
+                   "lists it); the lock, copies and settings were not touched")
+        print(f"update.py: {lock_problem}; {changed}. Resolve it, or restore the file with "
+              "`git checkout HEAD -- .act-lock.json`, then start again", file=sys.stderr)
+        return 1
     interactive = actlib.is_interactive() and not plan
     notes: list[str] = []
 
@@ -4298,6 +4385,8 @@ def main(argv: list[str]) -> int:
             installed_tip = _installed_state(root)[1]
             relation = _history_relation(new_act_dir.parent, tip_commit, installed_tip) if installed_tip else ""
             if relation == "same":
+                actlib.record_update_result(root, None)
+            elif relation == "older":  # the installed commit is ahead of the tip: nothing to offer
                 actlib.record_update_result(root, None)
             elif relation == "newer":
                 actlib.record_update_result(

@@ -99,9 +99,9 @@ facts: done, open, unexpected. Git is read-only (reading commands such as `statu
 `ls-files`, `stash list`; no `update-ref`, no writing `symbolic-ref`, `tag` or `config`): never stage, commit,
 stash, reset or check out (the full list of refused git forms: `topics/checks.md` § `R-role-worker`); a git
 step the work needs (staging, a commit, a stash) goes back with the result, and whatever changes the working
-tree or history stays with the orchestrator. Git in another folder runs only as `git -C <literal path> <command>`
-in a call of its own: never after `cd`, never with a variable in the path; before such a call read what `cd-git`
-allows in `.act/rules/topics/checks.md`. A git probe runs
+tree or history stays with the orchestrator. Git in another folder runs only as `git -C <folder written out>
+<command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run,
+and never from a script or interpreter with `cwd=` set to that folder. A git probe runs
 only in a repository of its own under the throwaway folder: the probe (a script; a worker's own `git init`
 inside the project is refused) runs `git init` there first with `GIT_CEILING_DIRECTORIES` set to that
 folder, and stops unless `git rev-parse --show-toplevel` names that folder. A script, interpreter or program

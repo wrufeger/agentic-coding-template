@@ -27,6 +27,10 @@
 # for what happens then (it is fail-closed only when scoping is demonstrably in use nearby, not
 # unconditionally).
 #
+# A start whose `Write scope:` or `Tests:` line names an existing folder as a bare word (`docs`: no glob character,
+# no trailing "/") is refused (block mode; warn mode says it): the entry would match that one path and nothing below
+# it, and the way out is the folder with a "/" (`docs/`, _bare_folder_message). It runs before the scope is recorded.
+#
 # An entry outlives its worker's stop: the observer in worker_scope_overlap.py only marks it "ended" (a worker
 # the orchestrator continues with a message starts again under the same agent id, with no new Agent/Task
 # call, and must find its entry again), and a restart clears the mark. An ended entry still binds a call of
@@ -100,7 +104,7 @@ __all__ = [
     "_worker_scope_file", "_read_json_object", "_entry_is_fresh", "_scope_file_is_prunable",
     "_prune_worker_scope_files", "_store_worker_scope_entry", "_store_worker_scope_entry_problem", "_entry_has_ended",
     "_record_worker_scope", "_record_worker_scope_problem", "_refuse_unrecorded_start", "_UNRECORDED_TOLD",
-    "_unrecordable_scope_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
+    "_unrecordable_scope_message", "_bare_folder_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
     "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope",
     "_WORKFLOW_TASK_RE", "_WORKFLOW_SCAN_LINES", "_record_content", "_workflow_task_text",
     "_agent_assignment_text",
@@ -396,6 +400,68 @@ def _assignment_scope(prompt: str, root: Optional[Path] = None) -> dict:
     if tests:
         scope = dict(scope, tests=tests)
     return scope
+
+
+def _is_below(path: str, base: str) -> bool:
+    """True if `path` lies strictly below `base` (both normalized absolute paths; case folded on Windows)."""
+    path, base = os.path.normcase(path), os.path.normcase(base)
+    return path != base and path.startswith(base.rstrip("/\\") + os.sep)
+
+
+def _bare_folder_entry(entry: str, root: Path) -> Optional[str]:
+    """The folder one entry of a `Write scope:` or `Tests:` line names (backticks stripped, a backslash read as `/`),
+    relative to the project, when the entry has no glob character and no trailing `/` yet the folder exists below the
+    project root: such an entry matches that path only, never what lies below it. Else None."""
+    if not entry or entry.endswith("/") or any(char in entry for char in _GLOB_CHARS):
+        return None
+    try:
+        native = _to_native_path(entry) if _is_absolute_target(entry) else entry
+        lexical = Path(os.path.normpath(os.path.join(str(root), native)))
+        if not lexical.is_dir():
+            return None
+        bases = (os.path.normpath(str(root)), str(_plain_resolve(root)))
+        for candidate in (str(lexical), str(_plain_resolve(lexical))):
+            for base in bases:
+                if _is_below(candidate, base):
+                    return os.path.relpath(candidate, base).replace(os.sep, "/")
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _bare_folder_message(prompt: str, root: Path) -> Optional[str]:
+    """A message when an entry of the assignment's `Write scope:` or `Tests:` line is a folder written without
+    a `/` at its end and without a glob character (`docs`): it would match that path alone, so the worker could
+    write nothing below it (or the overlap check would never see its tree). The message names each such entry
+    and the way out (`docs/`). None when there is none. A file or path that does not exist, `none`, an entry with
+    a glob character or a trailing `/`, and a `Tests:` word that is no plausible path (_plausible_tests_pattern)
+    are no such entry."""
+    entries: list[tuple[str, str]] = []
+    match = _SCOPE_LINE_RE.search(prompt)
+    if match:
+        parts = [_strip_backticks(part.strip()).replace("\\", "/") for part in match.group(1).split(",")]
+        parts = [part for part in parts if part]
+        if not (len(parts) == 1 and parts[0].lower() == "none"):
+            entries += [("Write scope", part) for part in parts]
+    match = _TESTS_LINE_RE.search(prompt)
+    if match:
+        for part in match.group(1).split(","):
+            word = _strip_backticks(part.strip()).replace("\\", "/")
+            if word and _plausible_tests_pattern(word, root):
+                entries.append(("Tests", word))
+    if not entries:
+        return None
+    found = [(key, entry, folder) for key, entry in entries if (folder := _bare_folder_entry(entry, root)) is not None]
+    if not found:
+        return None
+    way_out = "; ".join(
+        f"the `{key}:` entry `{entry}` is a folder: write `{folder}/` for everything below it"
+        for key, entry, folder in found
+    )
+    return (
+        f"[act] {way_out} (an entry without a `/` at its end or a `*` names only that path itself); fix the "
+        "assignment line and start the worker again"
+    )
 
 
 def _worker_scopes_dir(root: Path) -> Path:
@@ -1125,12 +1191,26 @@ def _inline_target_offends(raw: str, base: Optional[str], root: Path, scope: dic
     return scope.get("mode") == "none" or not _matches_scope(rel, scope.get("patterns") or [])
 
 
-def _inline_hint(language: str, scope: dict, in_throwaway_place: bool = False) -> str:
-    """How to proceed after a refusal of inline interpreter code: what was found, and the way out."""
+# A path literal that starts with a single drive-letter segment (`/d/work/x`): the Git-Bash spelling of a drive,
+# which Python on Windows does not read that way.
+_GITBASH_DRIVE_LITERAL_RE = re.compile(r"^/([A-Za-z])/")
+
+
+def _inline_hint(language: str, scope: dict, in_throwaway_place: bool = False, literal: str = "") -> str:
+    """How to proceed after a refusal of inline interpreter code: what was found, how a Git-Bash drive
+    spelling (`/d/...`, only on Windows) is read there, and the way out. Text only: the verdict does not depend
+    on it. `literal` is the path literal as the code shows it."""
     hint = (
         f"inline {language} code with a write call names a path outside the write scope: write the file with "
         "Write/Edit"
     )
+    drive = _GITBASH_DRIVE_LITERAL_RE.match(literal) if sys.platform == "win32" else None
+    if drive is not None:
+        letter = drive.group(1)
+        hint += (
+            f"; {language.capitalize()} on Windows reads `/{letter}/...` as `<drive>:/{letter}/...` (the folder "
+            f"`{letter}` on the current drive), not as drive {letter.upper()}: write the path relative or as `{letter.upper()}:/...`"
+        )
     way_out = _throwaway_way_out(scope, in_throwaway_place)
     return f"{hint}; {way_out}" if way_out else hint
 
@@ -1219,7 +1299,9 @@ def check_worker_write_scope(payload: dict) -> int:
     was demonstrably registered recently (_recent_restricted_scope_registered) — i.e. only when
     scoping is in active use nearby. With no restricted scope registered anywhere recently (the
     common case for a project that never writes a `Write scope:` line), an unresolved binding is
-    allowed, same as an explicit "unrestricted" scope would be."""
+    allowed, same as an explicit "unrestricted" scope would be. The orchestrator's Agent/Task start is refused
+    (block; warn says it) before its scope is recorded when a `Write scope:` or `Tests:` entry is an existing
+    folder written without a glob character and without a trailing "/" (_bare_folder_message)."""
     config = actlib.read_config()
     mode = _check_mode(config, "worker-write-scope", default="block")
     if mode == "off":
@@ -1243,6 +1325,12 @@ def check_worker_write_scope(payload: dict) -> int:
             tool_use_id = payload.get("tool_use_id")
             prompt = tool_input.get("prompt")
             if isinstance(tool_use_id, str) and tool_use_id and isinstance(prompt, str):
+                bare_folder = _bare_folder_message(prompt, root)
+                if bare_folder is not None:
+                    if mode == "block":
+                        print(bare_folder, file=sys.stderr)
+                        return 2
+                    print(bare_folder)
                 scope = _assignment_scope(prompt, root)
                 session = payload.get("session_id")
                 if isinstance(session, str) and _SAFE_ID_RE.match(session):
@@ -1409,7 +1497,7 @@ def check_worker_write_scope(payload: dict) -> int:
         in_throwaway_place = _names_throwaway_place(
             _inline_literal_path(raw_path, base, root), base, root, scratchpad_dir, literal_brace=True
         )
-        message = _write_scope_message(raw_path, scope, _inline_hint(language, scope, in_throwaway_place))
+        message = _write_scope_message(raw_path, scope, _inline_hint(language, scope, in_throwaway_place, raw_path))
         if mode == "warn":
             print(message)
             return 0

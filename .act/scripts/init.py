@@ -4466,9 +4466,52 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, Optional[str], fro
     return args, methods_given, carry
 
 
+def _warn_dirty_source(source_root: Path) -> None:
+    """Warns (stdout, one line) when the template checkout `.act/` is copied from has changed, new or
+    deleted files under `.act/`: the copy is made from the working tree, but the lock names `HEAD`.
+    Checked only where the lock does name `HEAD` (a checkout with its own `.git` and no `.act-lock.json`;
+    see `_checkout_template_ref_with_note`). Ignored files and anything outside `.act/` do not count.
+    A git that is missing, slower than 30 s or fails gives one `[act] note:` line, never an abort."""
+    if (source_root / ".act-lock.json").is_file() or not (source_root / ".git").exists():
+        return
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(source_root), "status", "--porcelain", "-z", "--untracked-files=all", "--", ".act"],
+            capture_output=True, check=False, timeout=30)
+        short = subprocess.run(["git", "-C", str(source_root), "rev-parse", "--short", "HEAD"],
+                               capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"[act] note: could not check the template checkout for changes under .act/ ({type(exc).__name__}: {exc})")
+        return
+    if done.returncode != 0:
+        reason = " ".join(done.stderr.decode("utf-8", errors="replace").split())[-200:]
+        print(f"[act] note: could not check the template checkout for changes under .act/ "
+              f"(git status exited {done.returncode}: {reason})")
+        return
+    paths: list[str] = []
+    entries = done.stdout.decode("utf-8", errors="replace").split("\0")
+    index = 0
+    while index < len(entries):
+        entry = entries[index]
+        index += 1
+        if len(entry) < 4:
+            continue
+        paths.append(entry[3:])
+        if entry[0] in "RC" or entry[1] in "RC":  # a rename or copy is followed by its old path as an entry of its own
+            index += 1
+    if not paths:
+        return
+    head = short.stdout.decode("utf-8", errors="replace").strip() if short.returncode == 0 else ""
+    shown = ", ".join(paths[:5]) + (f" ... and {len(paths) - 5} more" if len(paths) > 5 else "")
+    # the paths come last: adopt.py cuts each line of this output at 200 characters
+    print("[act] warning: the lock names HEAD" + (f" ({head})" if head else "") + f", which does not contain {len(paths)} "
+          f"changed, new or deleted file(s) under .act/ of the template checkout, copied as they are: {shown}")
+
+
 def _enter_target(args: argparse.Namespace, plan: bool, source_act: Path) -> Path:
     """`--target` mode: refuses the project's own root, creates the directory and copies `.act/`
-    into it; returns the target root (the process changes into it unless `plan`)."""
+    into it; returns the target root (the process changes into it unless `plan`). Before the copy it
+    warns when the template checkout has uncommitted changes under `.act/` (`_warn_dirty_source`)."""
     root = Path(args.target).resolve()
     refusal = own_root_refusal(Path(args.target), source_act.parent)
     if refusal:
@@ -4488,6 +4531,7 @@ def _enter_target(args: argparse.Namespace, plan: bool, source_act: Path) -> Pat
         if act_dest.exists():
             print("  .act/ already present in target, left unchanged")
         else:
+            _warn_dirty_source(source_act.parent)
             print("  copying .act/ into target" + (" (plan)" if plan else ""))
             if not plan:
                 shutil.copytree(source_act, act_dest,
