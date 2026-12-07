@@ -11,12 +11,36 @@ by `act-doctor`.
 
 1. `git status` and `git diff --stat -- docs/project`: sight open changes from earlier sessions
    first.
-2. Run each pair in sequence, not in parallel: `explorer` first — what actually exists — modules,
-   endpoints, tables, commands, tests — each claim backed by `<path>:<line>` (`R-role-worker`), and a verdict per
-   statement of the area's docs: holds / does not hold / not found, each with `path:line`;
-   then `doc-writer` compares that report against `docs/project/*` and corrects it directly. On a
-   larger project, one such pair per doc area — those pairs may run in parallel with each other,
-   never explorer and doc-writer within the same pair.
+2. **Plan, check, compare, correct.** Each lettered part finishes before the next one starts.
+   - a. *Leave out.* Read `docs-audit-exclude` (`python .act/scripts/config.py docs-audit-exclude`; no row counts as
+     `none`): `none`, or comma-separated patterns relative to the project root (`*` within a name, `**` for any
+     depth; a pattern also covers everything below a match). Matching files and folders are not audited, not
+     compared and not corrected. Name in the plan which ones were left out.
+   - b. *Planning table.* List the docs files (`docs/project/` and `docs/README.md`, minus what a. left out) with, per
+     file, its data-as-of line (`grep -n -i -E "data as of|datenstand"`; none when absent) and the age since its last
+     commit (`git log -1 --format=%cs -- <file>`, in days from today). Show the table before the first checker starts.
+   - c. *Files -> sources.* Make a table of docs file -> the code, configuration and decisions (ADRs) it describes.
+     Group the files by that table (files sharing sources go together; one group per doc area on a larger project).
+   - d. *Check.* One `explorer` per group, built from the table rows of that group: what actually exists (modules,
+     endpoints, tables, commands, tests, configuration), each claim backed by `<path>:<line>` (`R-role-worker`).
+     The groups may run in parallel. Every checker returns the same fixed format, nothing else: a table
+     `Statement | Verdict | Evidence`, verdict `holds` / `does not hold` / `not found` / `not readable`, evidence
+     `<path>:<line>`, at most 40 rows, deviations first. With more than 40 deviations: the 40 most important and one
+     last line with the count of the rest. A statement without a row counts as not found. After the table a
+     section `Security observations` (see step 7).
+   - e. *Unreadable files.* A file a checker cannot read (blocked, unreadable encoding, missing) is a row with
+     verdict `not readable` and the reason, not a detour: no second try with other words, another tool or another
+     path (`R-safe-block`; a blocked call is logged as `topics/safeguards.md` says). Its statements stay unverified:
+     the file is neither corrected nor given a new date.
+   - f. *Contradictions.* One more `explorer`, after all groups have reported, compares statements about the same
+     topic across the docs files, also across groups, and lists each contradiction with both places (`path:line`).
+     Source of truth in this order: code and configuration, then decisions (ADRs), then the docs themselves; a
+     contradiction only docs are left for is reported as such, not decided. A contradiction is a finding of its own.
+   - g. *Correct.* `doc-writer` per group compares that group's table (and the contradictions that touch its files)
+     against its docs and corrects them directly; where the source of truth settles a contradiction with
+     `path:line`, the place in the group's files changes, otherwise it stays and is reported. Per group the
+     checker comes first, then its doc-writer, never both within the same group at once; groups may run in parallel
+     with each other.
 3. Fold in what the wave produced: a new interface or table into `architecture.md`/`features.md`,
    a newly learned convention into `coding_rules.md`, changed test commands, conventions and coverage into
    `testing.md` (no run log: the history of runs belongs in the journal entry of the task, `testing.md` keeps at
@@ -40,7 +64,7 @@ by `act-doctor`.
    path of every move.
 5. `doc-writer` updates `docs/README.md` (folders and top-level files only, data-as-of dates). A data-as-of date moves
    only for a file whose statements were all checked against the code (holds, with `path:line`); when a statement
-   stayed unverified (not found, or not covered by the report), the date stays as it was.
+   stayed unverified (not found, not readable, or not covered by the report), the date stays as it was.
 6. **README against its format.** The project `README.md` is compared with the README format:
    `docs/project/formats/project-readme.md` when it exists, else the preset `readme-format` names in
    `docs/ai/config.md` § Formats (`.act/formats/project-readme.md`; no row or an unknown name: `standard`).
@@ -48,8 +72,17 @@ by `act-doctor`.
    or no longer matches the headings, and one it does not ask for. `doc-writer` fixes what is a plain format
    deviation; what the README says about the project stays the human's text.
 
-In Claude Code, steps 2, 3 and 5 can also run as the workflow script `workflow.js.txt` beside this file — only
-when the human asks for that variant explicitly; it has no Structure and no README step, so run steps 4 and 6 by hand. Read `references/workflow.md` before starting it.
+7. **Security observations.** The report closes with a section `Security observations`: every bullet the checkers
+   and the contradiction pass listed under that heading (a secret in a file, an open permission, an unsafe
+   default, a missing check), each with `path:line`, never the secret value; `none` when there were none. File each
+   observation as its own inbox report so it gets checked: write the text (what, where, why it matters) to a file
+   under `.act-local/tmp/<YYYYMMDD>-audit-docs/` and run
+   `python .act/scripts/entries.py new report "<short title>" --body-file <that file>`. Fixing one is a separate task
+   (`act-bug` once it is confirmed as a defect), never part of this audit.
+
+In Claude Code, steps 2 (a to g), 3 and 5 can also run as the workflow script `workflow.js.txt` beside this file — only
+when the human asks for that variant explicitly; it has no Structure and no README step, so run steps 4 and 6 by hand, and
+step 7 from the script's `security` result. Read `references/workflow.md` before starting it.
 
 A full pass across all doc areas logs a journal entry whose title starts with `act-audit-docs`
 (`entries.py new ledger "act-audit-docs: ..."`); a spot check of one area skips the entry — this is

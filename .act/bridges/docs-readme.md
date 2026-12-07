@@ -3,7 +3,7 @@
 
 What lives under `docs/`, in one table, so a new session (or a new person) knows what to read
 before doing what. `act-commit` adds the line for anything new right after a task is accepted
-(step 5, in the README.md of the file's folder); `act-audit-docs` sweeps the whole table for stale "data as of" dates (step 4). Edit
+(step 5, in the README.md of the file's folder); `act-audit-docs` sweeps the whole table for stale "data as of" dates (step 5). Edit
 this file directly for anything those two miss — it stays a plain table, not a generated one.
 
 ## Index

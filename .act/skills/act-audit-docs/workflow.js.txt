@@ -1,10 +1,11 @@
 export const meta = {
   name: 'act-audit-docs',
-  description: 'Audit docs/project against the code: per doc area an explorer, then a doc-writer bound to that area; areas in parallel, docs/README.md last',
+  description: 'Audit docs/project against the code: per file group an explorer with a fixed table format, one contradiction pass across the docs, then a doc-writer bound to each group; docs/README.md last',
   whenToUse: 'Claude Code only, and only when the human explicitly asks for the workflow variant of act-audit-docs',
   phases: [
-    { title: 'Explore', detail: 'one explorer per doc area, read-only' },
-    { title: 'Correct', detail: 'one doc-writer per doc area, writes only its own files' },
+    { title: 'Explore', detail: 'one explorer per file group, read-only, fixed return table' },
+    { title: 'Contradictions', detail: 'one explorer compares statements about the same topic across all groups' },
+    { title: 'Correct', detail: 'one doc-writer per file group, writes only its own files' },
     { title: 'Index', detail: 'one doc-writer updates docs/README.md' },
   ],
 }
@@ -15,11 +16,18 @@ export const meta = {
 // `scriptPath`; the extension does not matter to the tool. The tool wants `export const meta` as the
 // first line, so this note sits below it.
 
-// args: {date: 'YYYY-MM-DD', areas: [{name, docs: [...], code?: [...], focus?}], wave?: string, readme?: false}
+// args: {date: 'YYYY-MM-DD',
+//        areas: [{name, docs: [...], code?: [...], focus?, map?: [{doc, sources: [...]}]}],
+//        exclude?: 'none' | 'pattern, pattern' | [pattern, ...]   (the value of docs-audit-exclude),
+//        files?: [{path, dataAsOf?, lastCommit?: 'YYYY-MM-DD'}]   (planning table input),
+//        wave?: string, readme?: false}
 // A doc path is a file or a folder (ending in / or /**) under docs/project/. No path may sit in two areas:
 // the check that compares parallel workers' write scopes does not see workflow agents, so this script does.
+// The script reads no file itself: the skill collects the exclusion value, the data-as-of lines and the last
+// commit days and hands them in; the script cuts, renders and checks what comes back.
 
 const MAX_AREAS = 12
+const MAX_ROWS = 40
 const DOCS_ROOT = 'docs/project'
 const README = 'docs/README.md'
 
@@ -38,27 +46,42 @@ function fail(message) {
   throw new Error(`act-audit-docs workflow: ${message}`)
 }
 
-function docBase(areaName, raw) {
-  if (typeof raw !== 'string' || !raw.trim()) fail(`area "${areaName}": a doc path must be a non-empty string, got ${JSON.stringify(raw)}`)
+function oneLine(text) {
+  return String(text).replace(/\s+/g, ' ').trim()
+}
+
+// the checks every path shares: relative, / as separator, no . or .. segment, no character that could reshape
+// a prompt line (a comma would split the Write scope line into two patterns, a backtick or line break would
+// reshape it); Windows drops a trailing dot or space, so "a.md." would be a second name for "a.md".
+// kind: 'doc' (a write scope), 'pattern' (an exclusion pattern, may carry *), 'file' (a row of the planning table:
+// only read and shown, so + & ' # are fine there)
+const PATH_CHARS = {
+  doc: { re: /^[\p{L}\p{N} ._()[\]\/-]+$/u, shown: 'letters, digits, space and . _ - ( ) [ ]' },
+  pattern: { re: /^[\p{L}\p{N} ._()[\]\/*-]+$/u, shown: 'letters, digits, space and . _ - ( ) [ ] and *' },
+  file: { re: /^[\p{L}\p{N} ._()[\]\/+&'#-]+$/u, shown: "letters, digits, space and . _ - ( ) [ ] + & ' #" },
+}
+
+function checkedBase(where, raw, kind) {
+  if (typeof raw !== 'string' || !raw.trim()) fail(`${where}: a path must be a non-empty string, got ${JSON.stringify(raw)}`)
   const path = raw.trim()
   if (path.includes('\\') || path.startsWith('/') || /^[A-Za-z]:/.test(path)) {
-    fail(`area "${areaName}": "${path}" must be relative to the project root, with / as separator`)
+    fail(`${where}: "${path}" must be relative to the project root, with / as separator`)
   }
   const base = path.replace(/\/\*\*$/, '').replace(/\/$/, '')
   const segments = base.split('/')
-  // a comma would split the Write scope line into two patterns, a backtick or line break would reshape it;
-  // Windows drops a trailing dot or space, so "a.md." would be a second name for "a.md"
-  if (segments.some(s => s === '' || s === '.' || s === '..' || /[. ]$/.test(s)) || !/^[\p{L}\p{N} ._()[\]\/-]+$/u.test(base)) {
-    fail(`area "${areaName}": "${path}" must name a file or a folder (ending in / or /**): letters, digits, space and . _ - ( ) [ ] only, no wildcards, no segment that is . or .. or ends in a dot or space`)
-  }
-  if (base !== DOCS_ROOT && !base.startsWith(`${DOCS_ROOT}/`)) {
-    fail(`area "${areaName}": "${path}" is outside ${DOCS_ROOT}/ (${README} is the last step's alone)`)
+  const chars = PATH_CHARS[kind]
+  if (segments.some(s => s === '' || s === '.' || s === '..' || /[. ]$/.test(s)) || !chars.re.test(base)) {
+    fail(`${where}: "${path}" must be a clean relative path: ${chars.shown} only, no segment that is . or .. or ends in a dot or space`)
   }
   return base
 }
 
-function oneLine(text) {
-  return String(text).replace(/\s+/g, ' ').trim()
+function docBase(areaName, raw) {
+  const base = checkedBase(`area "${areaName}"`, raw, 'doc')
+  if (base !== DOCS_ROOT && !base.startsWith(`${DOCS_ROOT}/`)) {
+    fail(`area "${areaName}": "${String(raw).trim()}" is outside ${DOCS_ROOT}/ (${README} is the last step's alone)`)
+  }
+  return base
 }
 
 // case-blind: Windows and macOS file systems are, and so is the hook's pattern match on Windows
@@ -67,66 +90,314 @@ function overlaps(a, b) {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)
 }
 
-function readAreas(input) {
+// --- docs-audit-exclude: `*` inside a name, `**` any depth; a pattern also covers everything below a match
+
+function readExclude(input) {
+  const raw = input.exclude
+  let list = []
+  if (typeof raw === 'string') list = raw.split(',')
+  else if (Array.isArray(raw)) list = raw
+  else if (raw != null) fail('args.exclude must be the value of docs-audit-exclude (none or comma-separated patterns) or a list of patterns')
+  const patterns = []
+  for (const item of list) {
+    if (typeof item !== 'string') fail(`args.exclude: a pattern must be a string, got ${JSON.stringify(item)}`)
+    const text = item.trim()
+    if (!text || text.toLowerCase() === 'none') continue
+    patterns.push(checkedBase('args.exclude', text, 'pattern'))
+  }
+  return patterns
+}
+
+// Matching goes segment by segment, never through a regular expression built from the pattern: nested
+// quantifiers would let a pattern such as *a*a*a*b hang on a long name. A segment `**` stands for any number of
+// segments (also none), `*` inside a segment for any characters of that segment; when the pattern is used up,
+// whatever lies below the match is covered as well.
+function segmentMatches(glob, text) {
+  let g = 0
+  let t = 0
+  let star = -1
+  let mark = 0
+  while (t < text.length) {
+    if (g < glob.length && glob[g] === '*') { star = g++; mark = t }
+    else if (g < glob.length && glob[g] === text[t]) { g++; t++ }
+    else if (star >= 0) { g = star + 1; t = ++mark }
+    else return false
+  }
+  while (g < glob.length && glob[g] === '*') g++
+  return g === glob.length
+}
+
+function globMatches(patternSegments, pathSegments) {
+  const failed = new Set()  // [pattern index, path index] pairs known not to match: keeps the walk polynomial
+  const walk = (p, s) => {
+    if (p === patternSegments.length) return true
+    const key = p * (pathSegments.length + 1) + s
+    if (failed.has(key)) return false
+    const seg = patternSegments[p]
+    let ok = false
+    if (seg === '**') {
+      for (let k = s; k <= pathSegments.length && !ok; k++) ok = walk(p + 1, k)
+    } else ok = s < pathSegments.length && segmentMatches(seg, pathSegments[s]) && walk(p + 1, s + 1)
+    if (!ok) failed.add(key)
+    return ok
+  }
+  return walk(0, 0)
+}
+
+function makeMatcher(patterns) {
+  const rules = patterns.map(p => ({ pattern: p, segments: p.toLowerCase().split('/'), prefix: p.split('*')[0].toLowerCase() }))
+  return {
+    patterns,
+    excluded: path => { const segments = path.toLowerCase().split('/'); return rules.some(r => globMatches(r.segments, segments)) },
+    // patterns that may match something below a folder doc: those go into the prompts as "leave out"
+    reaching: base => rules.filter(r => r.prefix === '' || r.prefix.startsWith(`${base.toLowerCase()}/`) || `${base.toLowerCase()}/`.startsWith(r.prefix)).map(r => r.pattern),
+  }
+}
+
+// --- areas, planning table
+
+function readMap(areaName, item, docs) {
+  if (item.map == null) return []
+  if (!Array.isArray(item.map)) fail(`area "${areaName}": map must be an array of {doc, sources}`)
+  return item.map.map(row => {
+    if (!row || typeof row.doc !== 'string' || !row.doc.trim()) fail(`area "${areaName}": a map row needs a doc path`)
+    const sources = Array.isArray(row.sources) ? row.sources.map(oneLine).filter(Boolean) : []
+    return { doc: oneLine(row.doc), sources }
+  })
+}
+
+function readAreas(input, matcher, excluded) {
   if (!input || typeof input !== 'object') fail('args missing: {date, areas: [...]}')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date || ''))) fail(`args.date must be YYYY-MM-DD, got "${input.date}"`)
   const list = input.areas
   if (!Array.isArray(list) || list.length === 0) fail('args.areas must be a non-empty array')
   if (list.length > MAX_AREAS) fail(`${list.length} areas, at most ${MAX_AREAS} per run: split the pass into two runs`)
   const areas = []
+  const seen = []
   const owner = []  // [base, area name] for every doc path seen so far
   for (const item of list) {
     const name = item && typeof item.name === 'string' ? item.name.trim() : ''
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) fail(`area name "${name}" must be one word (letters, digits, . _ -)`)
-    if (areas.some(a => a.name === name)) fail(`area "${name}" appears twice`)
+    if (seen.includes(name)) fail(`area "${name}" appears twice`)
+    seen.push(name)
     if (!Array.isArray(item.docs) || item.docs.length === 0) fail(`area "${name}": docs must be a non-empty array`)
     const docs = []
+    const bases = []
     for (const raw of item.docs) {
       const base = docBase(name, raw)
       const clash = owner.find(([other]) => overlaps(base, other))
       if (clash) fail(`"${raw.trim()}" (area "${name}") overlaps "${clash[0]}" (area "${clash[1]}"): cut the areas by file`)
       owner.push([base, name])
+      if (matcher.excluded(base)) { excluded.push(raw.trim()); continue }
       docs.push(raw.trim())
+      bases.push(base)
     }
+    if (!docs.length) continue  // every path of the area is left out: no checker for it
     const code = Array.isArray(item.code) ? item.code.map(oneLine).filter(Boolean) : []
     const focus = typeof item.focus === 'string' ? oneLine(item.focus) : ''
-    areas.push({ name, docs, code, focus })
+    const map = readMap(name, item, docs).filter(row => !matcher.excluded(row.doc.replace(/\/$/, '')))
+    const leaveOut = [...new Set(bases.flatMap(base => matcher.reaching(base)))]
+    areas.push({ name, docs, bases, code, focus, map, leaveOut })
   }
+  if (!areas.length) fail('every doc path is left out by docs-audit-exclude: nothing to audit')
   return areas
 }
 
-function explorerPrompt(area) {
+function dayNumber(date) {
+  const [y, m, d] = date.split('-').map(Number)
+  return Math.round(Date.UTC(y, m - 1, d) / 86400000)
+}
+
+function cell(text) {
+  return oneLine(text).replace(/\|/g, '\\|')
+}
+
+// planning table: per docs file its data-as-of line (if the file has one) and the age since its last commit
+function readPlan(input, areas, matcher, excluded) {
+  if (input.files == null) return { rows: [], table: null }
+  if (!Array.isArray(input.files)) fail('args.files must be an array of {path, dataAsOf?, lastCommit?}')
+  const rows = []
+  for (const item of input.files) {
+    const base = checkedBase('args.files', item && item.path, 'file')
+    if (base !== 'docs' && !base.startsWith('docs/')) fail(`args.files: "${base}" is outside docs/`)
+    if (matcher.excluded(base)) { excluded.push(base); continue }
+    const commit = item.lastCommit == null || item.lastCommit === '' ? '' : String(item.lastCommit)
+    if (commit && !/^\d{4}-\d{2}-\d{2}$/.test(commit)) fail(`args.files: lastCommit of "${base}" must be YYYY-MM-DD, got "${commit}"`)
+    const dataAsOf = typeof item.dataAsOf === 'string' ? oneLine(item.dataAsOf) : ''
+    const age = commit ? Math.max(0, dayNumber(input.date) - dayNumber(commit)) : null
+    const area = areas.find(a => a.bases.some(b => overlaps(base, b)))
+    rows.push({ path: base, area: area ? area.name : '', dataAsOf, lastCommit: commit, ageDays: age })
+  }
+  const lines = [
+    '| File | Area | Data as of | Last commit | Age (days) |',
+    '| :--- | :--- | :--- | :--- | ---: |',
+    ...rows.map(r => `| ${cell(r.path)} | ${r.area || '-'} | ${r.dataAsOf ? cell(r.dataAsOf) : '-'} | ${r.lastCommit || '-'} | ${r.ageDays == null ? '-' : r.ageDays} |`),
+  ]
+  return { rows, table: lines.join('\n') }
+}
+
+// --- checker reports: the fixed table, the cut at MAX_ROWS, the "not readable" rows, the security section
+
+const isRow = line => /^\s*\|/.test(line)
+// a delimiter row: every cell is dashes, with or without colons (`| --- | :-- |`, also `| - | - |`)
+const isSeparator = line => isRow(line) && rowCells(line).every(c => /^:?-+:?$/.test(c))
+
+function rowCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
+}
+
+// two tables with their own columns: a group report has the verdict in cell 1 (holds / does not hold / not found /
+// not readable); the contradiction table has no verdict, its `not readable` marker sits in the Topic column, cell 0
+const TABLES = {
+  verdicts: { noun: 'deviations', marker: 1 },
+  contradictions: { noun: 'contradictions', marker: 0 },
+}
+
+// 0 = not readable, 1 = deviation (does not hold, not found, a contradiction, anything else), 2 = holds
+function rowClass(line, kind) {
+  const cellText = (rowCells(line)[TABLES[kind].marker] || '').toLowerCase()
+  if (cellText.startsWith('not readable')) return 0
+  if (kind === 'verdicts' && cellText.startsWith('holds')) return 2
+  return 1
+}
+
+// the explorer's own line `+<n> further <noun> not listed` (backticks and emphasis allowed); a missing number counts 1
+function ownCutCount(line, kind) {
+  const m = line.replace(/[`*_]/g, '').match(new RegExp(String.raw`^\s*\+?\s*(\d+)?\s*further\s+${TABLES[kind].noun}\s+not\s+listed`, 'i'))
+  return m ? Number(m[1] || 1) : 0
+}
+
+// keeps at most MAX_ROWS data rows (not readable first, then the other deviations, then holds; each in the
+// order given) and says how many rows of which kind were left out. cutDeviations counts every deviation (or
+// contradiction) that does not reach the reader: the rows cut here plus the ones the explorer itself left out.
+function cutTable(text, kind) {
+  const noun = TABLES[kind].noun
+  const lines = text.split('\n')
+  const firstSep = lines.findIndex(isSeparator)
+  const header = firstSep > 0 && isRow(lines[firstSep - 1]) ? firstSep - 1 : -1
+  const rowAt = []
+  lines.forEach((line, i) => { if (isRow(line) && !isSeparator(line) && i !== header) rowAt.push(i) })
+  const notReadable = rowAt.filter(i => rowClass(lines[i], kind) === 0).map(i => rowCells(lines[i]))
+  const ownLines = lines.map((line, i) => (ownCutCount(line, kind) ? i : -1)).filter(i => i >= 0)
+  const own = ownLines.reduce((sum, i) => sum + ownCutCount(lines[i], kind), 0)
+  if (rowAt.length <= MAX_ROWS) return { text, notReadable, cutDeviations: own, cutHolds: 0 }
+  const keep = new Set()
+  for (const wanted of [0, 1, 2]) {
+    for (const i of rowAt) if (rowClass(lines[i], kind) === wanted && keep.size < MAX_ROWS) keep.add(i)
+  }
+  const dropped = rowAt.filter(i => !keep.has(i))
+  const cutHolds = dropped.filter(i => rowClass(lines[i], kind) === 2).length
+  const cutDeviations = dropped.length - cutHolds + own
+  const lastKept = Math.max(...keep)
+  const out = []
+  lines.forEach((line, i) => {
+    if (!dropped.includes(i) && !ownLines.includes(i)) out.push(line)
+    if (i === lastKept) {  // the count lines sit right under the table, before any section that follows it
+      if (cutDeviations) out.push(`+${cutDeviations} further ${noun} not listed (the table is cut at ${MAX_ROWS} rows)`)
+      if (cutHolds) out.push(`+${cutHolds} further holds not listed (the table is cut at ${MAX_ROWS} rows)`)
+    }
+  })
+  return { text: out.join('\n'), notReadable, cutDeviations, cutHolds }
+}
+
+function securityLines(text) {
+  const lines = text.split('\n')
+  const start = lines.findIndex(line => /^\s*(#{1,6}\s*)?\**security observations\**\s*:?\s*\**\s*$/i.test(line))
+  if (start < 0) return []
+  const found = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*#{1,6}\s/.test(line)) break
+    const bullet = line.match(/^\s*[-*]\s+(.*\S)\s*$/)
+    if (bullet && !/^none\b/i.test(bullet[1])) found.push(oneLine(bullet[1]))
+  }
+  return found
+}
+
+function readReport(text, kind) {
+  const cut = cutTable(text, kind)
+  return { ...cut, security: securityLines(text) }
+}
+
+// --- prompts
+
+function planRowsFor(area, plan) {
+  return plan.rows.filter(r => r.area === area.name).map(r => `- ${r.path}: data as of ${r.dataAsOf || 'none given'}; last commit ${r.lastCommit || 'unknown'}${r.ageDays == null ? '' : ` (${r.ageDays} days ago)`}`)
+}
+
+const REPORT_FORMAT = [
+  'Return exactly this and nothing else: one Markdown table with the header `| Statement | Verdict | Evidence |`, one row per statement.',
+  '- Verdict is one of: holds, does not hold, not found, not readable. Evidence is `<path>:<line>`; for not found what you searched, for not readable the file and why.',
+  `- At most ${MAX_ROWS} rows. Rows that are not "holds" come first, the most important first; fill the rest with holds. With more than ${MAX_ROWS} deviations list the ${MAX_ROWS} most important and add one last line \`+<n> further deviations not listed\`, <n> being the count of the rest.`,
+  '- A statement left without a row counts as not found.',
+  '- A file you cannot read (blocked by a check, unreadable encoding, missing) is one row with verdict not readable, evidence the path and the reason in a few words. Do not work around it: no second attempt with other words, another tool or another path, and no guessing at its content.',
+  '- After the table a section headed `Security observations`: one bullet per thing you noticed that bears on security (a secret in a file, an open permission, an unsafe default, a missing check), each with `<path>:<line>` and never the secret value itself; the single bullet `none` when there is nothing.',
+]
+
+function explorerPrompt(area, plan) {
+  const planRows = planRowsFor(area, plan)
   return [
     'Tier: standard · Estimate: ~10 min · ~150k tkn fresh · ~1M tkn cache · Cap: 40',
     'Write scope: none',
     '',
-    `act-audit-docs, doc area "${area.name}", explorer step. Establish what actually exists in the code for this area: modules, endpoints, tables, commands, tests, configuration.`,
+    `act-audit-docs, file group "${area.name}", explorer step. Establish what actually exists in the code for this group: modules, endpoints, tables, commands, tests, configuration.`,
     ...(area.focus ? [`Focus: ${area.focus}`] : []),
-    `The docs of this area (${area.docs.join(', ')}) only tell you which claims to check: report the code, not the docs.`,
+    `The docs of this group (${area.docs.join(', ')}) only tell you which claims to check: report the code, not the docs.`,
+    ...(area.map.length
+      ? ['Files -> sources of this group (code, configuration, decisions); read these first:', ...area.map.map(row => `- ${row.doc} -> ${row.sources.length ? row.sources.join(', ') : 'find the sources yourself'}`)]
+      : []),
     area.code.length ? `Start from: ${area.code.join(', ')}` : 'Find the relevant code yourself.',
+    ...(planRows.length ? ['Planning table rows (data as of, age since the last commit); an old file deserves the closer look:', ...planRows] : []),
+    ...(area.leaveOut.length ? [`Leave out (docs-audit-exclude): anything matching ${area.leaveOut.join(', ')}. Do not read, check or mention it.`] : []),
     ...(args.wave ? [`Recent changes to cover: ${oneLine(args.wave)}`] : []),
     `Then go through the statements of ${area.docs.join(', ')} one by one and give each a verdict: holds / does not hold / not found, each with <path>:<line> (for not found, what you searched). A statement left without a verdict counts as not found.`,
-    'Back every fact with <path>:<line>, and say plainly what you looked for and did not find. At most 40 lines, no raw dumps. Change nothing.',
+    'Back every fact with <path>:<line>, and say plainly what you looked for and did not find. No raw dumps. Change nothing.',
+    '',
+    ...REPORT_FORMAT,
   ].join('\n')
 }
 
-function writerPrompt(area, report) {
+function contradictionPrompt(reported) {
+  return [
+    'Tier: standard · Estimate: ~8 min · ~120k tkn fresh · ~600k tkn cache · Cap: 40',
+    'Write scope: none',
+    '',
+    'act-audit-docs, contradiction pass. Compare what the docs below say about the same topic across files and across groups, and report every contradiction: two or more places that cannot both be true.',
+    `Docs of the groups: ${reported.flatMap(r => r.area.docs).join(', ')}`,
+    'Source of truth, in this order: 1. code and configuration, 2. decisions (ADRs), 3. the docs themselves. Name the place the source of truth backs, with its evidence; when only docs are left, say that no source decides it.',
+    'The verdict tables of the groups follow as a start; read the docs yourself, a contradiction between two groups shows in neither table.',
+    'Return exactly this: one Markdown table with the header `| Topic | Place A (path:line) | Place B (path:line) | Backed by | Evidence |`, one row per contradiction, both places in every row.',
+    `- At most ${MAX_ROWS} rows; with more, the ${MAX_ROWS} most important and one last line \`+<n> further contradictions not listed\`. No contradiction at all: the single line \`none\`.`,
+    '- A file you cannot read is one row with Topic `not readable`, the path as Place A and the reason as Evidence; no workaround, no second attempt with other words or tools.',
+    '- Then a section headed `Security observations` as in the group reports (bullets with `<path>:<line>`, never a secret value; `none` when empty).',
+    'Change nothing.',
+    '',
+    ...reported.flatMap(r => [`Verdict table of group "${r.area.name}":`, r.report.text, '']),
+  ].join('\n')
+}
+
+function writerPrompt(area, report, contradictions) {
   return [
     'Tier: standard · Estimate: ~8 min · ~100k tkn fresh · ~800k tkn cache · Cap: 40',
     `Write scope: ${area.docs.join(', ')}`,
     '',
-    `act-audit-docs, doc area "${area.name}", doc-writer step. Compare the explorer report below against ${area.docs.join(', ')} and correct those files directly, so they describe the actual state, never the plan.`,
+    `act-audit-docs, file group "${area.name}", doc-writer step. Compare the explorer report below against ${area.docs.join(', ')} and correct those files directly, so they describe the actual state, never the plan.`,
     ...(area.focus ? [`Focus: ${area.focus}`] : []),
     `- Edit nothing outside the Write scope above, ${README} included: a later step updates it.`,
     '- Change only what the report backs with <path>:<line>. A claim it does not cover stays as it is and goes under unverified.',
     '- Every statement the report marks "not found" or gives no verdict goes under unverified as well, whatever you did with it (corrected, left or deleted): the file then gets no new date.',
+    '- A file the report marks "not readable" is not edited and not dated; list it under unverified.',
     '- Raise a data-as-of date in a file only when every statement of that file holds with <path>:<line>; when anything stayed unverified, leave the date as it is.',
     '- A mismatch that needs a code change is not worked around in the docs: list it under code_findings.',
+    ...(contradictions
+      ? ['- The contradiction pass below names places that disagree. Change a place of your Write scope only where the source of truth (code and configuration first, then decisions, then docs) settles it with <path>:<line>; otherwise leave it and list it under unverified.']
+      : []),
+    ...(area.leaveOut.length ? [`- Leave out (docs-audit-exclude): anything matching ${area.leaveOut.join(', ')}; do not edit or check it.`] : []),
     '- In testing.md, check that the runner it names exists and that its command is not interactive; keep only commands, conventions and coverage there, no run log.',
     '- Write in the project\'s docs language (language-docs in docs/ai/config.md).',
     '',
     'Explorer report:',
     report,
+    ...(contradictions ? ['', 'Contradiction pass:', contradictions] : []),
   ].join('\n')
 }
 
@@ -145,29 +416,69 @@ function readmePrompt(changed, dated) {
   ].join('\n')
 }
 
-const areas = readAreas(args)
-log(`${areas.length} doc area(s): ${areas.map(a => a.name).join(', ')}`)
+// --- run
+
+const matcher = makeMatcher(readExclude(args))
+const excluded = []
+const areas = readAreas(args, matcher, excluded)
+const plan = readPlan(args, areas, matcher, excluded)
+const leftOut = [...new Set(excluded)]
+log(`${areas.length} file group(s): ${areas.map(a => a.name).join(', ')}`)
+if (leftOut.length) log(`left out by docs-audit-exclude (${matcher.patterns.join(', ')}): ${leftOut.join(', ')}`)
+if (plan.table) log(`planning table:\n${plan.table}`)
+
+const explored = await pipeline(
+  areas,
+  area => agent(explorerPrompt(area, plan), { label: `explore:${area.name}`, phase: 'Explore', agentType: 'explorer' }),
+)
+const reports = new Map()
+areas.forEach((area, i) => {
+  if (typeof explored[i] === 'string' && explored[i].trim()) reports.set(area.name, readReport(explored[i], 'verdicts'))
+})
+
+let contradictions = null
+let contradictionInfo = null
+const reported = areas.filter(a => reports.has(a.name)).map(area => ({ area, report: reports.get(area.name) }))
+if (reported.length) {
+  try {
+    const text = await agent(contradictionPrompt(reported), { label: 'contradictions', phase: 'Contradictions', agentType: 'explorer' })
+    if (typeof text === 'string' && text.trim()) { contradictionInfo = readReport(text, 'contradictions'); contradictions = contradictionInfo.text }
+  } catch (error) {
+    log(`contradiction pass failed (${oneLine(error && error.message)}): compare the docs by hand`)
+  }
+}
+const contradictionsToWriters = contradictions && !/^\s*none\s*$/i.test(contradictions) ? contradictions : null
 
 const results = await pipeline(
   areas,
-  area => agent(explorerPrompt(area), { label: `explore:${area.name}`, phase: 'Explore', agentType: 'explorer' }),
-  (report, area) => (typeof report === 'string' && report.trim()
-    ? agent(writerPrompt(area, report), { label: `correct:${area.name}`, phase: 'Correct', agentType: 'doc-writer', schema: RESULT_SCHEMA })
+  area => (reports.has(area.name)
+    ? agent(writerPrompt(area, reports.get(area.name).text, contradictionsToWriters), { label: `correct:${area.name}`, phase: 'Correct', agentType: 'doc-writer', schema: RESULT_SCHEMA })
     : null),
 )
 
-const done = areas.map((area, i) => (results[i]
-  ? { name: area.name, docs: area.docs, ...results[i] }
-  : { name: area.name, docs: area.docs, skipped: true }))
+const done = areas.map((area, i) => {
+  const report = reports.get(area.name)
+  const base = { name: area.name, docs: area.docs, report: report ? report.text : null, not_readable: report ? report.notReadable.map(r => r.join(' | ')) : [], cut_deviations: report ? report.cutDeviations : 0 }
+  return results[i] ? { ...base, ...results[i] } : { ...base, skipped: true }
+})
 const skipped = done.filter(a => a.skipped).map(a => a.name)
 if (skipped.length) log(`no result for: ${skipped.join(', ')}; check these areas by hand`)
 
 const changed = [...new Set(done.flatMap(a => a.changed || []))]
-// a data-as-of date moves only for a file of an area whose writer left nothing unverified
-const dated = [...new Set(done.filter(a => !a.skipped && !(a.unverified || []).length).flatMap(a => a.changed || []))]
+// a data-as-of date moves only for a file of an area whose writer left nothing unverified, whose files were all
+// readable and whose report lost no deviation to the cut (those never reached the writer)
+const dated = [...new Set(done.filter(a => !a.skipped && !(a.unverified || []).length && !a.not_readable.length && !a.cut_deviations).flatMap(a => a.changed || []))]
+const notReadable = [
+  ...done.flatMap(a => a.not_readable.map(row => ({ area: a.name, row }))),
+  ...(contradictionInfo ? contradictionInfo.notReadable.map(r => ({ area: 'contradictions', row: r.join(' | ') })) : []),
+]
+const security = [
+  ...[...reports.entries()].flatMap(([name, r]) => r.security.map(line => ({ area: name, line }))),
+  ...(contradictionInfo ? contradictionInfo.security.map(line => ({ area: 'contradictions', line })) : []),
+]
 let readme = null
 if (args.readme === false) log(`${README} left out (readme: false)`)
 else if (!changed.length) log(`no doc changed, ${README} left as it is`)
 else readme = await agent(readmePrompt(changed, dated), { label: 'index:README', phase: 'Index', agentType: 'doc-writer', schema: RESULT_SCHEMA })
 
-return { areas: done, readme, changed, skipped }
+return { areas: done, readme, changed, skipped, plan: plan.table, excluded: leftOut, contradictions, not_readable: notReadable, security }

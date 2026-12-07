@@ -1370,6 +1370,7 @@ def _build_config_schema() -> dict[str, ConfigKey]:
         effect=nxt)
     add("docs-audit-due", "Docs audit", values=("off",), pattern=r"\d+\s*d\s*/\s*\d+\s*c", default="30d/100c",
         effect=nxt)
+    add("docs-audit-exclude", "Docs audit", default="none")
     add("target-branch", "Git hosting", default="auto")
     add("forge", "Git hosting", values=("auto", "github", "gitlab"), pattern=r"\(not set\)", default="auto")
     add("forge-host", "Git hosting", default="auto")

@@ -30,6 +30,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - MCP catalog: start form per package manager for stdio servers (`npx`, `pnpm --silent dlx`, `yarn dlx --quiet` only for Yarn 2+, `bunx --silent`); `act-integrations` picks it from `packageManager`, `devEngines` or the lock file.
 - `docs/ai/recurring.md` lists recurring tasks (interval, last run, next due); `init` creates it with `act-doctor` every 14 days and `act-audit-docs` every 30, migration `016-recurring` adds it once. A file that exists is never touched.
 - `recurring.py list|done <task>|add <task> <days>` reads and writes only `docs/ai/recurring.md`; the session start names each due task once a day (`[act] due: <task> since <day> (every <n> days)`); `act-doctor` and `act-audit-docs` end with `done`.
+- `act-audit-docs`: every checker returns one table `Statement | Verdict | Evidence` (at most 40 rows, deviations first, one count line for the rest); a file it cannot read is a `not readable` row and is never worked around.
+- `act-audit-docs` plans before it checks: a table of docs files with data-as-of line and age since the last commit, a files-to-sources table, and one checker per file group built from it.
+- Config key `docs-audit-exclude` (default `none`): patterns (`*`, `**`) for files and folders `act-audit-docs` leaves out, such as result data; the plan names what was left out.
+- `act-audit-docs` adds a contradiction pass over statements on one topic in several docs files (code and configuration outrank decisions, these outrank docs) and files each security observation as an inbox report.
 
 ### Changed
 - `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".

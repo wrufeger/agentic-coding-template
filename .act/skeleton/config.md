@@ -240,11 +240,15 @@ inbox entry right after `init` asking to run `act-deps`, then only on request; `
 | Key | Value |
 | :--- | :--- |
 | `docs-audit-due` | 30d/100c |
+| `docs-audit-exclude` | none |
 
 `<n>d/<n>c` \| `off`. At session start, a note (at most once a day) when the last full
 `act-audit-docs` sweep (a journal entry titled `act-audit-docs: ...`) is older than this many days
 *or* this many commits, or once only when there is none yet — never a blocker, and only while
 `docs/project/` exists. A missing or malformed value counts as `30d/100c`.
+
+`docs-audit-exclude`: `none`, or a comma-separated list of patterns relative to the project root (`*` within a name,
+`**` for any depth) that `act-audit-docs` leaves out, such as folders of result data or generated files.
 
 ## Git hosting
 
