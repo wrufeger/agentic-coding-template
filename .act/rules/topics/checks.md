@@ -32,9 +32,11 @@ and an origin mark when `ACT_INCIDENT_ORIGIN` is set; never a command or a path)
 A check's refusal is not logged: whoever made the call sees it at once; it is counted instead (below). The next session
 start puts the new lines into the inbox report `Incident log <date>` (`kind: report`, `for: all`; an open report of the
 same day is extended, text a person added to it stays), equal lines as one row with a count, counts per kind on top, and
-is silent when nothing is new. Delivered lines are kept 30 days. It is written by `session-start-refresh: block`; with
-`warn` the start only says how many events wait. There is no config row of its own, but `ACT_INCIDENT_LOG=off` in the
-environment writes, counts and delivers nothing for one run (a test suite that drives the hooks).
+is silent when nothing is new. Rows `uncertain findings` alone open no report: with no open report of the day they count
+as delivered and stay only in the log. Delivered lines are kept 30 days. It is written by
+`session-start-refresh: block`; with `warn` the start only says how many events wait. There is no config row of its own,
+but `ACT_INCIDENT_LOG=off` in the environment writes, counts and delivers nothing for one run (a test suite that drives
+the hooks).
 `ACT_INCIDENT_ORIGIN=<mark>` adds the field `origin` to each line written in that run (a test runner marks its own
 probes' lines with it; delivery ignores it). Limits: two appends at
 the same instant are serialised by a short lock file (`.act-local/incidents.lock`), also held while a delivery cuts old
@@ -578,7 +580,8 @@ running worker are left out). The orchestrator gets the same facts with the work
 project repository, the way back (`git reset --soft <old id>` after looking at what the commit holds); for a `ref
 changed` it gets the old targets and ids and no such command. The incident log gets identifiers only: a certain finding
 (no other writer in the call's window) one row naming its kinds and counts, a finding marked `author uncertain` no row
-of its own but one count row `uncertain findings`, which the day's incident report shows as one line with the number.
+of its own but one count row `uncertain findings`, which the day's incident report shows as one line with the number
+once a certain finding opens it or a report of the day is open; uncertain rows alone open no report.
 The note to the worker and the orchestrator is the same either way. The worker must
 not undo a commit or ref change itself and names it in its result. Time: the git calls of one event, and the loops that
 read the changed paths, share 3 s and never more than the hook has left; a time-out, a git error or a call whose

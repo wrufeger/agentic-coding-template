@@ -2705,8 +2705,16 @@ def _memory_references(text: str) -> list[tuple[int, str, str]]:
             if RE_MEMORY_RULE_ID.match(span):
                 found.append((number, "rule", span))
                 continue
+            in_drive_path = False  # the previous word belongs to a drive path (a path with spaces is split here)
             for word in span.split():
-                token = word.strip("\"'(),;")
+                bare = word.strip("\"'(),;")
+                # the raw word decides: a word with a backslash and no slash right after a drive path word is
+                # one more part of that path
+                follows = in_drive_path and "\\" in bare and "/" not in bare
+                in_drive_path = follows or bool(RE_MEMORY_DRIVE.match(bare))
+                if follows:
+                    continue
+                token = bare
                 token = re.sub(r"(?::\d+(?:-\d+)?)?(?:#\S*)?$", "", token)
                 token = token.replace("\\", "/")
                 while token.startswith("./"):

@@ -11,7 +11,8 @@
 #          One line per event is appended to .act-local/incidents.jsonl (per machine, never
 #          versioned); the next session start delivers the new ones as one inbox report
 #          "Incident log <YYYY-MM-DD>" (kind: report, for: all) and says so in one line. Equal events
-#          (same kind, source, role and message) are one row with a count.
+#          (same kind, source, role and message) are one row with a count. Rows "uncertain findings"
+#          alone open no report: with no open report of the day they count as delivered, silently.
 # Library: record(root, kind, source, message, role) -- append one event, never raises.
 #          deliver(root) -- turn the events not delivered yet into the day's inbox report.
 #          pending(root) -- how many events wait for delivery (reads only).
@@ -58,6 +59,7 @@ _APPEND_WAIT = 2.0  # seconds to wait for the append lock; after that the event 
 _DENIED_GIVE_UP = 0.25  # seconds of PermissionError in a row after which the lock is given up
 _APPEND_STALE = 5.0  # a lock older than this belongs to a process that died
 TITLE_PREFIX = "Incident log "
+_UNCERTAIN_MSG = "uncertain findings"  # the message of an event that only counts findings whose author is uncertain
 _WORD_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,30}\Z")  # a plain command word: no `=`, path or quote
 _ASSIGN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\+?=")
 _DRIVE_RE = re.compile(r"\A[A-Za-z]:[\\/]")
@@ -327,7 +329,10 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
     (entry, number of new events), or None when there was nothing to deliver, the inbox cannot be
     written or ACT_INCIDENT_LOG=off. Marks the events delivered afterwards: the new offset is written
     first, then the delivered lines older than KEEP_DAYS are cut (a failure there changes nothing that
-    was delivered)."""
+    was delivered). When every new event is an `uncertain findings` count and no open report of the day
+    exists, no report is created: the events still count as delivered (offset, cut) and None is returned,
+    so uncertain findings alone never open a report; with a certain event among them, or with an open
+    report of the day, the delivery is written as above."""
     path = root / INCIDENTS_FILE
     if _off() or not path.is_file() or actlib.link_problem(root, path):
         return None
@@ -353,7 +358,9 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
             found = _open_report_text(root, candidate)
             if found is not None:
                 target, text = candidate, found
-        if target is None:
+        if target is None and all(event.get("msg") == _UNCERTAIN_MSG for event in events):
+            entry = None  # only uncertain findings and no open report: no report, the events are still marked delivered
+        elif target is None:
             # the lock is held here already; lock_timeout=0 keeps create_entry from waiting for itself
             entry = entries.create_entry(root, "report", title, body=_body(_merge(new_rows), language),
                                          slug=f"incident-log-{day}", lock_timeout=0.0)[0]
@@ -364,6 +371,10 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
             old_rows, extra = _split_report(text[head.end():])
             actlib.write_text_atomic(target, text[:head.end()] + _body(_merge(old_rows + new_rows), language, extra))
             entry = target
+    if entry is None:
+        entry_result: Optional[tuple[Path, int]] = None
+    else:
+        entry_result = (entry, len(events))
     with _AppendLock(root / APPEND_LOCK):  # no append lands between reading the file and rewriting it
         try:
             data, new_end = _prune_plan(root, end)
@@ -372,7 +383,7 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
         try:
             actlib.write_text_atomic(root / OFFSET_FILE, str(new_end))
         except OSError:
-            return entry, len(events)  # the offset stays: these events come again with the next delivery
+            return entry_result  # the offset stays: these events come again with the next delivery
         if data is not None:
             try:
                 actlib.write_text_atomic(path, data.decode("ascii", "replace"))
@@ -381,4 +392,4 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
                     actlib.write_text_atomic(root / OFFSET_FILE, str(end))  # the file was not cut: the old offset fits it
                 except OSError:
                     pass
-    return entry, len(events)
+    return entry_result

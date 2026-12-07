@@ -69,8 +69,8 @@
 #     during the window (the note function touches .act-local/worker-run-watch/main-activity for such a call while a
 #     snapshot is pending; the comparison reads its modification time against the snapshot time). The note to the
 #     worker and the orchestrator stays; the incident log gets no row of its own for it, only one count row
-#     "uncertain findings" (equal rows of a day merge into one with a number), so the day's report names the
-#     certain findings as before and the uncertain ones in one line.
+#     "uncertain findings" (equal rows of a day merge into one with a number). Such rows alone never open the day's
+#     report; they are entered only when a certain finding opens it or a report of the day is already open.
 #
 # Reports (identifiers and paths, never file contents): the worker gets one block starting `worker-run-watch:` in
 # the additionalContext of the call's PostToolUse; the orchestrator gets a note (protected_watch.queue_orchestrator_note)
@@ -857,7 +857,8 @@ def _incident_rows(found: dict, uncertain: bool) -> list[str]:
     if found["files"]:
         parts.append(f"outside-scope x{len(found['files'])}")
     # An uncertain finding (another writer in the window) is only counted: equal rows are one row with a count in
-    # the day's report, so it shows as one line "uncertain findings" with the number; a certain one keeps its row.
+    # the day's report, but only when a report is opened or open anyway (uncertain rows alone open none), as one
+    # line "uncertain findings" with the number; a certain one keeps its row.
     rows = ([_UNCERTAIN_ROW] if uncertain else [" ".join(parts)]) if parts else []
     reasons = sorted({reason for _label, reason in found["problems"]} | ({"too-many-changes"} if found["skipped"] else set()))
     rows += [f"unchecked {reason}" for reason in reasons]

@@ -57,6 +57,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-code-checks-intact`: a test that ran red after a behaviour change the human decided is adapted without asking, as strict as before; reason and change go into the journal, the `reviewer` checks both; loosening stays forbidden.
 
 ### Fixed
+- The incident log no longer opens a day's report from `uncertain findings` rows alone; they are entered only when a certain finding opens the report or a report of the day is already open.
+- `act-doctor` no longer reports `memory-dead-ref` for a Windows path with spaces in backticks (e.g. `C:\Program Files\GitHub CLI\gh.exe`); project paths written with `/` after it are still checked.
 - `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.
