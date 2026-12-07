@@ -23,6 +23,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-doctor` notes `docs-fixed-path-missing` (a file the template reads by path, such as `testing.md`, missing beside its folder) and `docs-line-long` (a line over 2,000 characters in such a file); both follow `docs-order`.
 - Rule `R-code-test-level`: test logic on the cheapest level; an end-to-end test proves the wiring with one representative case; extend an existing test first; siblings sharing code get one test.
 - `act-test-gap` gets a second mode, thin out: it proposes duplicate, mergeable and cheaper-level-covered tests as a list; only what you approve is deleted.
+- `tools: grok` and `tools: grok-build` are accepted as aliases of `cursor` (Grok Build, formerly Cursor); the key and the `.cursor/` paths stay, the display name appears in the MCP catalog, the integrations catalog and the package format.
+- MCP catalog: start form per package manager for stdio servers (`npx`, `pnpm --silent dlx`, `yarn dlx --quiet` only for Yarn 2+, `bunx --silent`); `act-integrations` picks it from `packageManager`, `devEngines` or the lock file.
 
 ### Changed
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
@@ -31,6 +33,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `throwaway-place` also notes a worker's file written directly at the top level of `.act-local/tmp/` (never a refusal); a subfolder of `.act-local/tmp/` stays silent for a worker.
 - `worker-scope-overlap`: a start with neither `Write scope:` nor `Tests:` counts as `Write scope: none` for `web-fetch`, `claude-code-guide` and a plain project agent that lists only reading tools; any doubt keeps everything.
 - `packages.py remove <id>` for an active package lists before `--yes` where the project and other active packages name it (`path:line`; conversation files under `docs/ai/` skipped); a find, or git failing, refuses `--yes` unless `--despite-uses`.
+- The scaffold translation todo names the whiteboard starting text in `docs/ai/README.md` as the one code block that is translated; its mark line and the `{identity}` placeholder stay unchanged.
+- `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
 
 ### Fixed
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.

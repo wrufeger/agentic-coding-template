@@ -12,7 +12,8 @@ by `act-doctor`.
 1. `git status` and `git diff --stat -- docs/project`: sight open changes from earlier sessions
    first.
 2. Run each pair in sequence, not in parallel: `explorer` first — what actually exists — modules,
-   endpoints, tables, commands, tests — each claim backed by `<path>:<line>` (`R-role-worker`);
+   endpoints, tables, commands, tests — each claim backed by `<path>:<line>` (`R-role-worker`), and a verdict per
+   statement of the area's docs: holds / does not hold / not found, each with `path:line`;
    then `doc-writer` compares that report against `docs/project/*` and corrects it directly. On a
    larger project, one such pair per doc area — those pairs may run in parallel with each other,
    never explorer and doc-writer within the same pair.
@@ -37,7 +38,9 @@ by `act-doctor`.
    (`testing.md`, `architecture.md`, `coding_rules.md` …), which stays as the entry file and names its parts in the
    folder of the same name beside it. Run `doctor.py` again and stage the old and the new
    path of every move.
-5. `doc-writer` updates `docs/README.md` (folders and top-level files only, data-as-of dates).
+5. `doc-writer` updates `docs/README.md` (folders and top-level files only, data-as-of dates). A data-as-of date moves
+   only for a file whose statements were all checked against the code (holds, with `path:line`); when a statement
+   stayed unverified (not found, or not covered by the report), the date stays as it was.
 6. **README against its format.** The project `README.md` is compared with the README format:
    `docs/project/formats/project-readme.md` when it exists, else the preset `readme-format` names in
    `docs/ai/config.md` § Formats (`.act/formats/project-readme.md`; no row or an unknown name: `standard`).

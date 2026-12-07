@@ -49,7 +49,7 @@ the environment Claude Code was started from (`.env` values are read by `forge.p
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Claude Code | `.mcp.json` in the project root (scope `project`, shared); `~/.claude.json` (scopes `local`, `user`) | `mcpServers` | `{"type":"http","url":…,"headers":{…}}` or `{"command":…,"args":[…],"env":{…}}`; an entry with `url` and no `type` counts as stdio and is skipped | `${VAR}` and `${VAR:-default}` expand in `command`, `args`, `env`, `url`, `headers` | checked 2026-09-29 |
 | Copilot / VS Code | `.vscode/mcp.json` (workspace), user profile via "MCP: Open User Configuration" | `servers` | `{"type":"http","url":…}` or `{"command":…,"args":[…]}` | `${input:<id>}` prompts, `env`, `envFile` | checked 2026-09-29 (root key and `.vscode/mcp.json` from VS Code docs; entry shape from vendor install links) |
-| Cursor | `.cursor/mcp.json` (project); a global file in the Cursor settings | `mcpServers` | `{"url":…,"headers":{…}}` or `{"command":…,"args":[…],"env":{…}}` | `${env:VAR}` interpolation | project path checked 2026-09-29; global path `~/.cursor/mcp.json` unverified |
+| Grok Build (formerly Cursor) | `.cursor/mcp.json` (project); a global file in the Grok Build settings | `mcpServers` | `{"url":…,"headers":{…}}` or `{"command":…,"args":[…],"env":{…}}` | `${env:VAR}` interpolation | project path checked 2026-09-29; global path `~/.cursor/mcp.json` unverified |
 | Gemini CLI | `.gemini/settings.json` (project), `~/.gemini/settings.json` (user); `gemini mcp add [-s user] <name> …` | `mcpServers` | `{"command":…,"args":[…],"env":{…}}`, `{"httpUrl":…,"headers":{…}}` (streamable HTTP) or `{"url":…}` (SSE) | `env`; `gemini mcp add --header` | checked 2026-09-29 |
 | Codex CLI | `~/.codex/config.toml`, project `.codex/config.toml`; `codex mcp add <name> [--url <url>] [-- <command>…]` | TOML table `[mcp_servers.<name>]` | `command`, `args`, `env`, `env_vars` (names taken from the environment) or `url`, `bearer_token_env_var` | `env_vars`, `bearer_token_env_var` name a variable, no value in the file | checked 2026-09-29; key names from the Codex MCP page, not run |
 | GitHub Copilot plugin for JetBrains IDEs | Windows: `%LOCALAPPDATA%\github-copilot\intellij\mcp.json` (not Roaming) | `servers` | `command`/`args`/`env` | clear text in `env`, no reference syntax documented | from vendor docs (research 2026-09-21) and practice (2026-09-22); path for other systems unverified |
@@ -65,8 +65,28 @@ time `claude` starts in the project.
 
 Source for the table: Claude Code MCP docs (`code.claude.com/docs/en/mcp`), VS Code MCP docs
 (`code.visualstudio.com/docs/copilot/customization/mcp-servers`), Cursor MCP docs
-(`cursor.com/docs/context/mcp`), Gemini CLI `docs/tools/mcp-server.md`, Codex MCP docs
+(`cursor.com/docs/context/mcp`; the tool is now called Grok Build, its docs still use the `.cursor/` paths, and the project path of the MCP file is not stated there), Gemini CLI `docs/tools/mcp-server.md`, Codex MCP docs
 (`developers.openai.com/codex/mcp`), all read 2026-09-29.
+
+## Start form per package manager (stdio servers run through Node)
+
+A stdio server started with `npx` runs in the project's own package-manager setup. A project that pins another
+manager (`devEngines.packageManager`, `packageManager` in `package.json`, or a lock file) may refuse `npx`, so the
+entry's start form is swapped for the one of the project's manager. The package argument stays the same; flags
+after it belong to the server.
+
+| Manager | Start form | Note |
+| :--- | :--- | :--- |
+| npm | `npx <package>` | the form the entries below show |
+| pnpm | `pnpm --silent dlx <package>` | `--silent` (`-s`) prints only the output of the executed command, which an MCP stdio server needs |
+| Yarn 2 or later (Berry) | `yarn dlx --quiet <package>` | only when `packageManager` or `devEngines.packageManager` names yarn 2 or later, or a `.yarnrc.yml` exists; `-q`/`--quiet` reports only critical errors; `-p <package> <binary>` when the binary name differs from the package |
+| Yarn with only a `yarn.lock` | `npx <package>` | the lock file alone cannot tell Yarn 1 (Classic), which has no `dlx`; that Yarn Classic has no `dlx` is common knowledge, not from the sources read |
+| Bun | `bunx --silent <package>` | `--silent` suppresses output during installation; flags after the name go to the executable |
+
+Lowering `onFail` in `devEngines` is no way out: it lifts the project's own guard instead of starting the server
+in the project's manager. Not stated in the sources read: whether `npx` itself checks `devEngines` (the npm docs
+name `install`, `ci` and `run`), and whether `yarn dlx --quiet` keeps the stdio stream free of install logs for a
+given server: check with `claude mcp list` after setup.
 
 ## Servers
 
@@ -233,7 +253,7 @@ endpoint) rather than approve wholesale.
 - options: none
 - claude-command: `claude mcp add --scope project --transport stdio playwright -- npx @playwright/mcp@latest`
 - claude-json: see block
-- notes: needs Node.js 18 or newer. `npx` downloads the package on first start. npm `@playwright/mcp` 0.0.83, Apache-2.0 (a 0.0.x version: the interface may change).
+- notes: needs Node.js 18 or newer. `npx` downloads the package on first start; for another package manager use its start form (§ Start form per package manager). npm `@playwright/mcp` 0.0.83, Apache-2.0 (a 0.0.x version: the interface may change).
 - read-tools:
 - source: npm registry `@playwright/mcp`; github.com/microsoft/playwright-mcp README
 - checked: 2026-09-29

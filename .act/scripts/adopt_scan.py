@@ -709,7 +709,7 @@ def scan_ai_config(scan: Scan) -> tuple[list[Row], set[str]]:
         if target:
             rows.append(scan.link_row(".cursor/rules", target, "ai-config?"))
         else:
-            rows.append(scan.dir_row(".cursor/rules", "ai-config", "Cursor rules directory"))
+            rows.append(scan.dir_row(".cursor/rules", "ai-config", "Grok Build (formerly Cursor) rules directory"))
 
     return rows, consumed
 
@@ -745,7 +745,7 @@ def scan_ai_machinery(scan: Scan) -> list[Row]:
             rows.extend(_machinery_units(scan, base_rel, f"{label} under {base_rel}/"))
     if _exists_exact(scan.root, ".cursor", want_dir=True):
         # rules/ and mcp.json are ai-config (scan_ai_config); a linked .cursor/ is one row here
-        rows.extend(_machinery_units(scan, ".cursor", "Cursor tooling", skip_names=("rules", "mcp.json")))
+        rows.extend(_machinery_units(scan, ".cursor", "Grok Build (formerly Cursor) tooling", skip_names=("rules", "mcp.json")))
     return rows
 
 

@@ -6,7 +6,7 @@ Read from `SKILL.md` when the human asks which MCP servers fit, or after a `hint
 when to propose it (`suggest-when`), transport, the kind of access (`auth`: `none`, `token`,
 `username-password`, `url`, `oauth`, `connection-string`), what the human has to provide (`options`,
 names only), the `claude mcp` command and the `.mcp.json` entry with placeholders, notes and the
-`source`/`checked` line. The format per tool (Claude Code, Copilot/VS Code, Cursor, Gemini CLI, Codex)
+`source`/`checked` line. The format per tool (Claude Code, Copilot/VS Code, Grok Build (formerly Cursor), Gemini CLI, Codex)
 is at the top of the file.
 
 1. When the human asks ("which MCP servers fit?", "is there an MCP for Jira?") — a `hint:` line alone
@@ -23,6 +23,13 @@ is at the top of the file.
      command line or into `.mcp.json` (`R-safe-no-secret-cli`); the config carries `${VAR}` only.
    - For `url` ask for the host or path, for `oauth` say that the sign-in happens in the browser on
      first use (`/mcp` in a session).
+   - For a stdio server that starts with `npx`, pick the start form of the project's package manager from
+     `.act/mcp-catalog.md` § Start form per package manager: read `devEngines.packageManager`, else
+     `packageManager` in `package.json`, else the lock file (`pnpm-lock.yaml`, `bun.lock` or `bun.lockb`,
+     `package-lock.json`); no hint at all means `npx`. Use `yarn dlx --quiet` only when `packageManager` or
+     `devEngines.packageManager` names yarn 2 or later or a `.yarnrc.yml` exists; with only a `yarn.lock` (could be
+     Yarn 1, which has no `dlx`; common knowledge, not from the catalog's sources) use `npx`. Lowering `onFail` is no way out: it lifts the
+     project's own guard. Put the chosen form into both the command and the `.mcp.json` block.
    - Run the entry's `claude-command` with the placeholders filled in (a write to the project's
      `.mcp.json`), or write the `claude-json` block into `.mcp.json` yourself if the command does not
      work on this shell. Then `claude mcp list`, and run `check --write` again.

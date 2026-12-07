@@ -14,7 +14,7 @@ session. A row naming the skill in `docs/ai/config.md` § Roles overrides the le
 `.act/scripts/init.py`'s `copy_targets()` turns every directory here into a project copy: the
 whole directory, file for file, under `.claude/skills/<name>/` (only when `claude-code` is one of
 the project's configured tools, `docs/ai/config.md` § Project) and under `.agents/skills/<name>/`
-— the tool-neutral mirror read by Codex, Copilot, Gemini CLI and Cursor — once any one of those is
+— the tool-neutral mirror read by Codex, Copilot, Gemini CLI and Grok Build (formerly Cursor) — once any one of those is
 configured. Where a project's file lands is data (`SKILL_TARGET_DIRS` in `init.py`), one entry per
 skills folder with its tool gate, so a further tool that reads `.agents/skills/` needs only its id
 added to that gate, and a further tool with its own skills folder needs one more line there and

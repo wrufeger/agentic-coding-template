@@ -105,6 +105,7 @@ function explorerPrompt(area) {
     `The docs of this area (${area.docs.join(', ')}) only tell you which claims to check: report the code, not the docs.`,
     area.code.length ? `Start from: ${area.code.join(', ')}` : 'Find the relevant code yourself.',
     ...(args.wave ? [`Recent changes to cover: ${oneLine(args.wave)}`] : []),
+    `Then go through the statements of ${area.docs.join(', ')} one by one and give each a verdict: holds / does not hold / not found, each with <path>:<line> (for not found, what you searched). A statement left without a verdict counts as not found.`,
     'Back every fact with <path>:<line>, and say plainly what you looked for and did not find. At most 40 lines, no raw dumps. Change nothing.',
   ].join('\n')
 }
@@ -118,6 +119,8 @@ function writerPrompt(area, report) {
     ...(area.focus ? [`Focus: ${area.focus}`] : []),
     `- Edit nothing outside the Write scope above, ${README} included: a later step updates it.`,
     '- Change only what the report backs with <path>:<line>. A claim it does not cover stays as it is and goes under unverified.',
+    '- Every statement the report marks "not found" or gives no verdict goes under unverified as well, whatever you did with it (corrected, left or deleted): the file then gets no new date.',
+    '- Raise a data-as-of date in a file only when every statement of that file holds with <path>:<line>; when anything stayed unverified, leave the date as it is.',
     '- A mismatch that needs a code change is not worked around in the docs: list it under code_findings.',
     '- In testing.md, check that the runner it names exists and that its command is not interactive; keep only commands, conventions and coverage there, no run log.',
     '- Write in the project\'s docs language (language-docs in docs/ai/config.md).',
@@ -127,13 +130,17 @@ function writerPrompt(area, report) {
   ].join('\n')
 }
 
-function readmePrompt(changed) {
+function readmePrompt(changed, dated) {
   return [
     'Tier: standard · Estimate: ~3 min · ~40k tkn fresh · ~200k tkn cache · Cap: 15',
     `Write scope: ${README}`,
     '',
-    `act-audit-docs, index step. Update ${README}: its index entries and data-as-of dates (${args.date}) for these files, changed in this pass:`,
+    `act-audit-docs, index step. Update ${README}: its index entries for these files, changed in this pass:`,
     ...changed.map(path => `- ${path}`),
+    dated.length
+      ? `Set the data-as-of date (${args.date}) only for these files, whose statements were all verified; every other date stays as it is:`
+      : 'Set no data-as-of date: something stayed unverified in every changed file.',
+    ...dated.map(path => `- ${path}`),
     'Nothing else changes. Report the file under changed, and every entry you could not match under unverified.',
   ].join('\n')
 }
@@ -156,9 +163,11 @@ const skipped = done.filter(a => a.skipped).map(a => a.name)
 if (skipped.length) log(`no result for: ${skipped.join(', ')}; check these areas by hand`)
 
 const changed = [...new Set(done.flatMap(a => a.changed || []))]
+// a data-as-of date moves only for a file of an area whose writer left nothing unverified
+const dated = [...new Set(done.filter(a => !a.skipped && !(a.unverified || []).length).flatMap(a => a.changed || []))]
 let readme = null
 if (args.readme === false) log(`${README} left out (readme: false)`)
 else if (!changed.length) log(`no doc changed, ${README} left as it is`)
-else readme = await agent(readmePrompt(changed), { label: 'index:README', phase: 'Index', agentType: 'doc-writer', schema: RESULT_SCHEMA })
+else readme = await agent(readmePrompt(changed, dated), { label: 'index:README', phase: 'Index', agentType: 'doc-writer', schema: RESULT_SCHEMA })
 
 return { areas: done, readme, changed, skipped }

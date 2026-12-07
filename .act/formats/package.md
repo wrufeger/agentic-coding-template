@@ -44,7 +44,7 @@ A header between two `---` lines, one `key: value` per line, then sections.
 | `id` | `^[a-z][a-z0-9-]{1,30}$`; the prefix of every new unit; `act` and any id starting with `act-` are refused (the template's namespace) |
 | `version` | `X.Y.Z` |
 | `requires-template` | `>=X.Y.Z`, no other form; refused when the installed template (`.act/VERSION`) is older or its version cannot be read |
-| `tools` | comma list; each a tool the template knows (`claude-code`, `codex`, `copilot`, `gemini`, `cursor`, `aider`, `cline`, `ollama`) |
+| `tools` | comma list; each a tool the template knows (`claude-code`, `codex`, `copilot`, `gemini`, `cursor` (Grok Build, formerly Cursor; `grok` and `grok-build` are accepted too), `aider`, `cline`, `ollama`) |
 | `license` | non-empty |
 | `contains-code` | `yes` or `no`; `no` with an `install.py`, a file in `scripts/` or in `hooks/checks/` is refused |
 

@@ -1692,6 +1692,18 @@ def translate_note_parts(
         "",
         localized(
             language,
+            "In `docs/ai/README.md` the starting text of a new whiteboard (the block under `<!-- act:whiteboard-start -->`) "
+            "is the one code block that is translated too, as it is the text every new whiteboard starts with. Leave its "
+            "mark line, the `{identity}` placeholder and the `---` line unchanged.",
+            "In `docs/ai/README.md` ist der Starttext eines neuen Whiteboards (der Block unter "
+            "`<!-- act:whiteboard-start -->`) der einzige Codeblock, der ebenfalls übersetzt wird, denn mit ihm beginnt "
+            "jedes neue Whiteboard. Die Markenzeile, der Platzhalter `{identity}` und die `---`-Zeile bleiben unverändert.",
+        ),
+    ]
+    lines += [
+        "",
+        localized(
+            language,
             "Headings that other scaffold files refer to: translate the reference together with the "
             "heading, so a `§ \"Heading\"` in one file keeps pointing at the heading in the other.",
             "Überschriften, auf die andere Gerüstdateien verweisen: den Verweis zusammen mit der "
@@ -2530,6 +2542,9 @@ TOOL_ALIASES: dict[str, str] = {
     "codex-cli": "codex",
     "copilot-cli": "copilot",
     "gemini-cli": "gemini",
+    # Grok Build (formerly Cursor): the tool key stays `cursor`, the new name is accepted as an alias.
+    "grok": "cursor",
+    "grok-build": "cursor",
 }
 
 
