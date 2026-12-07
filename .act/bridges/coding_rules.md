@@ -42,7 +42,7 @@ unchecked set into a new project only when it has such a reason.
 | derivable from code, stack description | nowhere, or `stack` in `docs/ai/config.md` |
 | useful for every project on the template | feedback to the template (`act-feedback`) |
 | duplicates a template rule | delete it |
-`act-doctor` warns above `own-rules-budget` (`docs/ai/config.md`). -->
+`act-doctor` warns above `own-rules-budget` (`docs/ai/config.md`); files imported with `@` count. -->
 
 ## Known deviations
 <!-- act:known-deviations -->

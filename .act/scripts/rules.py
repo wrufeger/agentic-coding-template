@@ -2222,8 +2222,13 @@ def resolve_imports(
             return
         for number, target in _import_targets(text):
             where = f"{_show(path, root)}:{number}: @{target}"
-            expanded = Path(target).expanduser()
-            candidate = (expanded if expanded.is_absolute() else path.parent / expanded).resolve()
+            try:
+                expanded = Path(target).expanduser()
+                candidate = (expanded if expanded.is_absolute() else path.parent / expanded).resolve()
+            except (RuntimeError, ValueError):
+                if _looks_like_path(target):
+                    unresolved.append(f"{where} — cannot resolve")
+                continue
             if not candidate.is_file():
                 if _looks_like_path(target):
                     unresolved.append(f"{where} — not found (looked for {_show(candidate, root)})")

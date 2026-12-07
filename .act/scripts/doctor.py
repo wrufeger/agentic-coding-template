@@ -91,7 +91,9 @@
 #               (docs-file-long); a docs/README.md index line pointing below a subfolder of docs/
 #               (docs-index-deep). Nothing with the switch off.
 #          23. the size of the always-loaded own rules (the sections marked `act:own-rules` in
-#               docs/ai/local/rules.md and docs/project/coding_rules.md together): one warning above the
+#               docs/ai/local/rules.md and docs/project/coding_rules.md together, plus every file they
+#               import with `@` from there, nested too, each once, inside the project and outside
+#               `.act/`, only as deep as Claude Code loads from CLAUDE.md): one warning above the
 #               budget `own-rules-budget` in docs/ai/config.md (default 6000 characters, `off` or `0`
 #               skips it), with the characters, the budget, about 0.386 tokens per character and up to
 #               five lines that read like history (a date, an entry identifier, "formerly ... since
@@ -2286,19 +2288,29 @@ def _own_rules_section(path: Path) -> tuple[int, list[tuple[int, str]]]:
     return start + 1, body
 
 
+def _resolve_import(importer: Path, target: str) -> Optional[Path]:
+    """The file an `@target` import in `importer` names, resolved like rules.py (relative to the importer's
+    folder, `~` expanded, absolute allowed); None when it is not an existing file or cannot be resolved."""
+    try:
+        expanded = Path(target).expanduser()
+        candidate = (expanded if expanded.is_absolute() else importer.parent / expanded).resolve()
+    except (RuntimeError, ValueError):
+        return None
+    return candidate if candidate.is_file() else None
+
+
 def check_own_rules_size(root: Path) -> list[Finding]:
     budget = own_rules_budget(root)
     if budget is None:
         return []
     sizes: dict[str, int] = {}
+    imported: set[str] = set()
+    seen: set[Path] = set()
+    # What Claude Code loads, counted in hops from CLAUDE.md; without one, hops from the section's file.
+    reached = set(rules.resolve_imports(root)[0]) if (root / "CLAUDE.md").is_file() else None
     history: list[tuple[int, int, str, int, str]] = []  # (-hits, order, file, line, text)
-    for rel in OWN_RULES_FILES:
-        path = root / rel
-        if not path.is_file():
-            continue
-        _, body = _own_rules_section(path)
-        if not body:
-            continue
+
+    def _add_loaded(rel: str, body: list[tuple[int, str]], imported_file: bool = False) -> None:
         # Claude Code drops block-level comments (on lines of their own) before the text reaches the
         # model, so they count neither towards the size nor as history lines.
         loaded: list[tuple[int, str, bool]] = []  # (line, text, inside a code fence)
@@ -2322,16 +2334,52 @@ def check_own_rules_size(root: Path) -> list[Finding]:
                 continue
             loaded.append((number, text, False))
         sizes[rel] = len("\n".join(text for _, text, _ in loaded).strip())
+        if imported_file:
+            imported.add(rel)
         for number, text, fenced in loaded:
             if fenced:
                 continue
             hits = sum(1 for pattern in _OWN_HISTORY_PATTERNS if pattern.search(text))
             if hits:
                 history.append((-hits, len(history), rel, number, text.strip()))
+
+    for rel in OWN_RULES_FILES:
+        path = root / rel
+        if not path.is_file():
+            continue
+        _, body = _own_rules_section(path)
+        if not body:
+            continue
+        seen.add(path.resolve())
+        _add_loaded(rel, body)
+        # Files the section imports with `@` load at every start too: followed exactly as rules.py
+        # follows them, each once, inside the project and outside `.act/`.
+        section_text = "\n".join(text for _, text in body)
+        queue = [(_resolve_import(path, target), 1) for _, target in rules._import_targets(section_text)]
+        while queue:
+            target_path, hops = queue.pop(0)
+            if target_path is None or target_path in seen:
+                continue
+            shown = rules._real_relative(target_path, root)
+            if shown is None or shown == ".act" or shown.startswith(".act/") or shown in OWN_RULES_FILES:
+                continue
+            if reached is not None:
+                if shown not in reached:  # Claude Code stops here: it counts hops from CLAUDE.md
+                    continue
+            elif hops > rules.MAX_IMPORT_HOPS:
+                continue
+            seen.add(target_path)
+            try:
+                text_of_file = target_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            lines = text_of_file.splitlines()
+            _add_loaded(shown, list(enumerate(lines, start=1)), imported_file=True)
+            queue += [(_resolve_import(target_path, t), hops + 1) for _, t in rules._import_targets(text_of_file)]
     total = sum(sizes.values())
     if total <= budget:
         return []
-    parts = ", ".join(f"{rel} {size:,}" for rel, size in sizes.items())
+    parts = ", ".join(f"{rel} {size:,}" + (" (imported)" if rel in imported else "") for rel, size in sizes.items())
     findings = [Finding(
         path=max(sizes, key=lambda rel: sizes[rel]), line=None, kind="own-rules-size",
         message=(f"the always-loaded own rules are {total:,} characters (about {round(total * OWN_RULES_TOKENS_PER_CHAR):,} "
