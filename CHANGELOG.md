@@ -11,6 +11,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `watch_run.py` follows a test or probe log (file or stdin) and prints the first red line at once; the exit code follows the runner's summary, a log ending without one exits 2. Built-in patterns for Playwright, Vitest and pytest.
+- Rule `R-cost-wait`: a test or probe run expected to take over about five minutes is watched with `watch_run.py`, and the first red attempt is reported at once, retries pending.
+- Coding sets `nuxt`, `python`, `ci`: rerun the last failed tests first, keep dependent groups from dropping silently, stop-after-N only on purpose, `interruptible` branch pipelines.
 - `update.py --plan` names sections and keys of the scaffold `config.md` that the project's `docs/ai/config.md` lacks (new line under `[8/10]`), found by key and mark, not by heading words; `act-update` has the assistant add them.
 - `act-doctor` check `config-scaffold`: with `--inbox` one todo per scaffold state lists the settings `docs/ai/config.md` lacks, with default values; `## Chat shortcuts` in the scaffold now has the mark `<!-- act:chat-shortcuts -->`.
 

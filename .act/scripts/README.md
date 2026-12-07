@@ -55,6 +55,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `unit_copies.py` | tool copies for a project's own skills and roles — a skill written by hand under docs/ai/local/skills/<name>/ gets its copies under… | direct (session start and update.py call it; run by hand to create the copies at once) |
 | `update.py` | Pull a newer state of the template into an already-initialized project. Ten steps, always in the same order: fetch the template into a temp… | skill `act-update` (`--plan` and `--versions` alone are direct (skill `act-version`); names each active package's `requires-template` and a newer zip, fetches no package and runs no package code) |
 | `usage.py` | Local usage counter — how often each role starts, at which tier/model; how often each skill, slash command, script and checklist is used… | direct |
+| `watch_run.py` | Watches a test or probe run while it is still going and reports the first red line at once, instead of leaving the failure unnoticed until… | direct (for a test or probe run expected to take longer than about five minutes; `R-cost-wait`) |
 | `whiteboard.py` | The per-person whiteboard `docs/ai/whiteboard-<identity>.md` — one versioned file for every person on a project, written by that person as… | direct (session start and init call it; run by hand to record entries as processed) |
 | `worker_scopes.py` | Free the recorded write scope of a worker of THIS session that demonstrably ended. The orchestrator's Agent/Task start records an entry… | direct (the overlap refusal names it; `--free` only with a transcript proof that the worker ended) |
 
@@ -1493,6 +1494,33 @@ options:
   --transcripts-dir DIR
                         with --backfill: the transcript folder to read instead of Claude Code's
                         folder for this project
+```
+
+## `watch_run.py`
+
+Call: direct (for a test or probe run expected to take longer than about five minutes; `R-cost-wait`)
+
+```text
+usage: watch_run.py [-h] [--file PATH] [--runner {playwright,pytest,vitest}] [--pattern REGEX]
+                    [--end REGEX] [--idle SECONDS] [--grace SECONDS]
+
+Watch a test or probe run while it goes on: print the first failure line at once, keep reading,
+count further matches, end at the end-of-run line. Never aborts the run.
+
+options:
+  -h, --help            show this help message and exit
+  --file PATH           log file to follow (default: standard input)
+  --runner {playwright,pytest,vitest}
+                        built-in failure and end-of-run pattern
+  --pattern REGEX       own failure pattern (with --runner: either matches)
+  --end REGEX           end-of-run pattern, replaces the built-in one
+  --idle SECONDS        standstill: seconds without a new line before it ends with exit 2 (default
+                        600)
+  --grace SECONDS       with --file: after the end-of-run line, seconds without a new line before
+                        the summary (default 5); standard input is read to its end
+
+Exit codes: 0 ended without a failure, 1 ended with a failure, 2 standstill, input ended without
+an end-of-run line, or usage error.
 ```
 
 ## `whiteboard.py`

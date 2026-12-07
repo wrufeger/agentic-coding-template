@@ -160,6 +160,12 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   different test runner installed and configured (e.g. Selenium, Nightwatch, Cypress), use that one
   instead (see `R-code-tools`).
 - Whichever test suites the project actually has exist and run; a change that breaks them is not done.
+- After a red run, rerun the last failed tests first (Playwright `--last-failed`, Vitest `--lastFailed`), then
+  everything. Tests that depend on another group (a setup or login project) must not drop silently after a failure:
+  run the dependent group once more without the dependency and merge the reports. Stop after N failures (Playwright
+  `--max-failures`/`-x`, Vitest `--bail`) only where the project wants it; it hides every further failure.
+- Watch a long run (past about five minutes) with `.act/scripts/watch_run.py --runner playwright|vitest`, so the
+  first red test is seen while the run goes on.
 - Anchor a role-and-name locator fully: a required field may carry `*` in its accessible name, so `/^Name/` matches
   several fields and Playwright's strict mode fails; use `/^Name\*?$/`.
 - Take a UI library's built-in labels (pagination, close buttons) from its locale files instead of writing the text

@@ -59,3 +59,7 @@ summary: pytest by default, or the test runner the project has set up
 
 - `pytest` is the template's usual choice, with fixtures instead of repeating setup code in every
   test module; use the test runner the project actually has configured (see `R-code-tools`).
+- After a red run, rerun the last failed tests first (`--lf`), then everything. Stop after N failures
+  (`-x`, `--maxfail=N`) only where the project wants it; it hides every further failure.
+- Watch a long run (past about five minutes) with `.act/scripts/watch_run.py --runner pytest` on `-v` output, so the
+  first red test is seen while the run goes on.

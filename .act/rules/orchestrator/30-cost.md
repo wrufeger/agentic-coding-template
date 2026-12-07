@@ -66,12 +66,12 @@ a second failure is red; the full checks follow the last builder.
 
 summary: letting a started worker finish; checking in only past the estimate; no waiting on background work that has ended
 
-A worker reports back on its own when it is done; polling its status does not speed it up. Start it,
-then work on something independent or wait; check in only once the runtime clearly exceeds the
-estimate. Checked mechanically by `status-poll`. An addition from the human that concerns the running
-assignment does not wait for its end (`R-cost-amend`). A worker whose last message only announces that it
-waits for background work of its own that has already ended will not report again: the orchestrator checks
-its result directly. Details: `topics/checks.md`.
+A worker reports back on its own; polling does not speed it up. Work on something independent or wait; check in
+only once clearly past the estimate. Checked mechanically by `status-poll`. A human addition to the running
+assignment does not wait (`R-cost-amend`). A worker whose last message only announces waiting for its own background
+work that has ended will not report again: check its result directly. A test or probe run expected to take over about
+five minutes (local or CI) is watched with `.act/scripts/watch_run.py`: the first red attempt is reported at once
+(retries pending) and the run goes on. Details: `topics/checks.md`.
 
 ## `R-cost-amend` — Amend a running assignment instead of queuing a second
 

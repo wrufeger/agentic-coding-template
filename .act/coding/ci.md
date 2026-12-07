@@ -63,8 +63,14 @@ summary: lockfile-keyed caches, concurrency groups, job timeouts, the same check
 - Key a cache on the lockfile hash (`hashFiles('**/package-lock.json')`, GitLab `cache:key:files`),
   never on a fixed string; cache downloaded dependencies, not build output of untrusted branches.
 - Set `concurrency:` with `cancel-in-progress: true` for pull request checks; never cancel a running
-  deploy or release — give those a group without cancellation. GitLab: `interruptible: true` and
-  `resource_group` for deploys.
+  deploy or release — give those a group without cancellation. GitLab: `resource_group` for
+  deploys.
+- GitLab: mark the jobs of branch pipelines `interruptible: true`, so a newer commit on the same ref cancels the
+  superseded run; never a deploy job.
+- Run the tests marked critical in a fast stage first, so a red there ends the pipeline early; stop after N
+  failures (`--max-failures`/`-x`, `--maxfail`, `--bail`) only where the project wants it: it hides further failures.
+- Watch a long test job (past about five minutes) with `.act/scripts/watch_run.py`: GitLab `glab ci trace <job> |
+  python .act/scripts/watch_run.py --runner <runner>`; GitHub has no documented live log stream.
 - Set `timeout-minutes:` (GitLab `timeout:`) on every job; the platform default is hours.
 - CI runs the same commands the project documents for local use (`docs/ai/config.md`, `R-code-tools`)
   — no check that exists only in the pipeline. A failing check is fixed in the code, not skipped or
