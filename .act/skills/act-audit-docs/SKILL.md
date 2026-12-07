@@ -17,9 +17,10 @@ by `act-doctor`.
    larger project, one such pair per doc area — those pairs may run in parallel with each other,
    never explorer and doc-writer within the same pair.
 3. Fold in what the wave produced: a new interface or table into `architecture.md`/`features.md`,
-   a newly learned convention into `coding_rules.md`, changed tests into `testing.md`, a severe
-   failure into `docs/project/incidents/`. Maintaining `testing.md`: check that the runner it names
-   actually exists and that its command isn't interactive (no unattended install prompt), same
+   a newly learned convention into `coding_rules.md`, changed test commands, conventions and coverage into
+   `testing.md` (no run log: the history of runs belongs in the journal entry of the task, `testing.md` keeps at
+   most the latest result), a severe failure into `docs/project/incidents/`. Maintaining `testing.md`: check that
+   the runner it names actually exists and that its command isn't interactive (no unattended install prompt), same
    check as before any test run (`.act/agents/builder.md`). When the wave produced something that has no document yet
    (a decision, an interface, a deployment way), `.act/formats/documents/README.md` says which scaffold fits. Also check `glossary.md`: add terms the wave
    introduced, drop or correct entries the code no longer matches.
@@ -32,7 +33,9 @@ by `act-doctor`.
    lines and `README.md` files (one line per file with its state), and a decided concept is archived with
    `entries.py archive <file>` once its build and reason stand in the backlog item, the task or a decision
    record (`act-compact` later folds it into the monthly file). A file past about 300
-   lines is split into a folder with a `README.md`. Run `doctor.py` again and stage the old and the new
+   lines is split into a folder with a `README.md` — except one the template reads by its path
+   (`testing.md`, `architecture.md`, `coding_rules.md` …), which stays as the entry file and names its parts in the
+   folder of the same name beside it. Run `doctor.py` again and stage the old and the new
    path of every move.
 5. `doc-writer` updates `docs/README.md` (folders and top-level files only, data-as-of dates).
 6. **README against its format.** The project `README.md` is compared with the README format:

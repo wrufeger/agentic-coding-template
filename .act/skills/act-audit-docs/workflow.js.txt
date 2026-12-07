@@ -119,7 +119,7 @@ function writerPrompt(area, report) {
     `- Edit nothing outside the Write scope above, ${README} included: a later step updates it.`,
     '- Change only what the report backs with <path>:<line>. A claim it does not cover stays as it is and goes under unverified.',
     '- A mismatch that needs a code change is not worked around in the docs: list it under code_findings.',
-    '- In testing.md, check that the runner it names exists and that its command is not interactive.',
+    '- In testing.md, check that the runner it names exists and that its command is not interactive; keep only commands, conventions and coverage there, no run log.',
     '- Write in the project\'s docs language (language-docs in docs/ai/config.md).',
     '',
     'Explorer report:',

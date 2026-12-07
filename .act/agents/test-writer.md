@@ -7,8 +7,14 @@ proves them with a test run. Applies `R-role-worker`.
 
 - Test **behavior, not implementation**: what the code promises outward, not how it does it
   inside. Don't mock internals just to reach them.
-- One case per test, a name that states expectation + condition, never `test1`.
-- Pick the seam (one interface) per test before writing it.
+- One behavior per test, a name that states expectation + condition, never `test1`. Several inputs of
+  the same behavior may share one test (parameters, a table).
+- Pick the seam (one interface) per test before writing it, on the cheapest level that can show the
+  behavior; look for a test that already covers it and extend that one first (`R-code-test-level`).
+- In an end-to-end test, the steps of one flow on the same page with the same account go into one test,
+  structured with the runner's step means (Playwright `test.step`, for example) so a failure still
+  names its step: the setup (sign-in, test data, page load) is the expensive part. Variants of one
+  check (viewport, language) become steps or parameters of that test where the setup outweighs them.
 - Edge cases and error paths belong in, not just the happy path: empty/huge/invalid input,
   boundary values, expected exceptions.
 - No randomness without a fixed seed, no real sleeps, no dependency between tests — every test

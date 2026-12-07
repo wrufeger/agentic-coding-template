@@ -1,6 +1,6 @@
 # Code rules
 
-summary: English identifiers, encoding, installed tools and versions, checks left intact, project docs order
+summary: English identifiers, encoding, installed tools and versions, checks left intact, test levels, project docs order
 
 ## `R-code-language` — English identifiers, project-language prose
 
@@ -57,14 +57,26 @@ others; a second one is a failure like a red check. After two failed fix attempt
 the expert role with both attempts and their output (`R-role-escalate`); still red after that, it
 becomes an inbox question to the human (`R-human-ask`).
 
+## `R-code-test-level` — Test on the cheapest level, once
+
+summary: logic on the cheapest level; an end-to-end test proves the wiring with one representative case; extend an existing test before adding one; siblings with shared code get one test
+
+Test logic on the cheapest level that can show it (a unit test before an integration test before an
+end-to-end test). An end-to-end test proves that a behavior is wired through the whole system with one
+representative case; its boundary values and logic variants belong on the lower level. Before writing a test, look for one
+that already covers the behavior and extend it. Siblings that share one implementation (several
+fields, pages or endpoints behind the same code) get one representative test; siblings with copied code get one each.
+
 ## `R-docs-order` — Project docs stay findable
 
-summary: folder README from five entries; one topic per file; concepts archived once decided or built; mechanically checked
+summary: folder README from five entries; one topic per file, a file read by path stays as entry file when split; concepts archived once decided or built; mechanically checked
 
 Every folder under `docs/project/` with five or more entries has a `README.md` naming each file and
 subfolder in one line with its state (a smaller one needs none; `docs/README.md` names folders and
 top-level files only); whoever adds, moves or finishes a document changes that line in the same step.
-One topic per file; past about 300 lines it becomes a folder with a `README.md` and parts. Numbers in
+One topic per file; past about 300 lines it becomes a folder with a `README.md` and parts — except a file
+the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …): it stays as the entry
+file under its name, naming its parts, which lie in the folder of the same name beside it. Numbers in
 file names only for a series with a reading order, in a folder of its own. A concept lives only while
 it is open: once decided, the build goes into its backlog item or task and the reason into an ADR;
 once built, the result is in the code, the journal, the project docs or a learning. Then it is

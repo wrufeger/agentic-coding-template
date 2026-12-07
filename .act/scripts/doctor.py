@@ -88,8 +88,13 @@
 #               docs/README.md and docs/project/ (docs-link-dead); a concept under
 #               docs/project/concepts/ whose questions are all answered or gone, with no open one
 #               (docs-concept-decided); a file under docs/project/ of about 300 lines or more
-#               (docs-file-long); a docs/README.md index line pointing below a subfolder of docs/
-#               (docs-index-deep). Nothing with the switch off.
+#               (docs-file-long; for architecture.md, coding_rules.md, decisions.md, glossary.md,
+#               integrations.md and testing.md, which the template reads by their path, the message names
+#               the way "keep the file as the entry file, parts in the folder of the same name"); one of
+#               those files missing while the folder of the same name is there (docs-fixed-path-missing;
+#               not for decisions.md, a decisions/ folder alone is read too); a line of more than 2,000
+#               characters in one of them (docs-line-long); a docs/README.md index line pointing below a
+#               subfolder of docs/ (docs-index-deep). Nothing with the switch off.
 #          23. the size of the always-loaded own rules (the sections marked `act:own-rules` in
 #               docs/ai/local/rules.md and docs/project/coding_rules.md together, plus every file they
 #               import with `@` from there, nested too, each once, inside the project and outside
@@ -282,6 +287,8 @@ KIND_LABELS: dict[str, str] = {
     "docs-link-dead": "Dead relative links and paths in the project docs",
     "docs-file-long": "Project docs files of about 300 lines or more (split into a folder)",
     "docs-index-deep": "docs/README.md index lines that point below a subfolder of docs/",
+    "docs-fixed-path-missing": "Project docs files the template reads by path that are missing beside their folder",
+    "docs-line-long": "Lines of over 2,000 characters in a project docs file the template reads by path",
     "docs-concept-decided": "Concepts whose questions are all answered (archive once built)",
     "own-rules-size": "Always-loaded own rules over the size budget (own-rules-budget)",
     "changelog-length": "Changelog entries under [Unreleased] over the length limit (changelog-length)",
@@ -341,6 +348,8 @@ KIND_LABELS_DE: dict[str, str] = {
     "docs-link-dead": "Tote relative Verweise und Pfade in der Projektdoku",
     "docs-file-long": "Dateien der Projektdoku ab etwa 300 Zeilen (in einen Ordner aufteilen)",
     "docs-index-deep": "Indexzeilen in docs/README.md, die unter einen Unterordner von docs/ zeigen",
+    "docs-fixed-path-missing": "Dateien der Projektdoku, die die Vorlage über ihren Pfad liest und die neben ihrem Ordner fehlen",
+    "docs-line-long": "Zeilen über 2.000 Zeichen in einer Datei der Projektdoku, die die Vorlage über ihren Pfad liest",
     "docs-concept-decided": "Konzepte, deren Fragen alle beantwortet sind (archivieren, sobald gebaut)",
     "own-rules-size": "Immer geladene eigene Regeln über dem Größenbudget (own-rules-budget)",
     "changelog-length": "Changelog-Einträge unter [Unreleased] über der Längengrenze (changelog-length)",
@@ -2157,10 +2166,19 @@ def _check_decided_concepts(root: Path, project: Path) -> list[Finding]:
 
 
 DOCS_FILE_LONG_LINES = 300
+# Files directly under docs/project/ that the template's rules, roles, skills and scripts read by their path. When
+# one is split, it stays as the entry file under its name and its parts go into the folder of the same name beside it.
+# decisions.md is in this list for the long-file and long-line checks, but not for the missing-file check: the
+# template reads a decisions/ folder of single records without it too (DECISION_FILES below).
+DOCS_FIXED_PATH_FILES = ("architecture.md", "coding_rules.md", "decisions.md", "glossary.md", "integrations.md",
+                         "testing.md")
+DOCS_FIXED_PATH_FOLDER_ALONE = ("decisions.md",)
+DOCS_LINE_LONG_CHARS = 2000
 
 
 def _check_docs_file_length(root: Path, project: Path, ignored: list[Path]) -> list[Finding]:
-    """A Markdown file under docs/project/ of DOCS_FILE_LONG_LINES lines or more."""
+    """A Markdown file under docs/project/ of DOCS_FILE_LONG_LINES lines or more; for a file with a fixed path the
+    message names the way that keeps it findable: entry file kept, parts in the folder beside it."""
     findings: list[Finding] = []
     for path in sorted(project.rglob("*.md")):
         if _is_ignored(path, ignored) or any(part.startswith(".") for part in path.relative_to(project).parts):
@@ -2168,10 +2186,42 @@ def _check_docs_file_length(root: Path, project: Path, ignored: list[Path]) -> l
         text = _read_text(path)
         count = len(text.splitlines()) if text is not None else 0
         if count >= DOCS_FILE_LONG_LINES:
+            head = f"{count} lines (about {DOCS_FILE_LONG_LINES} is the limit) — "
+            if path.parent == project and path.name in DOCS_FIXED_PATH_FILES:
+                folder = path.stem
+                message = (head + f"the template reads {path.name} by this path, so split it but keep it as the "
+                           f"entry file under its name: move the parts into {folder}/ beside it and name them in "
+                           "the entry file (R-docs-order)")
+            else:
+                message = head + "split it into a folder with a README.md and parts (R-docs-order)"
+            findings.append(Finding(path=_rel(path, root), line=None, kind="docs-file-long", message=message))
+    return findings
+
+
+def _check_docs_fixed_paths(root: Path, project: Path, ignored: list[Path]) -> list[Finding]:
+    """A file with a fixed path (DOCS_FIXED_PATH_FILES) that is missing while the folder of the same name is there
+    (docs-fixed-path-missing), and a line of more than DOCS_LINE_LONG_CHARS characters in one that exists
+    (docs-line-long)."""
+    findings: list[Finding] = []
+    for name in DOCS_FIXED_PATH_FILES:
+        path = project / name
+        folder = project / path.stem
+        if path.is_file() and not _is_ignored(path, ignored):
+            text = _read_text(path)
+            for number, line in enumerate(text.splitlines(), 1) if text is not None else ():
+                if len(line) > DOCS_LINE_LONG_CHARS:
+                    findings.append(Finding(
+                        path=_rel(path, root), line=number, kind="docs-line-long",
+                        message=(f"a line of {len(line)} characters (more than {DOCS_LINE_LONG_CHARS}) in a file every "
+                                 "worker reads first — break it up or move what it holds into the journal or a "
+                                 "part file (R-docs-order)"),
+                    ))
+        elif folder.is_dir() and name not in DOCS_FIXED_PATH_FOLDER_ALONE and not _is_ignored(folder, ignored):
             findings.append(Finding(
-                path=_rel(path, root), line=None, kind="docs-file-long",
-                message=(f"{count} lines (about {DOCS_FILE_LONG_LINES} is the limit) — split it into a folder "
-                         "with a README.md and parts (R-docs-order)"),
+                path=_rel(path, root), line=None, kind="docs-fixed-path-missing",
+                message=(f"{_rel(folder, root)}/ exists but {name} does not — the template reads {name} by this "
+                         f"path; keep it as the entry file under its name and name the parts of {path.stem}/ in it "
+                         "(R-docs-order)"),
             ))
     return findings
 
@@ -2217,6 +2267,7 @@ def check_docs_order(root: Path) -> list[Finding]:
     if project.is_dir():
         findings += _check_docs_indexes(root, project, ignored)
         findings += _check_docs_file_length(root, project, ignored)
+        findings += _check_docs_fixed_paths(root, project, ignored)
     findings += _check_docs_index_depth(root, docs)
     findings += _check_docs_links(root, docs, ignored)
     if project.is_dir():
@@ -4024,7 +4075,7 @@ _CHOICE_GROUPS: dict[str, tuple[str, ...]] = {
     "own-rules-size": ("own-rules-size",),
     "docs-file-long": ("docs-file-long",),
     "docs-order": ("docs-index-missing", "docs-index-stale", "docs-link-dead", "docs-index-deep",
-                   "docs-concept-decided"),
+                   "docs-concept-decided", "docs-fixed-path-missing"),
 }
 _CHOICE_WINDOW_DAYS = 7
 _CHOICE_MEMORY_FILE = Path(".act-local") / "doctor-questions.json"
@@ -4106,10 +4157,12 @@ def choice_question_text(group: str, findings: list[Finding], language: str, bud
         title = loc(f"{count} project docs file(s) of about {DOCS_FILE_LONG_LINES} lines or more: split them?",
                     f"{count} Datei(en) der Projektdoku ab etwa {DOCS_FILE_LONG_LINES} Zeilen: aufteilen?")
         options = [
-            loc("(Recommended) Split each file into a folder with a `README.md` and parts (`R-docs-order`). Effort: "
-                "about 10 minutes per file.",
-                "(Empfehlung) Jede Datei in einen Ordner mit `README.md` und Teilen aufteilen (`R-docs-order`). "
-                "Aufwand: etwa 10 Minuten je Datei."),
+            loc("(Recommended) Split each file into a folder with a `README.md` and parts (`R-docs-order`); a file "
+                "the template reads by its path (such as `testing.md`) stays as the entry file and its parts go "
+                "into the folder of the same name. Effort: about 10 minutes per file.",
+                "(Empfehlung) Jede Datei in einen Ordner mit `README.md` und Teilen aufteilen (`R-docs-order`); eine "
+                "Datei, die die Vorlage über ihren Pfad liest (etwa `testing.md`), bleibt als Einstieg stehen, ihre "
+                "Teile kommen in den Ordner gleichen Namens. Aufwand: etwa 10 Minuten je Datei."),
             loc(f"Keep them as they are. The findings stay in the report; a new question comes at the earliest "
                 f"{_CHOICE_WINDOW_DAYS} days after this one. Effort: none.",
                 f"So lassen. Die Befunde bleiben im Bericht; eine neue Frage kommt frühestens {_CHOICE_WINDOW_DAYS} "

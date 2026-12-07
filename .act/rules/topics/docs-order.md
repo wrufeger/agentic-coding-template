@@ -14,6 +14,19 @@ move a document stand here.
   `README.md` above it lists the folder, and `docs/project/README.md` is the top of that chain. A folder that has a `README.md` is held to it whatever its size.
 - One topic per file. Past about 300 lines a file becomes a folder with a `README.md` and parts. A
   subfolder is for a series only, at most two levels below `docs/project/`.
+- **A file the template reads by its path stays when it is split.** These files are named by path in the
+  template's rules, roles, skills and scripts: `architecture.md`, `coding_rules.md`, `decisions.md`,
+  `glossary.md`, `integrations.md` and `testing.md` (and `README.md`, the index of its folder). Moving one to
+  `<name>/README.md` leaves every reader without it; `testing.md` is read for the test server's port, so the
+  server then falls back to its default plus 100 without a word. So the file stays as the entry file under its
+  name, short, and names its parts; the parts go into the folder of the same name beside it (`testing.md`
+  with `testing/unit.md`, `testing/e2e.md`); the folder is held to the rest of this page like any other
+  (five or more entries need their `README.md`). A `decisions/` folder of single records may also stand
+  without `decisions.md`, which the template reads in that form too.
+- **What `testing.md` holds:** the principles, the commands, the test server (its port per
+  `R-safe-dev-server`), the test data, the coverage and only the latest result. The history of runs (numbers
+  and notes per task) goes into the journal entry of that task; a log kept in `testing.md` grows until a line
+  alone burdens every worker, since each reads the file before its first test.
 - A number in a file name only for a series with a reading order, in a folder of its own; otherwise a
   speaking name.
 - No archive folder under `docs/project/`. What is finished goes to `docs/ai/work/archive/` and, folded by
@@ -26,7 +39,7 @@ move a document stand here.
 
 ## What `doctor.py` reports
 
-All six kinds are findings like any other (exit 1); none rewrites a file.
+All eight kinds are findings like any other (exit 1); none rewrites a file.
 
 - `docs-index-missing` — a folder with five or more entries and no `README.md`, or a file or subfolder that
   its folder's `README.md` does not name. A name counts as named when it appears in the README outside a
@@ -51,7 +64,14 @@ All six kinds are findings like any other (exit 1); none rewrites a file.
   that names no question is not reported, and neither is one that names an open one. The report is a
   prompt to apply the lifecycle above, not a judgement that the concept is finished.
 - `docs-file-long` — a Markdown file under `docs/project/` of 300 lines or more: split it into a folder with a
-  `README.md` and parts. A note only, whatever the file holds.
+  `README.md` and parts. For a file the template reads by its path (the list above) the message names the other
+  way instead: keep the file as the entry file and put the parts into the folder of the same name. A note
+  only, whatever the file holds.
+- `docs-fixed-path-missing` — one of those files (not `decisions.md`) is missing while the folder of the same
+  name exists beside it, the sign of a split that moved the entry file into the folder. Restore the entry file
+  and name the parts in it. A note only.
+- `docs-line-long` — a line of more than 2,000 characters in one of those files, usually a run log pasted
+  into `testing.md`: break it up, or move what it holds into the journal entry of the task. A note only.
 - `docs-index-deep` — an index line of `docs/README.md` whose first path has two or more parts below `docs/`
   (`docs/project/x.md`, `project/x.md`, `project/sub/`); only a folder (`docs/project/`) or a top-level file
   (`docs/top.md`) belongs there, the rest in that folder's `README.md`. A link is read relative to `docs/`, a path

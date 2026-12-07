@@ -20,11 +20,16 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-idea` checks the way back of a schema migration on the migrator itself; `act-deps` prefers a framework's own update command; `act-adopt` and `act-packages` note foreign ideas as bullets, never as sentences.
 - `CR-javascript-toolchain`: own script options never take Node option names; an env file that must not change the environment is read with `util.parseEnv`.
 - `CR-sql-migrations`: a migration that has run outside one's own development database is never edited; a fix is a new migration.
+- `act-doctor` notes `docs-fixed-path-missing` (a file the template reads by path, such as `testing.md`, missing beside its folder) and `docs-line-long` (a line over 2,000 characters in such a file); both follow `docs-order`.
+- Rule `R-code-test-level`: test logic on the cheapest level; an end-to-end test proves the wiring with one representative case; extend an existing test first; siblings sharing code get one test.
+- `act-test-gap` gets a second mode, thin out: it proposes duplicate, mergeable and cheaper-level-covered tests as a list; only what you approve is deleted.
+
+### Changed
+- `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
+- `testing.md` holds principles, commands, test server, test data, coverage and the latest result only, and `act-audit-docs` writes no run log there; `test-writer`: one behavior per test, the steps of one end-to-end flow in one test.
 
 ### Fixed
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
-
-### Fixed
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.
 
 ## [2.8.0] - 2026-12-05

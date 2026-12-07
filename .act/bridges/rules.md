@@ -36,6 +36,7 @@ template text of its rule, checked or not.
   - [x] `R-code-tools`
   - [x] `R-code-version`
   - [x] `R-code-checks-intact`
+  - [x] `R-code-test-level`
   - [x] `R-docs-order`
 
 Imports resolve relative to this file (`docs/ai/local/`), hence the `../../../`. Check what Claude Code
