@@ -76,6 +76,7 @@ from .session_rules import (
     _filter_orchestrator_file, _orchestrator_rules_imported, _orchestrator_short_lines, _read_rule_states,
 )
 from .session_context import (
+    _recurring_notes,
     _EXCERPT_MARK, _IDE_SERVER_EXACT_NAMES, _IDE_SERVER_NAME_HINTS, _TOPIC_SWITCHES, _active_topics,
     _board_excerpt_block, _chat_language_line, _compact_note, _env_override_note, _ide_mcp_connected,
     _chat_shortcuts_line, _identity_note, _is_ide_server_name, _output_depth_line, _outside_root_note, _package_notes,
@@ -103,6 +104,7 @@ __all__ = [
     "_dependency_check_note",
     "_parse_archive_compact",
     "_compact_due_note",
+    "_recurring_notes",
     "_refresh_board",
     "_BRIDGE_MAP",
     "_TOPIC_SWITCHES",
@@ -548,6 +550,15 @@ def _collect_session(payload: dict, state: dict, rules_text: dict) -> bool:
         compact_due = None  # informational only, must never block the session
     if compact_due:
         print(compact_due)
+
+    try:
+        recurring_lines = _recurring_notes(root)
+    except Exception:
+        recurring_lines = []  # informational only, must never block the session
+    for recurring_line in recurring_lines:
+        if audit_note and recurring_line.startswith("[act] due: act-audit-docs "):
+            continue  # the journal-based audit reminder above already asked for the same run
+        print(recurring_line)
 
     mode = _check_mode(config, "session-start-refresh", default="block")
     if mode == "off":

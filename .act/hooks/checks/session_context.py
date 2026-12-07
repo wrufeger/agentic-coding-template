@@ -142,6 +142,33 @@ def _outside_root_note(root: Path, config: dict[str, str]) -> Optional[str]:
             "(`../other (read)` for read-only).")
 
 
+_RECURRING_NOTED_KEY = "recurring_last_noted"  # .act-local/cache.json: the day the due tasks were last named
+
+
+def _recurring_notes(root: Path) -> list[str]:
+    """One `[act] due: <task> since <day> (every <n> days)` line for each task of docs/ai/recurring.md whose
+    next due day is today or earlier (recurring.py names the skill to run), at most once a day: the day is
+    kept in .act-local/cache.json (`recurring_last_noted`) once something was named. A file that cannot be
+    read as a table is named the same way, in one line. Reads only that file as text, runs nothing from it. A
+    missing file, nothing due, or a cache that cannot be written (the lines would come back at every start)
+    gives []."""
+    stamp = date.today().isoformat()
+    if actlib.read_cache().get(_RECURRING_NOTED_KEY) == stamp:
+        return []
+    import recurring  # deferred: a session start never pays for it otherwise
+    try:
+        lines = [f"[act] {recurring.due_line(root, row)}" for row in recurring.due_rows(root, date.today())]
+    except recurring.RecurringError as exc:
+        lines = [f"[act] note: {exc} (`python .act/scripts/recurring.py list` shows the same)"]
+    if not lines:
+        return []
+    try:
+        actlib.write_cache({_RECURRING_NOTED_KEY: stamp})
+    except OSError:
+        return []  # cannot record it: say nothing rather than repeat at every start
+    return lines
+
+
 def _output_depth_line(config: dict[str, str]) -> Optional[str]:
     """Names `output-depth` once when it is not `normal` (levels: R-human-chat); an unknown value
     falls back to `normal` and says so. Nothing for `normal` or an empty value."""

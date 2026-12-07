@@ -30,8 +30,9 @@ ALLOW/BLOCK on a flagged tool call. Applies `R-role-worker`.
   value, tolerance or timeout loosened, a suppression added, or a file, rule or threshold taken out
   of or lowered in a check's configuration — each one the author's report or commit message
   doesn't name with its reason is a `BLOCK`. So is a test changed after it ran red without the
-  human's approval or a change planned before it first ran red, and a red check, time-out or abort
-  reported as known, expected or skipped.
+  human's approval, a change planned before it first ran red, or a behaviour change the human decided
+  and the task names (then check that the journal holds the reason and the change, and that the test is
+  exactly as strict as before), and a red check, time-out or abort reported as known, expected or skipped.
 - **Threshold.** Besides the `BLOCK` for a weakened check or for an element without an origin above,
   `BLOCK` only for (1) an error
   reproducible on a path ordinary work reaches, (2) a missing part of the assignment, (3) a security

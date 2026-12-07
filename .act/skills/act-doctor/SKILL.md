@@ -40,3 +40,8 @@ and the `feedback` setting govern any send).
 
 Every finding is an entry in `docs/ai/inbox/`, never a rewritten file (`R-work-record-now`). Many findings of one
 kind may be one entry with a list; the fix needs the human's choice per item.
+
+## Last step
+
+Record the run: `python .act/scripts/recurring.py done act-doctor` (sets the next due day in
+`docs/ai/recurring.md`; it says so and changes nothing when the project does not list the task).

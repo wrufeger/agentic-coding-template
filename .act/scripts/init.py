@@ -57,6 +57,7 @@ import act_profile
 import actlib
 import entries
 import whiteboard
+import recurring
 import manifest
 import rules
 import security_scan
@@ -3216,6 +3217,19 @@ def step_materialize(
         messages.append(message)
         if created or (root / dest_rel).is_file():
             touched.append(root / dest_rel)
+
+    # The recurring-tasks file (docs/ai/recurring.md): its first due days are computed from today, so it is
+    # written from the text recurring.py holds, not copied from the skeleton. A file that exists stays as it is.
+    recurring_path = root / recurring.FILE
+    if recurring_path.is_file():
+        messages.append(f"{recurring.FILE}: already present, left unchanged")
+        touched.append(recurring_path)
+    elif plan:
+        messages.append(f"{recurring.FILE}: would create")
+    else:
+        actlib.write_text_lf(recurring_path, recurring.default_text(date.today()))  # LF, matches .gitattributes
+        messages.append(f"{recurring.FILE}: created")
+        touched.append(recurring_path)
 
     # The owner's own whiteboard (docs/ai/whiteboard-<identity>.md) and docs/ai/README.md, if the
     # skeleton did not bring them. The workspace identity file exists by now (step 4) except under

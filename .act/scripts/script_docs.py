@@ -89,6 +89,7 @@ SCRIPT_INFO: dict[str, dict[str, str]] = {
     "package_load.py": {"kind": "library"},
     "package_scan.py": {"kind": "direct", "note": "reads the folder only, runs nothing in it"},
     "packages.py": {"kind": "direct", "note": "`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip` and `.zip.sig` only; `add --yes` also runs the package's `install.py`"},
+    "recurring.py": {"kind": "direct", "note": "reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`"},
     "rules.py": {"kind": "direct"},
     "script_docs.py": {"kind": "direct"},
     "security_deep.py": {"kind": "direct", "note": "used by skill `act-release` with `security-check: full`"},

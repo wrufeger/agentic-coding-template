@@ -40,6 +40,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `package_load.py` | Loading of the active packages (the lock's `packages` record, folders under .act-local/packages/): what a package brings takes effect in… | library |
 | `package_scan.py` | The static scan of a package folder: what in it can act on the project beyond text. It only reads the folder - it never imports, runs or… | direct (reads the folder only, runs nothing in it) |
 | `packages.py` | Gets a package, reads it and makes it active or inactive: validates a package folder or zip against the template and prints what installing… | direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip` and `.zip.sig` only; `add --yes` also runs the package's `install.py`) |
+| `recurring.py` | Recurring tasks with a due date. The project keeps them in one versioned file, docs/ai/recurring.md: a Markdown table with the task, its… | direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`) |
 | `rules.py` | Read the *effective* rules — the template's rule sets after the project's own checkboxes, replacements and additions are applied. One… | direct |
 | `script_docs.py` | Generate .act/scripts/README.md — a reference for every script under .act/scripts/, built from each script's own `--help` output plus a… | direct |
 | `security_deep.py` | Security check "Art C": a deep, cross-language scan with Semgrep over the files changed since a ref (default: the latest tag) or the whole… | direct (used by skill `act-release` with `security-check: full`) |
@@ -1102,6 +1103,59 @@ usage: packages.py settings [-h] id [KEY=VALUE ...]
 positional arguments:
   id          the package id
   KEY=VALUE   a key the package declares and its value (one line, no `|`); without any: show
+
+options:
+  -h, --help  show this help message and exit
+```
+
+## `recurring.py`
+
+Call: direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`)
+
+```text
+usage: recurring.py [-h] {list,done,add} ...
+
+Recurring tasks with a due date, kept in docs/ai/recurring.md.
+
+positional arguments:
+  {list,done,add}
+    list           name what is due today (exit 0)
+    done           record a run: last run = today, next due = today + interval
+    add            add a task to the table
+
+options:
+  -h, --help       show this help message and exit
+```
+
+### `recurring.py list`
+
+```text
+usage: recurring.py list [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+### `recurring.py done`
+
+```text
+usage: recurring.py done [-h] task
+
+positional arguments:
+  task        the task name as in the table, e.g. act-doctor
+
+options:
+  -h, --help  show this help message and exit
+```
+
+### `recurring.py add`
+
+```text
+usage: recurring.py add [-h] task days
+
+positional arguments:
+  task        the task name (no `|`)
+  days        the interval in days, 1 or more
 
 options:
   -h, --help  show this help message and exit

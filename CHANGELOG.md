@@ -28,6 +28,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-test-gap` gets a second mode, thin out: it proposes duplicate, mergeable and cheaper-level-covered tests as a list; only what you approve is deleted.
 - `tools: grok` and `tools: grok-build` are accepted as aliases of `cursor` (Grok Build, formerly Cursor); the key and the `.cursor/` paths stay, the display name appears in the MCP catalog, the integrations catalog and the package format.
 - MCP catalog: start form per package manager for stdio servers (`npx`, `pnpm --silent dlx`, `yarn dlx --quiet` only for Yarn 2+, `bunx --silent`); `act-integrations` picks it from `packageManager`, `devEngines` or the lock file.
+- `docs/ai/recurring.md` lists recurring tasks (interval, last run, next due); `init` creates it with `act-doctor` every 14 days and `act-audit-docs` every 30, migration `016-recurring` adds it once. A file that exists is never touched.
+- `recurring.py list|done <task>|add <task> <days>` reads and writes only `docs/ai/recurring.md`; the session start names each due task once a day (`[act] due: <task> since <day> (every <n> days)`); `act-doctor` and `act-audit-docs` end with `done`.
 
 ### Changed
 - `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".
@@ -41,6 +43,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
 - `worker-run-watch`: a finding marked `author uncertain` still notes the worker and orchestrator but no longer gets its own incident-log row; one count row `uncertain findings` per day shows the number. Certain findings are unchanged.
 - `topics/checks.md`: the `R-cost-delegate` section is about a fifth shorter (repetitions merged, details the check scripts' headers state replaced by pointers) and shows an example of a narrow `Tests:` line; no rule or check changes.
+- `R-code-checks-intact`: a test that ran red after a behaviour change the human decided is adapted without asking, as strict as before; reason and change go into the journal, the `reviewer` checks both; loosening stays forbidden.
 
 ### Fixed
 - `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.

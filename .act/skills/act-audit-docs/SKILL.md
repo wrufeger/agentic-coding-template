@@ -61,4 +61,7 @@ Nothing here touches code. A finding that needs a code change becomes a task, no
 worked around it. No doc entry without a code check first — docs describe the actual state, never
 the wish (`R-work-evidence`).
 
+After a full pass, record it: `python .act/scripts/recurring.py done act-audit-docs` (sets the next due day in
+`docs/ai/recurring.md`; it says so and changes nothing when the project does not list the task). A spot check skips it.
+
 Close with `act-commit`.
