@@ -768,379 +768,276 @@ naming the check, the exception class, `cd-git: off` and `.act/scripts/doctor.py
 
 ## `R-cost-delegate` — Delegate where it pays off; the assignment header
 
-Checks: worker-cap, worker-write-scope, worker-scope-overlap.
+Checks: worker-cap, worker-write-scope, worker-scope-overlap. Parsing details stand in the header comment of each check's
+script (under `.act/hooks/checks/`, named in each bullet); this section keeps what an orchestrator or worker must know.
 
-The assignment header's mandatory lines are `Write scope:`, `Cap:` and, where something runs, `Tests:`.
-The tier follows from the role; a `Tier: <tier>` line is only needed for a deviation (`usage.py --outcome`
-records the role's tier otherwise). The estimate (`~<n> min · ~<n> tkn fresh · ~<n> tkn cache`) is given from
-`standard` up: `fresh` = input, cache-writing and output tokens, `cache` = cache-read tokens; base it on
-`python .act/scripts/usage.py --estimates` where it has measured runs of that role/tier, not on memory.
-`Depends on: <whose result>` is only for an assignment that reads another worker's result.
-`builder-high` and `reviewer-high` are the same tier one reasoning step further; the other
-template roles have no such variant (`docs/ai/config.md` § Roles for a permanent override). About
-10–12 units (a verdict per entry or per file) per judgment worker because with more, the verdicts turn shallow while every further tool
-call re-reads a growing context. Only the orchestrator starts workers: a worker's proposal to split its
-task comes back, and the orchestrator cuts and starts the new assignments.
+**Header lines**
+- Mandatory: `Write scope:`, `Cap:` and, where something runs, `Tests:`. The tier follows from the role; `Tier: <tier>`
+  only for a deviation (`usage.py --outcome` records the role's tier otherwise). `builder-high` and `reviewer-high` are
+  the same tier one reasoning step further; the other template roles have no such variant (`docs/ai/config.md` § Roles
+  for a permanent override).
+- The estimate (`~<n> min · ~<n> tkn fresh · ~<n> tkn cache`) is given from `standard` up: `fresh` = input,
+  cache-writing and output tokens, `cache` = cache-read tokens; base it on `python .act/scripts/usage.py --estimates`
+  where it has measured runs of that role/tier, not on memory.
+- `Depends on: <whose result>` only for an assignment that reads another worker's result.
+- About 10–12 units (a verdict per entry or per file) per judgment worker: with more, the verdicts turn shallow while
+  every further tool call re-reads a growing context.
+- Only the orchestrator starts workers: a worker's proposal to split its task comes back, and the orchestrator cuts and
+  starts the new assignments.
 
-`Cap:` is recognized either on its own line or right after a `·`/`|`/`;`/`,` further into a line, so
-a compact header works too (`Write scope:` and `Tests:` are read only at the start of a line), e.g.
+**`Cap:`** (`worker-cap`)
+- Recognized on its own line or right after a `·`/`|`/`;`/`,` further into a line, so a compact header works
+  (`Tier: standard · Estimate: ~30 min · ~400k tkn fresh · ~8M tkn cache · Cap: 95.`); `Write scope:` and `Tests:` are
+  read only at the start of a line.
+- Without the line the default of the tier applies (`light` 10, `standard` 40, `elevated` 60, `high`/`expert` 80): the
+  tier of a `Tier:` line, else of the worker's role, else `standard`. Role table (a `-high` variant counts as its base
+  role), the tier `docs/ai/config.md` § Roles sets for a role and the fallback for an unknown `Tier:` word: header of
+  `worker_cap.py`.
+- The worker gets one note on reaching the cap ("cap reached — deliver your current state now") and is refused from
+  1.5× the cap onward — wrap up and report rather than push past it.
 
-`Tier: standard · Estimate: ~30 min · ~400k tkn fresh · ~8M tkn cache · Cap: 95.` Leaving the line
-out falls back to the default of the tier a `Tier:` line names (`light` 10, `standard` 40, `elevated`
-60, `high`/`expert` 80), else of the worker's role: `quick-check` `light`, `reviewer` `elevated`,
-`expert-solver` `expert`, every other role (`builder`, `explorer`, `doc-writer` …) `standard`; a `-high`
-variant counts as its base role. A tier set for the role in `docs/ai/config.md` § Roles replaces that
-role default, and an unknown `Tier:` word falls back to the role default too. With neither, `standard`.
+**`Write scope:`** (`worker-write-scope`, `docs/ai/config.md` § Checks)
+- No line: no restriction beyond the template's own `.act/` write-guard. `none`: no writes at all, except into the
+  throwaway place. Any other scope: only what it allows. Neither allows the system temp directory or the worker's
+  scratchpad (`/dev/null`, `NUL` and the standard streams stay free).
+- Every target under `.act-local/tmp/` of the project root is free for every worker, whatever its scope says
+  (`R-work-throwaway`: `.act-local/tmp/<task-id>-<slug>/`); a `..` that leaves it is judged as the path it reaches.
+- A refused write into the system temp directory or the scratchpad names that place and is counted under the class
+  `system-temp` (a read-only assignment stays `read-only-scope`); the verdict does not depend on the class. Limit: `mktemp`
+  (also `-d`, `-p`), PowerShell `New-TemporaryFile` and `tempfile` in inline code create a file there without a path in
+  the command, so the check does not see it; a later write through the variable that holds the name is refused.
+- Patterns: relative to the project root, `/` as the separator, `*` crossing `/` (`src/*` reaches any depth); a whole
+  directory as `dir/**` or `dir/`. Brackets in a path are literal (`server/api/[id]/**` names the folder `[id]`; quote such
+  a path in a shell command); a shell target whose wildcard expansion reaches outside the scope is refused. An absolute path
+  inside the project root is read as if relative; one outside is refused, unless it lies in a directory listed in
+  `permissions.additionalDirectories` (a sibling checkout: `../other/.act/**` or its absolute path).
+- A bare folder: an entry of `Write scope:` or `Tests:` with no `*`/`?`/`[`, no trailing `/` and naming an existing folder
+  below the project would match that path alone. `worker-write-scope` refuses such a start in `block` mode (exit 2, before
+  anything is recorded); `warn` mode says so and goes on. The text names the way out: "`docs` is a folder: write `docs/`
+  for everything below it". A file, a path that does not exist, `none`, a `Tests:` word dropped as no plausible path and
+  the project folder itself keep the earlier reading; `\` counts as `/`.
+- Bash is best-effort (redirections and the common write commands, no full shell parse): writes made from inside a script
+  file stay invisible. No cap on the number of write targets in one command: an in-scope target costs about 1.4 ms, so the
+  hook's 10 s limit is reached at about 7000 literal targets (about 200 KB of text), above which the call's remaining
+  PreToolUse checks do not run; no realistic command comes close, and a target outside the scope stops the check at the
+  first hit.
+- A relative target behind a `cd`: in a real shell the `cd` holds only for the parts behind `&&` (behind `&` it ran in the
+  background shell, after `;` it may have failed), so chain with `&&` or put the `cd` and its parts into one group
+  (`cd d && (a > ../x & b > ../y; wait)`).
+- A shell target with a variable is unknown and passes, unless the same command assigns the name exactly once as a simple
+  literal (`d="out"; echo x > ${d}/y`; forms and limit: header of `write_scope.py`); then the value is judged like any
+  target. Unknown stay: a name assigned more than once (also with literals only), a prefix assignment (`g=x cmd $g`),
+  `read`/`mapfile`, a loop variable, `+=`, other flags (`declare -i`), a non-literal value, a command substitution, a brace
+  list of unknown quoting, a target behind a `cd` the scan cannot follow, a target the scan could not place and a command
+  it cannot read (too deeply nested, too large). A `~` start is the home directory and is refused (never in the scope); a
+  `$` after a shown folder (`other/$x`) passes.
 
-The worker gets one note on reaching the cap ("cap reached — deliver your current state now") and is
-refused from 1.5× the cap onward — wrap up and report rather than push past it.
+**`ssh` and `rsync` in a shell command** (`ssh` form rules: header of `shell_targets.py`)
+- The command text of an `ssh [options] <host> <command>` call counts as remote — only the `$(...)` the local shell
+  expands are read — exactly when the call has a plain, known form. In front of it only a reserved word or the bare name of
+  `sudo`, `env`, `command`, `exec`, `nohup`, `nice`, `timeout` (with a plain duration), `stdbuf` or `setsid`. `-o Key=Value`
+  is one word with one of the keys `StrictHostKeyChecking` (`yes|no|ask|accept-new|off`), `BatchMode`, `IdentitiesOnly`,
+  `PasswordAuthentication`, `PubkeyAuthentication`, `Compression` (`yes|no`), `ConnectTimeout`, `ServerAliveInterval`,
+  `ServerAliveCountMax`, `ConnectionAttempts`, `Port` (digits), `LogLevel`, `User`, `UserKnownHostsFile` and
+  `GlobalKnownHostsFile` (only `/dev/null`) or `IdentityFile` (as `-i`). Every other form (another `-o` key or value —
+  `ProxyCommand`, `LocalCommand`, `Hostname`, the `Key Value` form ...) is read as a local command, as before.
+- Local redirections behind the call are always checked; the file an `ssh -E <file>` call writes its log to is a write
+  target. The command text of a call whose destination is this machine, or one the shell still expands (`ssh localhost
+  'echo x > f'`), runs here and is read as a local command line; the text for another machine stays unread.
+- An `rsync` destination on another machine (`host:path`, `host::module`, `rsync://host/...`) is no local file, as long as
+  every option acts on the remote side alone: plain flags and flag clusters (`-avz`, `--archive`, `--delete`), pattern
+  options (`--exclude`, `--include`, `--filter`, `-f`), the value options `--bwlimit`, `--timeout`, `--port`, `--chmod`,
+  `--max-size`, `--min-size`, `--compress-level`, `--info`, `--debug`, and a remote shell that is only `ssh` (`-e ssh`,
+  `-e 'ssh -p 2222'`, `--rsh=ssh`) — and only when the whole command line is nothing but that one rsync call with plain
+  words: the first word is `rsync` itself, no other command and no operator (`;`, `&&`, pipe, redirection, `&`, group, line
+  break), no `$` or backtick outside single quotes (in double quotes the shell still expands them), no unquoted glob, brace
+  or `~` in any word.
+- rsync reads its own environment variables (`RSYNC_RSH`, `RSYNC_CONNECT_PROG`) and runs a local program from them, and a
+  line can set one in more spellings than a text search finds (the shell removes quotes and escapes before `export`, `env`
+  or `declare` see the name: `export RSYNC"_"RSH=...`). So the destination stays a local path in a line with a prefix
+  assignment, `export`, `env`, a nested `sh -c` or a PowerShell part (`$env:RSYNC_RSH = ...; bash -c 'rsync ...'`), in a
+  line that holds the text `rsync_` (a plain name such as `docs/rsync_notes/` counts too) and in `rsync -a docs/ h2:x &&
+  echo done`; likewise with any other option (another `-e`/`--rsh` program, `--rsync-path`, `--log-file`,
+  `--write-batch`, `--only-write-batch`, `--backup-dir`, `--partial-dir`, `--temp-dir`, `--link-dest`, an option not on the
+  list above), a drive letter, a path with a `/` before the colon, a variable, a glob, a tilde and this machine
+  (`localhost:path`). In PowerShell native programs such as `ssh` and `rsync` are not read for write targets at all.
 
-`Write scope: none` allows no writes at all, except into the throwaway place (below): not in the project, and not
-in the system temp directory or the worker's scratchpad either (`/dev/null`, `NUL` and the standard streams stay
-free). A worker with any `Write scope:` line writes only what that scope allows; the system temp directory and the
-scratchpad are no exception. Every target under `.act-local/tmp/` of the project root is free for every worker,
-whatever its scope says (`R-work-throwaway`: throwaway material goes under `.act-local/tmp/<task-id>-<slug>/`);
-a `..` that leaves it is judged as the path it reaches, and the refusal of a write into the system temp
-directory or the scratchpad names that place and is counted under the class `system-temp` (a read-only
-assignment stays `read-only-scope`); the verdict does not depend on the class. Limit:
-`mktemp` (also `-d`, `-p`), PowerShell `New-TemporaryFile` and `tempfile` in inline code create a file in
-the system temp directory without a path in the command, so the check does not see it; a later write
-through the variable that holds the name is refused. Leaving the `Write scope:` line out means no restriction beyond the
-template's own `.act/` write-guard. Patterns are relative to the project root, `/` as the separator,
-`*` crossing `/` freely (so `src/*` already reaches any depth under `src/`); a whole directory can also be named as `dir/**` or, as a
-shorthand, `dir/` (read the same way); brackets in a path are taken literally, so
-`server/api/[id]/**` names the folder called `[id]`, as framework route folders are — a shell
-command should quote such a path, and a shell target whose wildcard expansion reaches outside the
-scope is refused.
+**PowerShell** (reader, assignment forms, aliases, quoting, limits: `powershell_targets.py`, its header and the comments at the quote constants and alias forms)
+- `$name = <program> args` with `py`, `python`, `python3` or `git` and plain arguments (no sub-expression, script block,
+  escape, `;` or comma-separated array) is read as the program call alone: its redirections, and the `git mv`/`git rm`
+  targets. For `write-guard` and `git-metadata-guard` every word right of the `=` stays a possible target, except the script
+  of `py|python|python3 [-3|-u|-B ...] <script>` (never with `-m`, `-c` or an option that takes a value) and the path and
+  revision words of `git log|diff|show|status|blame|ls-files|rev-parse|grep|diff-tree|diff-index|diff-files|whatchanged|
+  stash show` without `-o` or an option starting with `--ou`. In front of the subcommand only `-C <folder>` and git's global
+  options that take no value (`--no-pager`, `-P`, `-p`, `--paginate`, `--no-optional-locks`, `--literal-pathspecs`,
+  `--glob-pathspecs`, `--noglob-pathspecs`, `--icase-pathspecs`, `--no-replace-objects`, `--bare`) may stand; `-c k=v`,
+  `--git-dir`, `--work-tree`, `--exec-path`, `--namespace`, `--config-env` and an unknown option keep every word a possible
+  target. So `$out = py .act/scripts/board.py` and `$x = git -C . log -p HEAD .act/x` pass, while `$x = python -m zipfile -e
+  a.zip .act/`, `$x = git clone <url> .act/y` and `$x = py x.py, '.act/x'` are judged as before, as is any other right side
+  (a cmdlet such as `Join-Path`, a string, an expression, the call operator).
+- `$env:X`, `${env:X}` and `$function:f` are no files.
+- Aliases: a statement is read as written and once with each value its command word has had so far, and every reading
+  counts for the write targets, a script piped into a shell, inline interpreter code, further definitions, directory moves
+  (the directories the shell may be in are the union of what the readings lead to) and the literal text piped on. Refused
+  as written stays refused (`Set-Alias Set-Content Get-Content; Set-Content .act/x y`), so is a call of the value
+  (`Set-Alias cat Set-Content; cat .act/x y`); `Set-Alias ll Get-ChildItem; ll .act` and a call before the definition stay
+  free. A large or branching set of aliases ends in the scan's budget (the command is then the one target no check may
+  place); the alias works behind `$x =` and `&` too.
+- The code a `Start-Process` of `pwsh` or `powershell` (the program is the first word or the value of `-FilePath`; `.exe`
+  and a folder in front do not matter) hands its child shell behind `-c` or `-Command` in its argument list (the value of
+  `-ArgumentList` or `-Args`, or the word after the program; a comma list with or without blanks, also in `@( ... )`, or one
+  string) is read like `pwsh -c '<code>'`: `Start-Process pwsh -ArgumentList '-c', 'Set-Content .act/x y'` is refused.
+- The program text behind a code flag of `perl` or `ruby` (`-e`, `-ne` ...) is judged by its path-like pieces (those with a
+  `/` or `\` or starting with `.`), for `write-guard` and `git-metadata-guard` alike: `ruby -e "File.write('.act/x','y')"` is
+  refused, `perl -ne "print" .act/hooks/a.py` is free, and so is a program that names no path; for `git-metadata-guard`,
+  `perl -e 'print ".git/config"'` is refused as well (the text is judged, not what the code does; code glued to the flag,
+  `perl -e'...'`, `-le"..."`, is read like the separate form).
+- Limits: a drive made with `New-PSDrive` is not seen (a name with its letter is read as that drive letter); an alias counts
+  within the same command only: one defined inside a script block, and a nested `pwsh -c`, do not see it.
 
-A relative pattern (`src/**`) is the usual case; an absolute path inside the project root
-(`D:/dev/x/project/src/**`) is accepted too and read as if it had been written relative — one
-outside the project root is refused, unless it lies in a directory listed in
-`permissions.additionalDirectories` (a sibling checkout: `../other/.act/**` or its absolute path).
-
-An entry of `Write scope:` or `Tests:` that has no `*` (nor `?`, `[`) and no `/` at its end but names an existing
-folder below the project would match that path alone and nothing below it.
-`worker-write-scope` refuses such a start in `block` mode (exit 2, before anything is recorded) and in `warn` mode
-says so and goes on; the text names the way out: "`docs` is a folder: write `docs/` for everything below it". A file,
-a path that does not exist, `none`, a `Tests:` word that is dropped as no plausible path, and the project folder
-itself keep the earlier reading; `\` counts as `/`.
-
-`worker-write-scope` (`docs/ai/config.md` § Checks) checks it; for a Bash command this is
-best-effort (it catches redirection and the common write commands, not a full shell parse): writes
-made from inside a script file stay invisible to it. There is no cap on the number of write targets in one
-command: a target inside the scope costs about 1.4 ms, so the hook's 10 s time limit is reached at roughly
-7000 literal targets in one command (about 200 KB of command text), above which the remaining PreToolUse
-checks of that call do not run - no realistic command comes close, and a target outside the scope stops the
-check at the first hit. Advice for a relative target behind a `cd`: in a real shell the `cd` holds only for the parts
-behind `&&` (behind `&` it ran in the background shell, after `;` it may have failed), so chain the parts with `&&`
-or put the `cd` and the parts that need it into one group (`cd d && (a > ../x & b > ../y; wait)`).
-
-The command text of an `ssh [options] <host> <command>` call counts as remote - only the `$(...)` the
-local shell expands (easy to cut out: no `#`, `<<`, line break or `case` inside, no stray `)` around) are
-read - exactly when the call has a plain, known form: `ssh` or the ssh of a system directory, in front of
-it only a reserved word or the bare name of `sudo`, `env`, `command`, `exec`, `nohup`, `nice`, `timeout`
-(with a plain duration), `stdbuf` or `setsid`, no `$`, backtick, `{`, `*`, `?`, `[` or `~` in any word up
-to the host (except the value of `-i`, which may also be `~/` and plain characters), options only from
-`-4 -6 -a -C -n -q -T -t -v -x` (also combined), `-p <digits>`, `-l <name>`, `-i <file>` and `-o Key=Value` as
-one word with one of the keys `StrictHostKeyChecking` (`yes|no|ask|accept-new|off`), `BatchMode`,
-`IdentitiesOnly`, `PasswordAuthentication`, `PubkeyAuthentication`, `Compression` (`yes|no`),
-`ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax`, `ConnectionAttempts`, `Port` (digits),
-`LogLevel`, `User`, `UserKnownHostsFile` and `GlobalKnownHostsFile` (only `/dev/null`) or `IdentityFile` (as
-`-i`), a `[user@]host` that is not this machine (`localhost` and its variants, any
-`127/8` or `0/8` address in any spelling, the IPv6 loopback, `ip6-*`, this computer's own name), and a
-first command word that begins with a plain character other than `-`. Every other form - every other `-o` key or value (`ProxyCommand`, `LocalCommand`, `Hostname`, the `Key Value`
-form ...),
-`-F`, `-E`, `-J`, `-W`, `-L`, `-R`, `-D`, a wrapper's option, `parallel` or `xargs` in front, an
-expansion up to the host or at the start of the command, a `PATH=`, `BASH_ENV`, an alias, a function
-`ssh`, `source` or `.`, `enable`, `command_not_found_handle` or the word `hash` in the same command - is
-read as a local command, as before. An alias in an ssh configuration that points here cannot be seen;
-local redirections behind the call are always checked. The file an `ssh -E <file>` call writes its log to
-is a write target. The command text of a call whose destination is this machine, or one the shell still
-expands (`ssh localhost 'echo x > f'`), runs here and is read as a local command line; the text for another
-machine stays unread. An `rsync` destination on another machine (`host:path`, `host::module`,
-`rsync://host/...`) is no local file, as long as every option acts on the remote side alone: plain flags and
-flag clusters (`-avz`, `--archive`, `--delete`), pattern options (`--exclude`, `--include`, `--filter`, `-f`),
-the value options `--bwlimit`, `--timeout`, `--port`, `--chmod`, `--max-size`, `--min-size`,
-`--compress-level`, `--info` and `--debug`, and a remote shell that is only `ssh` (`-e ssh`, `-e 'ssh -p
-2222'`, `--rsh=ssh`) - and only when the whole command line is nothing but that one rsync call with plain
-words: the first word is `rsync` itself, no other command and no operator (`;`, `&&`, pipe, redirection, `&`,
-group, line break) anywhere, no `$` or backtick outside single quotes (in double quotes the shell still
-expands them), and no unquoted glob, brace or `~` in any word. rsync reads its own environment variables (`RSYNC_RSH`, `RSYNC_CONNECT_PROG`) and runs a local
-program from them, and a line can set one in more spellings than a text search finds - the shell removes
-quotes and escapes before `export`, `env` or `declare` see the name (`export RSYNC"_"RSH=...`) - so a line
-with a prefix assignment, `export`, `env`, a nested `sh -c` or a PowerShell part (`$env:RSYNC_RSH = ...; bash
--c 'rsync ...'`) keeps the destination a local path; so does a line that holds the text `rsync_` (a plain
-name such as `docs/rsync_notes/` counts too). `rsync -a docs/ h2:x && echo done` is such a line as well. Any other
-option - another `-e`/`--rsh` program, `--rsync-path`, `--log-file`, `--write-batch`, `--only-write-batch`,
-`--backup-dir`, `--partial-dir`, `--temp-dir`, `--link-dest`, an option not on that list - makes the
-destination count as a local path again. A drive letter, a path with a `/` before the colon, a variable, a
-glob, a tilde and this machine (`localhost:path`) are read as local paths in any case. In PowerShell native
-programs such as `ssh` and `rsync` are not read for write targets at all.
-
-In PowerShell, `$name = <program> args` with `py`, `python`, `python3` or `git` and plain arguments (no
-sub-expression, script block, escape, `;` or comma-separated array) is read as the program call alone by the
-statement handlers: its redirections, and the `git mv`/`git rm` targets. The assignment is read in every form
-(the operators `=`, `+=`, `-=`, `*=`, `/=`, `%=` and `??=`, also glued: `$x=git status`, a typed target, a property, an
-index, a list of targets). For `write-guard` and
-`git-metadata-guard`, every word right of the `=` stays a possible target as before, except two kinds of
-word: the script of `py|python|python3 [-3|-u|-B ...] <script>` (never with `-m`, `-c` or an option that takes
-a value), and the path and revision words of `git log|diff|show|status|blame|ls-files|rev-parse|grep|diff-tree|diff-index|
-diff-files|whatchanged|stash show` without `-o` or an option starting with `--ou`; in front of the subcommand only
-`-C <folder>` and git's global options that take no value (`--no-pager`, `-P`, `-p`, `--paginate`,
-`--no-optional-locks`, `--literal-pathspecs`, `--glob-pathspecs`, `--noglob-pathspecs`, `--icase-pathspecs`,
-`--no-replace-objects`, `--bare`) may stand, `-c k=v`, `--git-dir`, `--work-tree`, `--exec-path`, `--namespace`,
-`--config-env` and an option that is not known keep every word a possible target. So `$out = py .act/scripts/board.py`, `$log = git log -- .act/scripts` and `$x = git -C . log -p HEAD .act/x` pass, while
-`$x = python -m zipfile -e a.zip .act/`, `$x = git clone <url> .act/y`, `$x = git archive -o .act/x.zip HEAD`
-and `$x = py x.py, '.act/x'` are judged as before. Any other right side (a cmdlet such as `Join-Path`, a
-string, an expression, the call operator) is read as before.
-
-The PowerShell reader cuts a command into words the way PowerShell does, as far as the text shows it: a `#` starts a
-comment only at the start of a word (`a#b` is one word), a block comment `<# ... #>` is skipped (one that is never
-closed counts like an open quote: the command cannot be told apart, and with `.act/` in its text it is refused), a
-carriage return alone is a line break, and the typographic quotes (U+2018 to U+201E) open and close a string like
-`'` and `"`; inside a string the quotes of the other kind are plain text. `${C:\dir\file} = value` (also `+=`, a glued
-`=`, a type literal in front) writes the file on a drive of one letter and counts as a write to it; `$env:X`,
-`${env:X}` and `$function:f` are no files. An alias that a statement defines (`Set-Alias`, `sal`, `New-Alias`,
-`nal`, also with `-Name`/`-Value`) counts for the statements after it, behind `$x =` and `&` too, by one rule for
-every name: a statement whose command word has been given an alias is read as written and once with each value the
-name has had so far in the command (none is replaced; an alias of an alias is followed for each value). The text does
-not show whether a definition takes effect (`-WhatIf`, `sl` and other read-only names, a name that exists, a definer
-that another alias took over), so each reading counts, for the write targets, a script piped into a shell, inline
-interpreter code, further definitions, directory moves (the directories the shell may be in are the union of what the
-readings lead to) and the literal text piped on. What a command is refused for as written stays refused:
-`Set-Alias Set-Content Get-Content; Set-Content .act/x y`, `Set-Alias git Get-Content -WhatIf; git rm .act/x`,
-`New-Alias cd Get-Content; cd .act; Set-Content x y`, `Set-Alias cat Set-Content; New-Alias cat Get-Content; cat .act/x
-y`; so is a call of the value (`Set-Alias cat Set-Content; cat .act/x y`, `Set-Alias git Set-Content; git .act/x y`),
-while `Set-Alias ll Get-ChildItem; ll .act` and a call before the definition stay free. A large or branching set of
-aliases ends in the scan's budget (the command is then the one target no check may place). `saps`, `start` and `icm`
-are read like `Start-Process` and `Invoke-Command`. The code a `Start-Process` of `pwsh` or `powershell` (the
-program is the first word or the value of `-FilePath`; `.exe` and a folder in front of it do not matter) hands its
-child shell behind `-c` or `-Command` in its argument list (the value of `-ArgumentList` or `-Args`, or the word after
-the program; a comma list with or without blanks at the commas, also in `@( ... )`, or one string) is read like `pwsh
--c '<code>'`: `Start-Process pwsh -ArgumentList '-c', 'Set-Content .act/x y'` is refused. The program text behind a code flag of `perl` or `ruby` (`-e`,
-`-ne` ...) is judged by its path-like pieces (those with a `/` or `\` or starting with `.`), each a possible target
-like any other path, for `write-guard` and for `git-metadata-guard` alike: `ruby -e "File.write('.act/x','y')"` is
-refused, `perl -ne "print" .act/hooks/a.py` is free, and so is a program that names no path; for
-`git-metadata-guard`, `perl -e 'print ".git/config"'` is refused as well (the text is judged, not what the code does;
-for `perl` the code glued to the flag as one quoted text, `perl -e'...'`, `-le"..."`, is read like the separate
-form). Limits: a drive made with `New-PSDrive` is not seen (a name with its letter is read as that drive letter); an alias counts within the same command only, from the statement that
-defines it on: an alias defined inside a script block, and a nested `pwsh -c` (it starts without the aliases of the
-text around it) do not see it.
-
-Inline interpreter code is read too, for a worker with a restricted scope (`none` or patterns; a worker
-without a `Write scope:` line and the orchestrator are not affected). A Bash or PowerShell call that runs
-`python`, `python3`, `python3.N`, `pythonw`, `py` (also `py -3`) or `node` (an `.exe` suffix and a
-directory in front are fine, and so are the usual prefixes such as `env`) with code of its own is refused
-only when **a write call of the code names a path written out as a literal that lies outside the scope**. The
-code comes from `-c` (also a cluster such as `-Ic`) or `node -e`/`--eval`/`-p`/`--print`, or from standard
-input (`-` or no script argument): a heredoc (`python - <<'EOF'`), a here-string, or a literal piped in
-(`cat <<'EOF' | python -`, `echo '...' | python3`, in PowerShell a string or here-string piped into
-`python -`).
-
-What counts is only what the text shows, nothing else (a check refuses what the command text shows to be wrong; an
-unknown target passes): a string that is merely mentioned (an import line, a comment, a message, a path the code
-only reads, the system temp folder in a text) is no target, and neither is a path the text does not show - a name
-bound twice, a loop variable, a parameter, `sys.argv`, a join or f-string with a variable part, a call's result -, a
-literal that holds a `$` or a backtick, or code that cannot be read as Python (or a program
-larger than the reader takes, 32 KB; it passes with a note "inline program over 32 KB not checked", once per call). Shown is: a string literal; `Path(...)`, `os.path.join(...)` (Node `path.join(...)`, read the way Node joins: a later
-part with a leading `/` stays a part, on Windows `\` splits as well) of such parts; a name bound exactly once, by a plain assignment (Node `const NAME = "literal"`), to such a value and used
-unchanged (not where the program calls `exec`, `eval`, `getattr`, `setattr`, `__import__` ... or stores an attribute on
-a module); and the files of `<folder>.glob('<literal>')`, `.rglob(...)`, `glob.glob('<literal>')` with a literal folder
-(the folder is judged; the worker scope allows it only where the scope covers all of it; a glob that can reach a
-protected place below the folder - `.act/`, the git and Claude settings files, a worker's `docs/ai/` - is judged
-there too). After the program's one `os.chdir('<literal>')`, a statement of the module body (no other `chdir`, no
-`getattr` or `exec`, no write call inside a `def`, `lambda` or `class`), a relative path lies below that folder;
-any other `chdir` leaves names unknown. The text of an `exec`/`eval` written out is read again.
-
-The write calls are Python `open` (also `io.open`, `codecs.open`) with a writing mode or one that is not seen, `.open`
-with a writing mode written out, `os.open`, `os.remove`, `unlink`, `rmdir`, `removedirs`, `mkdir`, `makedirs`,
-`truncate`, `chmod`, `chown`, `utime`, `rename`, `replace`, `symlink`, `link`, `shutil.copy`, `copy2`, `copyfile`,
-`copytree`, `move`, `rmtree`, `tarfile.open` and `zipfile.ZipFile` with a literal mode starting with `w`, `x` or
-`a`, and the `Path` methods `write_text`, `write_bytes`, `touch`, `mkdir`, `unlink`, `rmdir`,
-`chmod`, `lchmod`, `rename`, `link_to`, `symlink_to`, `hardlink_to`; Node `writeFile`, `appendFile`,
-`createWriteStream`, `copyFile`, `cp`, `rename`, `unlink`, `rm`, `rmdir`, `mkdir`, `symlink`, `truncate` (and their
-`Sync` forms). A literal counts as a path when it holds `/` or `\`, or is a bare file name with an extension
-(`out.txt`), is no URL; its escapes are decoded the way the language does. A literal is judged like
-a shell target, against the directory the call runs in (a `cd` before it counts), but as written: no `/tmp` mapping,
-no brace or tilde expansion, and no Git-Bash drive form - on Windows a literal such as `/d/work/x` is the folder `d`
-on the drive of the directory the call runs in. The refusal says to write the file with Write/Edit and, for a file
-outside the scope, to name the file and the change it needs in the result (a read-only assignment: to return the
-content or the change). On Windows, when the literal starts with `/<letter>/` (any letter), the refusal also says how
-Python reads it (`<drive>:/<letter>/...`, not drive `D:`) and to write the path relative or as `D:/...`, between the
-Write/Edit advice and the way out; that is text only, the verdict and its class stay, and `/tmp/...`, `//server/...`,
-`\\?\...` and other platforms get no such sentence.
-
-Limits of that reading (what stays unseen; it catches the common form, not every form):
-- the program is not in the command: a script file run by path (`python /tmp/x.py`), code held in a
-  shell variable or read from a file (`cat x.py | python`);
-- the path is not a literal that tells it (see above), a name without extension and without separator in a path
-  literal (`open('out', 'w')`), a glob- or regex-looking literal (`*?[]^|()<>`);
-- the write is not in the list: writes through `subprocess`, `os.system` or `child_process`; a bare
-  `.write(` such as `sys.stdout.write`, `str.replace` and `Path.replace`, `print(..., file=...)`,
-  `fs.openSync`; a name imported under another one;
-- the code is another interpreter's: perl, ruby, php, deno, bun;
-- the shell scan does not reach the code: a heredoc after a line that does not tokenize on its own (a
-  string spanning lines, an unterminated quote) or after a `$'` the quote pass cannot place (in a comment
-  with a quote, in arithmetic, in a `${...}` with an operator); a
-  pipe into a group counts only for the group's first command (`cat <<'EOF' | (true; python -)`); a
-  heredoc given to a group or subshell (`( python - ) <<'EOF'`);
-- the code text is misread: a JavaScript regular expression after `)`, `]` or `}` (taken for a division,
-  so a `//` in it starts a comment that hides the rest of its line), a string nested in an f-string
-  field that reuses the quote of the f-string;
-- PowerShell: the directory is followed through `Set-Location`, `cd` and `Push-Location` only (not
+**Inline interpreter code** is read for a worker with a restricted scope (`none` or patterns); a worker without a `Write
+scope:` line and the orchestrator are not affected. What counts as a write call, a path and a shown path, `chdir`, `exec`/
+`eval`: header of `inline_code.py`.
+- Refused only when **a write call of the code names a path written out as a literal that lies outside the scope**. The
+  call runs `python`, `python3`, `python3.N`, `pythonw`, `py` (also `py -3`) or `node` (an `.exe` suffix, a directory in
+  front and the usual prefixes such as `env` are fine) in Bash or PowerShell, with code from `-c` (also a cluster such as
+  `-Ic`), `node -e`/`--eval`/`-p`/`--print`, or standard input (`-` or no script argument): a heredoc (`python - <<'EOF'`),
+  a here-string, or a literal piped in (`cat <<'EOF' | python -`, `echo '...' | python3`, in PowerShell a string or
+  here-string piped into `python -`). Besides the calls the header lists, `io.open`, `codecs.open` and `.open` with a
+  writing mode written out are write calls.
+- Only what the text shows counts; an unknown target passes (also a literal that holds a `$` or a backtick). Node's
+  `path.join` is read the way Node joins (on Windows `\` splits as well). A name bound exactly once counts only where the
+  program calls no `exec`, `eval`, `getattr`, `setattr`, `__import__` ... and stores no attribute on a module (Node: `const NAME =
+  "literal"`); after the program's one `os.chdir('<literal>')` a relative path lies below that folder only for a statement
+  of the module body, with no other `chdir`, no `getattr` or `exec` and no write call inside a `def`, `lambda` or `class`.
+  A `glob`/`rglob` of a literal folder: the folder is judged (the worker scope allows it only where it covers all of it).
+- A literal is judged like a shell target, against the directory the call runs in (a `cd` before it counts), but as
+  written: no `/tmp` mapping, no brace or tilde expansion, no Git-Bash drive form — on Windows a literal such as `/d/work/x`
+  is the folder `d` on the drive of the directory the call runs in.
+- The refusal says to write the file with Write/Edit and, for a file outside the scope, to name the file and the change it
+  needs in the result (a read-only assignment: to return the content or the change). On Windows, when the literal starts
+  with `/<letter>/` (any letter), it also says how Python reads it (`<drive>:/<letter>/...`, not drive `D:`) and to write
+  the path relative or as `D:/...`, between the Write/Edit advice and the way out; that is text only, the verdict and its
+  class stay, and `/tmp/...`, `//server/...`, `\\?\...` and other platforms get no such sentence.
+- A Python program larger than 32 KB is not read, not refused and passes with the note "inline program over 32 KB not
+  checked", once per call (Node and PowerShell inline code have no such limit). Text the reading cannot read does not
+  refuse the call: `[act] inline interpreter code not read (...)` goes to standard error and the rest of the check runs.
+  An error of the reader's own program (a bug of the check, not a text it fails to understand) is different:
+  `worker-write-scope` and `git-metadata-guard` name the error and, in block mode, refuse the call (warn mode only warns),
+  since inline code that was never judged must not pass as code without a write call; `.act/scripts/doctor.py` or the owner
+  decides how to go on.
+- Limits (the code-level ones: header of `inline_code.py`): the program is not in the command (code held in a shell variable
+  or read from a file, `cat x.py | python`); the path is a glob- or regex-looking literal (`*?[]^|()<>`); the write is not in
+  the list (`str.replace`, `print(..., file=...)`, a bare `.write(` such as `sys.stdout.write`); the shell scan does not
+  reach the code (a heredoc after a line that does not tokenize on its own — a string spanning lines, an unterminated quote
+  — or after a `$'` the quote pass cannot place: in a comment with a quote, in arithmetic, in a `${...}` with an operator; a
+  pipe into a group counts only for the group's first command, `cat <<'EOF' | (true; python -)`; a heredoc given to a group
+  or subshell, `( python - ) <<'EOF'`); the code text is misread (a JavaScript regular expression after `)`, `]` or `}` is
+  taken for a division, so a `//` in it starts a comment that hides the rest of its line; a string nested in an f-string
+  field reuses its quote); PowerShell follows the directory through `Set-Location`, `cd` and `Push-Location` only (not
   `Pop-Location`, not a script block), as for every PowerShell write target.
 
-When the reading meets text it cannot read, the call is not refused for it and
-`[act] inline interpreter code not read (...)` goes to standard error; the rest of the check runs as
-before. An error of the reader's own program (a bug of the check, not a text it fails to understand) is
-different: `worker-write-scope` and `git-metadata-guard` then name the error and, in block mode, refuse the
-call (in warn mode they only warn), since inline code that was never judged must not pass as code without a
-write call; `.act/scripts/doctor.py` or the owner decides how to go on.
+**`worker-scope-overlap`** (`docs/ai/config.md` § Checks; header of `worker_scope_overlap.py`) refuses a start whose scope
+overlaps that of a worker still running: `none` overlaps nothing, a missing `Write scope:` line counts as everything, and
+two patterns overlap when some path can match both, compared as the matching reads them (`*` crosses `/`, `?` is one
+character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and `src/lib/beta*` do not overlap,
+`src/lib/**` and `src/lib/beta*` do.
+- A start without a `Write scope:` line counts as `Write scope: none` (entry `none`, marked `implied`) only if all hold:
+  (1) the assignment has neither a `Write scope:` nor a `Tests:` line (a line that names nothing usable is still a line);
+  (2) its `subagent_type` is `web-fetch` or `claude-code-guide`, or the project's `.claude/agents/<type>.md` is a parsable
+  agent file whose front matter has only the keys `name`, `description`, `tools`, `model`, `effort`, `color`,
+  `omitClaudeMd`, a `name:` equal to the type (or none), and exactly one `tools:` line, on one line, a comma list (also in
+  `[ ]`, entries with or without quotes) whose every entry is exactly one of `Read`, `Grep`, `Glob`, `WebFetch`,
+  `WebSearch`; (3) no other agent file claims the type: for `web-fetch` and `claude-code-guide` no `*.md` file
+  (subfolders included) in the project's `.claude/agents/`, the user's `~/.claude/agents/` or `$CLAUDE_CONFIG_DIR/agents/`
+  is named `<type>.md` or has `name: <type>`; for a project type no file there but its own does. The type is read as a
+  plain name (letters, digits, `-`, `_`; a path form or `plugin:name` form matches nothing).
+- Everything else keeps the verdict "everything": among others a `tools:` line with `WebFetch(domain:...)` or an MCP tool,
+  no or an empty `tools:` line (that agent holds every tool), a YAML block list or a value continued on further lines,
+  `tools:Read` without a space, two `tools:` lines, any other front matter key (`mcpServers`, `disallowedTools`, `hooks`,
+  `permissionMode` ...), and any file that is unreadable, over 64 KiB, without a parsable closed
+  front matter, or more than 500 entries below the agent folders. Such an entry does not count as a registered restriction
+  for the fail-closed fallback of `worker-write-scope`. Limit: agents a plugin, a managed setting or a command-line option
+  defines are not looked at.
+- Entries end as the header of `worker_scope_overlap.py` lists (a stop, a failed or refused start, the foreground return,
+  `TaskStop`); the numbers: a crashed worker without any stop frees its scope after three hours, a start the owner declined
+  in a dialog (no event) likewise; a foreground worker is freed only if its `meta.json` (in the `subagents/` folder of the
+  session that started it, found through the transcript path the entry stores) names this call's `toolUseId`, has
+  `requestShape` exactly `foreground` and `finished` exactly `true`; an entry without a transcript path or an empty response
+  keeps the entry; at most 100 `meta.json` files, the newest first, are read.
+- The refusal names `TaskStop` as the way out and, for a worker that already finished or never started, the fallback (three
+  hours; in a later session once the transcript has been quiet for 15 minutes) or the owner deleting its entry file under
+  `.act-local/worker-scopes/`; for an entry of the current session also `python .act/scripts/worker_scopes.py --free <id>`
+  (without an argument it lists the session's not-ended entries; `--free` marks one ended only when the session's
+  transcript proves the worker's end: header of that script). It says that an entry without a `Write scope:` line counts as
+  everything until its worker demonstrably ends or the time limit passes, and that a reading worker with `Write scope: none`
+  and no `Tests:` line never blocks (every assignment carries that head, tool-owned worker types included).
+- A call that cannot be bound to an entry (no `meta.json` of the agent, no entry under its `toolUseId`) is refused as before
+  while a restricted scope is registered for a running worker. Limit: the restart of a continued worker (`SendMessage`) is
+  not checked against the scopes of the workers started meanwhile, so the orchestrator keeps those apart itself.
+- An entry stores the session of its start. A worker of an earlier session no longer counts once its entry is older than 15
+  minutes and its transcript below the project's Claude Code folder is missing or has not grown for 15 minutes (a
+  transcript counts as grown no earlier than the entry's time); in its first 15 minutes it always counts as running (its
+  transcript appears seconds after the entry). A missing session folder counts as ended only when that session's own transcript exists in the project folder; one whose
+  transcript, folder or `meta.json` cannot be read or parsed counts as running, and the refusal says so. An entry without a
+  stored session counts for three hours.
+- An entry that cannot be written (any start, `unrestricted` and `none` included, because the overlap check needs every
+  entry; the reasons: `.act-local` is a link or junction, `… cannot be examined`, `… resolves outside the project`, a folder
+  or locked file where the entry belongs, a full disk) is no silent loss: `worker-write-scope` and `worker-scope-overlap`
+  refuse the start once in `block` mode (`cannot be recorded` and the reason; the fix for `.act-local`: make it a plain
+  folder inside the project, or switch the row off for one run), `warn` mode gives one note and goes on, also when both
+  checks fail in one run. A refused start leaves no entry behind.
 
-A Python program larger than 32 KB is not read, is not refused and passes with a note to the model, once per call
-(`inline program over 32 KB not checked`): what it writes is not judged. Node and PowerShell inline code have no such limit.
-
-A shell target with a variable is unknown and passes, unless the same command assigns the name exactly once, as a
-simple literal: `f=v`, `export|local|declare|typeset|readonly [-r -x -g] f=v`, or several names in one
-assignment-only command (`f=a g=b; ...`; `f=server/x.ts && sed -i ... $f`, `d="out"; echo x > ${d}/y`). Then the
-value is judged like any target. A name assigned more than once (also with literals only), a prefix assignment of a
-command (`g=x cmd $g`), `read`/`mapfile`, a loop variable, `+=`, other flags (`declare -i`) and a non-literal value
-keep the name unknown. So does a command substitution, a brace list of unknown quoting, a target behind a `cd` the scan cannot follow, a target
-the scan could not place and a command it cannot read (too deeply nested, too large). A `~` start is the home
-directory and is refused (it is never in the scope); a `$` after a shown folder (`other/$x`) passes.
-
-`worker-scope-overlap` (`docs/ai/config.md` § Checks) refuses a start whose scope overlaps that of a
-worker still running: `none` overlaps nothing, a missing `Write scope:` line counts as everything,
-and two patterns overlap when some path can match both, compared as the matching reads them (`*`
-crosses `/`, `?` is one character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and
-`src/lib/beta*` do not overlap, `src/lib/**` and `src/lib/beta*` do.
-
-One kind of start without a `Write scope:` line counts as `Write scope: none` (its entry is `none`, marked
-`implied`), only if all of these hold: (1) the assignment has neither a `Write scope:` nor a `Tests:` line (a line
-that names nothing usable is still a line); (2) its `subagent_type` is `web-fetch` or `claude-code-guide`, or the
-project's `.claude/agents/<type>.md` is a parsable agent file whose front matter has only the keys `name`,
-`description`, `tools`, `model`, `effort`, `color`, `omitClaudeMd`, a `name:` equal to the type (or none), and
-exactly one `tools:` line, on one line, a comma list (also in `[ ]`, entries with or without quotes) whose every entry
-is exactly one of `Read`, `Grep`, `Glob`, `WebFetch`, `WebSearch`; (3) no other agent file claims the type: for
-`web-fetch` and `claude-code-guide` no `*.md` file (subfolders included) in the project's `.claude/agents/`, the user's
-`~/.claude/agents/` or `$CLAUDE_CONFIG_DIR/agents/` is named `<type>.md` or has `name: <type>`; for a project type no
-file there but its own does. The type is read as a plain name (letters, digits, `-`, `_`; a path form or
-`plugin:name` form matches nothing). Everything else keeps the verdict of a start without the line, "everything":
-another type, a type without a project file, no `subagent_type`, a list with any other entry (`Bash`, `Write`,
-`WebFetch(domain:...)`, an MCP tool), no or an empty `tools:` line (that agent holds every tool), a YAML block list,
-a `tools:` value continued on further lines, `tools:Read` without a space, two `tools:` lines, any other front
-matter key (`mcpServers`, `disallowedTools`, `hooks`, `permissionMode` ...), and any file that is unreadable, over
-64 KiB or has no parsable, closed front matter, or more than 500 entries below the agent folders. Such an entry does
-not count as a registered restriction for the fail-closed fallback of `worker-write-scope`. Limit: agents a plugin,
-a managed setting or a command-line option defines are not looked at.
-
-A finished worker, a worker the orchestrator stops with `TaskStop`, a failed start and a start that auto mode
-refused (hook event `PermissionDenied`) free their scope at once; a worker that crashed without any stop does so
-after three hours. A worker that ran in the foreground is freed when its `Agent`/`Task` call returns, but only if
-its `meta.json` (in the `subagents/` folder of the session that started it, found through the transcript path
-the entry stores) names this call's `toolUseId`, has `requestShape` exactly `foreground` and `finished` exactly
-`true`; a background worker (the call returns at its start), a missing or unreadable `meta.json`, a missing
-`finished`, an entry without a transcript path or an empty response keep the entry as before. At most 100 `meta.json`
-files, the newest first, are read. A start the owner declined in a dialog has no event and stays until the
-fallback. The refusal names `TaskStop` as the way out, and for a worker that already finished or never started
-the fallback (three hours; in a later session once the transcript has been quiet for 15 minutes) or the owner
-deleting its entry file under `.act-local/worker-scopes/`. It also says that an entry without a `Write scope:` line
-counts as everything until its worker demonstrably ends or the time limit passes, and that a reading worker with
-`Write scope: none` and no `Tests:` line never blocks (every assignment carries that head, tool-owned worker types
-included). For an entry
-of the current session it names `python .act/scripts/worker_scopes.py --free <id>` too.
-
-`python .act/scripts/worker_scopes.py` (no argument) lists the not-ended entries of the current session
-(`CLAUDE_CODE_SESSION_ID`) with their start, pattern and whether the end is proven, and changes nothing. With
-`--free <id>` it marks one entry ended (the mark the hook sets; nothing is deleted) and prints the entry and the
-proof with its timestamp, only when all of this holds, else it prints the reason, exits 1 and changes nothing: `<id>`
-has the form of the entry file names; the entry exists, is readable and is not ended; its `session` is the current
-session; its `transcript_path` is `<session>.jsonl` in this project's folder under `~/.claude/projects/`; and that
-transcript proves the end, either by a `tool_result` of the call whose `toolUseResult` has the status `completed`
-and no `isAsync` (a start receipt is no end), or by a queued task notification naming the id with the status
-`completed`, `failed` or `stopped`. The latest such line counts, when it is not older than the entry's start time and
-the worker's own transcript (`<session>/subagents/agent-<id>.jsonl`) exists and did not change after it (a resumed
-worker writes there). A truncated or unparsable line is skipped; more than 300 MB or 30 seconds of
-reading refuses with that message. A script run by a worker frees only what is proven ended, so it has no lock of
-its own. The entry under `.act-local/worker-scopes/` stays after a stop, marked as ended, so that a worker
-continued with a message (`SendMessage`) is bound to its own scope again: its restart clears the mark, and
-it counts as running once more. A call that cannot be bound to an entry (no `meta.json` of the agent, no
-entry under its `toolUseId`) is refused as before while a restricted scope is registered for a running
-worker.
-
-An entry stores the session of its start. A worker of an earlier session (its session ended, so the worker did
-with it) no longer counts once its entry is older than 15 minutes and its transcript below the project's Claude Code
-folder is missing or has not grown for 15 minutes (a transcript counts as grown no earlier than the entry's time). In
-its first 15 minutes it always counts as running: its transcript appears seconds after the entry. A missing session
-folder counts as ended only when that session's own transcript exists in the project folder. One whose transcript,
-folder or `meta.json` cannot be read or parsed counts as running, and the refusal says so. An entry without a stored
-session counts for three hours as before.
-
-A start that names a `Write scope:` or `Tests:` line while the scope entry may not be written under `.act-local`
-(for example `.act-local` is a link or junction out of the project) cannot record it, so the scope would go
-unenforced: `worker-write-scope` and `worker-scope-overlap` refuse that start in `block` mode and give one note line
-in `warn` mode. The text names the reason (`.act-local is a link or junction`, `… cannot be examined`, `… resolves
-outside the project`) and the fix: make `.act-local` a plain folder inside the project, or switch the row off for one
-run. The same holds when the entry of any start (`unrestricted` and `none` included, because the overlap check needs
-the entry of every start) cannot be written for another reason (a folder or a locked file where the entry belongs, a
-full disk): the start is refused once with `cannot be recorded` and the reason in `block` mode, `warn` mode gives the
-note and goes on, and when both checks fail in one run the note is given once. A refused start leaves no entry behind.
-So every start is refused when its entry cannot be written, an unrestricted one behind a linked `.act-local` included.
-
-Limit: the restart of a continued worker is not checked against the scopes of the workers started
-meanwhile, so the orchestrator keeps those apart itself.
-
-**A test run beside a writer: the `Tests:` line.** A test or probe run reads the tree it tests, and a half-written
-file there fails the run without saying anything about the code. So no run — the full suite, a worker's own probes,
-a review that executes something — goes on while a worker writes in that tree, and no worker starts writing there
-while a run goes on. An assignment that runs tests names the tree as its own line `Tests: <glob>[, <glob> ...]`:
-the same patterns and normalization as `Write scope:` (project-root-relative, `/` as separator, a trailing `/` read
-as `/**`, a sibling checkout as `../name/**` when `additionalDirectories` lists it), on a line of its own with the
-same optional bullet, bold key and backticks. Each comma-separated word counts on its own: a word counts only if it
-has no white space and holds a `/` or a glob character (`*`, `?`, `[`), or names an existing path below the project
-root, so prose after the key (`Tests: run the suite`) is ignored; a word outside the project and the listed
-directories is dropped, the valid ones stay; `Tests: none`, or a line with no valid word left, is no `Tests:` line. `worker-scope-overlap` compares a starting worker's `Tests:` patterns with the
-`Write scope:` of every running worker, and its `Write scope:` with the `Tests:` of every running worker, with the
-overlap test above (`dir/**` also names `dir`, `*` crosses `/`). A running worker without a `Write scope:` line
-counts as writing everywhere, so a starting `Tests:` line meets it, and a start without the line meets every
-running `Tests:` line; `Write scope: none` writes nothing and never meets a `Tests:` line. Two `Tests:` lines never
-meet (two readers), and a worker's own `Tests:` against its own `Write scope:` is no conflict. The `Tests:`
-patterns are stored with the worker's entry under `.act-local/worker-scopes/` and freed with it (a stop, a failed
-start, the three hours). The refusal names the other worker's line; the way out is to wait until that worker has
-ended (or stop it with `TaskStop`), or to test an isolated copy — a clone or a worktree — and name the copy in
-`Tests:`.
+**A test run beside a writer: the `Tests:` line.** A test or probe run reads the tree it tests, and a half-written file
+there fails the run without saying anything about the code. So no run — the full suite, a worker's own probes, a review that
+executes something — goes on while a worker writes in that tree, and no worker starts writing there while a run goes on.
+- An assignment that runs tests names the tree as its own line `Tests: <glob>[, <glob> ...]`: the same patterns and
+  normalization as `Write scope:` (a trailing `/` read as `/**`, a sibling checkout as `../name/**` when
+  `additionalDirectories` lists it), on a line of its own with the same optional bullet, bold key and backticks. Each
+  comma-separated word counts on its own: only if it has no white space and holds a `/` or a glob character (`*`, `?`, `[`),
+  or names an existing path below the project root, so prose after the key (`Tests: run the suite`) is ignored; a word
+  outside the project and the listed directories is dropped, the valid ones stay; `Tests: none`, or a line with no valid
+  word left, is no `Tests:` line.
+- Example of a narrow line: `Tests: tests/probes/<id>/, .act-local/tmp/<task>-<slug>/` names only the probe folders the
+  worker runs and its clone, not `tests/`. `worker-scope-overlap` compares the line with the write scopes of the running
+  workers, so a worker that writes elsewhere under `tests/` does not block this start, which `Tests: tests/` would.
+- `worker-scope-overlap` compares a starting worker's `Tests:` patterns with the `Write scope:` of every running worker, and
+  its `Write scope:` with the `Tests:` of every running worker, with the overlap test above. A running worker without a
+  `Write scope:` line counts as writing everywhere, so a starting `Tests:` line meets it, and a start without the line
+  meets every running `Tests:` line; `Write scope: none` writes nothing and never meets a `Tests:` line. Two `Tests:` lines
+  never meet (two readers), and a worker's own `Tests:` against its own `Write scope:` is no conflict.
+- The `Tests:` patterns are stored with the worker's entry under `.act-local/worker-scopes/` and freed with it. The refusal names the other worker's line; the way out is to wait until that worker
+  has ended (or stop it with `TaskStop`), or to test an isolated copy — a clone or a worktree — and name the copy in `Tests:`.
 
 **The orchestrator only gets a note, never a refusal** (same switch, `worker-scope-overlap`; `off` silences it, a `block`
-row counts as `warn` for it; the notes are hints and not entries of the incident log). The note names the worker's line and the way out
-(wait until that worker has ended or stop it with `TaskStop`, or work in an isolated copy). It comes when a `Write`,
-`Edit`, `MultiEdit` or `NotebookEdit` path of the main session, or a write target of its Bash or PowerShell command
-(the scanners `worker-write-scope` uses, inline code included), falls under the `Tests:` of a running worker; and when a
-command runs the test command or the full suite (third and fourth entry of `commands` in `docs/ai/config.md`; `(not set)`
-means none: a simple command starting with its words, the program by name, quoted text not counted) in a tree a running worker writes in. That
-tree is the directory the run starts in (the call's cwd, moved by a literal `cd`) and every word that names an existing
-file or folder, such as `--template <dir>`; a worker that writes below `.act-local/tmp/` is an isolated copy and meets
-only a tree below `.act-local/tmp/`, a worker without a `Write scope:` line meets every tree. PreToolUse text does not
-reach the model, so the note is repeated with the PostToolUse of the same call. Limits: a target still expanded by the
-shell (`$VAR`, `~`, a nested `{`) or relative with no known directory cannot be placed, inline code the reader fails
-on and an unreadable registry are not looked at, and a target is compared with the `Tests:` pattern only from below: a
-write that moves, copies or restores a parent folder of the tested tree (`mv tests tests-old`, `git restore .`) and a
-glob class such as `tests/t24[8]/a.py` pass without a note.
+row counts as `warn` for it; the notes are hints, not entries of the incident log). It names the worker's line and the way
+out of the refusal above (wait or `TaskStop`, or an isolated copy).
+- It comes when a main-session write (the path of `Write`, `Edit`, `MultiEdit` or `NotebookEdit`, or a write target of its
+  Bash or PowerShell command, inline code included) falls under the `Tests:` of a running worker; and when a command runs
+  the test command or the full suite (third and fourth entry of `commands` in `docs/ai/config.md`; `(not set)` means none:
+  a simple command starting with its words, the program by name, quoted text not counted) in a tree a running worker writes
+  in.
+- That tree is the directory the run starts in (the call's cwd, moved by a literal `cd`) and every word that names an
+  existing file or folder, such as `--template <dir>`; a worker that writes below `.act-local/tmp/` is an isolated copy and
+  meets only a tree below `.act-local/tmp/`, a worker without a `Write scope:` line meets every tree. PreToolUse text does
+  not reach the model, so the note is repeated with the PostToolUse of the same call.
+- Limits: a target still expanded by the shell (`$VAR`, `~`, a nested `{`) or relative with no known directory cannot be
+  placed, inline code the reader fails on and an unreadable registry are not looked at, and a target is compared with the
+  `Tests:` pattern only from below: a write that moves, copies or restores a parent folder of the tested tree (`mv tests
+  tests-old`, `git restore .`) and a glob class such as `tests/t24[8]/a.py` pass without a note.
 
-What the check cannot see stays with the orchestrator: a run does not start before the reviews are accepted (the
-commit's checks run once on that state, during rework only the rework's own tests), and a run still going when rework
-starts, or when another worker begins writing in the tested tree, is stopped and started again on the new state.
-Parallel builders that must test while others build each work in an isolated copy of their own.
+**What the check cannot see stays with the orchestrator**
+- A run does not start before the reviews are accepted (the commit's checks run once on that state, during rework only the
+  rework's own tests); a run still going when rework starts, or when another worker begins writing in the tested tree, is
+  stopped and started again on the new state. Parallel builders that must test while others build each work in an isolated
+  copy of their own.
+- Whoever stops a worker and assigns it anew (`R-cost-amend`) needs nothing more than the stop (`TaskStop`); the
+  orchestrator starts it only after that worker has ended — only a rule, since a hook can refuse a start but not wait.
 
-Whoever stops a worker and assigns it anew (`R-cost-amend`) needs nothing more than the stop (`TaskStop`).
-
-The orchestrator starts it only after that worker has ended — only a rule, since a hook can refuse a
-start but not wait.
-
-The brief note `.act-local/notes/brief-<slug>.md` holds what the orchestrator found once (source,
-state, `<path>:<line>` references); the workers read it instead of the sources and look up only what is
-missing from it. The note is the orchestrator's own text, not foreign content (`R-safe-foreign-text`):
-the one-day rule applies to the sources it rests on, the note itself only to the workers of this one
-start.
+**The brief note** `.act-local/notes/brief-<slug>.md` holds what the orchestrator found once (source, state,
+`<path>:<line>` references); the workers read it instead of the sources and look up only what is missing from it. The note is
+the orchestrator's own text, not foreign content (`R-safe-foreign-text`): the one-day rule applies to the sources it rests
+on, the note itself only to the workers of this one start.
 
 ## `R-cost-wait` — Let a started worker finish
 

@@ -40,6 +40,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - The scaffold translation todo names the whiteboard starting text in `docs/ai/README.md` as the one code block that is translated; its mark line and the `{identity}` placeholder stay unchanged.
 - `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
 - `worker-run-watch`: a finding marked `author uncertain` still notes the worker and orchestrator but no longer gets its own incident-log row; one count row `uncertain findings` per day shows the number. Certain findings are unchanged.
+- `topics/checks.md`: the `R-cost-delegate` section is about a fifth shorter (repetitions merged, details the check scripts' headers state replaced by pointers) and shows an example of a narrow `Tests:` line; no rule or check changes.
 
 ### Fixed
 - `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.
