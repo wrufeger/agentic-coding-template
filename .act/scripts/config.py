@@ -554,11 +554,11 @@ def revert_package_checks(text: str, package_id: str) -> str:
 # The rows are read like every other row (actlib.read_config), shown here as settings of the package and never
 # checked against actlib.CONFIG_SCHEMA. A block is inserted with one blank line in front of it and dropped with that
 # blank line, so a package that is added and taken out again leaves the file as it was.
-# The section is found by its mark `<!-- act:packages -->` (the line after its heading in the scaffold, so a translated
+# The section is found by its mark `<!-- act:section-packages -->` (the line after its heading in the scaffold, so a translated
 # heading is found too), and for a file without the mark by the English heading `## Packages`. A heading or mark in a
 # fenced code block never counts.
 PACKAGES_SECTION_RE = re.compile(r"^##\s+Packages\s*$")
-PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:packages\s*-->$")
+PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:section-packages\s*-->$")
 
 
 class PackageSettingError(ValueError):
@@ -614,7 +614,7 @@ def package_settings(text: str, package_id: str) -> dict[str, str]:
 
 
 def _packages_heading(lines: list[str], fenced: set[int]) -> Optional[int]:
-    """The index of the line where § Packages starts: the heading line above the first mark `<!-- act:packages -->`
+    """The index of the line where § Packages starts: the heading line above the first mark `<!-- act:section-packages -->`
     outside a code block (the mark's own line when no heading stands above it), else the first English heading
     `## Packages` outside a code block; None when the file has neither."""
     for index, line in enumerate(lines):

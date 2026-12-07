@@ -7,13 +7,13 @@
 #          bytes, so encoding, BOM and the file's line ending, LF or CRLF, stay as they were):
 #            - The section is there, or the file does not exist: nothing to do, and the description says so. The
 #              file is not touched. The section is found the way `config.py` finds it: by its mark
-#              `<!-- act:packages -->` (so a translated heading is found too), and in a file without the mark by the
+#              `<!-- act:section-packages -->` (so a translated heading is found too), and in a file without the mark by the
 #              English heading `## Packages` (spaces around allowed). A mark or heading inside a code fence never
 #              counts.
 #            - Else the section of the skeleton (heading, its mark, table with `packages-unverified`,
 #              `packages-sources` and `packages-update` and their defaults, the three paragraphs that explain them)
 #              is inserted, a literal copy below, directly before the heading of the Archive section when the file has
-#              one outside a code fence (that is its place in the skeleton; found by the mark `<!-- act:archive -->`,
+#              one outside a code fence (that is its place in the skeleton; found by the mark `<!-- act:section-archive -->`,
 #              and in a file without it by the English heading `## Archive`), else at the end of the file. Where text
 #              stands directly before the inserted heading, one blank line is added; blank lines already there stay.
 #              Its lines end like the file's own (the first line ending found; LF in a file without any).
@@ -52,16 +52,16 @@ CONFIG = "docs/ai/config.md"
 BOM = b"\xef\xbb\xbf"
 # The same tests as config.py (PACKAGES_MARK_RE, PACKAGES_SECTION_RE), applied to a stripped line: the mark first, the
 # English heading as the fallback for a file without the mark.
-_PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:packages\s*-->$")
+_PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:section-packages\s*-->$")
 _PACKAGES_RE = re.compile(r"^##\s+Packages\s*$")
-_ARCHIVE_MARK_RE = re.compile(r"^<!--\s*act:archive\s*-->$")
+_ARCHIVE_MARK_RE = re.compile(r"^<!--\s*act:section-archive\s*-->$")
 _ARCHIVE_RE = re.compile(r"^##\s+Archive\s*$")
 _LINE_RE = re.compile(rb"[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+")
 _FENCE_RE = re.compile(rb"[ \t]*(`{3,}|~{3,})")
 
 # The skeleton's section, with LF; a blank line follows it so that the next heading stands apart.
 SECTION = r"""## Packages
-<!-- act:packages -->
+<!-- act:section-packages -->
 
 | Key | Value |
 | :--- | :--- |
