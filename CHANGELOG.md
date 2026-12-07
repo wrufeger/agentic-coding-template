@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `act-doctor --inbox` asks when a role gets the same rework reason 3 times in 7 days, or when auto mode blocks calls 3 times in 7 days (counted silently, numbers only); options: check, rule, nothing / allow, change procedure, nothing.
 - `act-doctor` check `entry-waits-done`: an open task or backlog item whose Open section (`## Open` or `## Offen`, after the last `---`) names an entry that is archived or `status: done`; ids in the history are not read. A note only.
 - `act-doctor` check `decision-no-question`: a task, or with `inbox-decisions: immediate` a backlog item, with `decision: open` whose Open section names no open inbox question (`Q<n>` with `status: open`). A note only.
 - `act-update` files one todo with the scaffold diff for each docs scaffold file the template changed whose project copy lost its `<!-- act:default -->` mark (a translation) or carries it but was changed.

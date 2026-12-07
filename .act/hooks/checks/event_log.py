@@ -27,6 +27,10 @@
 #          tool_input.prompt; every worker call carries agent_id/agent_type, the orchestrator's
 #          own calls carry neither.
 #
+#          PermissionDenied (auto mode blocked a call): counted per day, role and tool name in usage.json
+#          (usage.record_denial) before the logging switch is read, so the count exists with logging off; the
+#          log line itself needs logging on. A refusal the human gives at a permission prompt sends no event.
+#
 #          PreToolUse denial: dispatch.py now runs its PreToolUse observers
 #          *after* the checks (see dispatch.py's own header and
 #          dispatch._run_pre_tool_use_observers), so this module is the only observer still called
@@ -152,7 +156,30 @@ def _resolve_label(cfg: dict, payload: dict, session_id, agent_id, now: float) -
     return _clean_agent_type(payload) or "subagent"
 
 
+def _count_denial(payload: dict) -> None:
+    """Count one auto-mode block per day, role and tool name in usage.json, whatever the logging setting (the
+    tool name only, never its input or the reason text). Role: the worker's agent type, `worker` when it has
+    none, `main` without an agent_id. Never raises and never changes what the hook prints or its exit code."""
+    try:
+        import incidents
+        if incidents.is_off():
+            return  # the switch of the test suites: the project's own counters stay clean
+        import actlib
+        import usage
+        tool = payload.get("tool_name")
+        role = "main"
+        if payload.get("agent_id"):
+            agent_type = payload.get("agent_type")
+            role = agent_type if isinstance(agent_type, str) and agent_type else "worker"
+        if isinstance(tool, str) and tool:
+            usage.record_denial(actlib.repo_root(), role, tool)
+    except Exception:  # noqa: BLE001 -- counting must never change the hook's output
+        pass
+
+
 def observe(event: str, payload: dict) -> None:
+    if event == "PermissionDenied":
+        _count_denial(payload)
     cfg = log.load_config()
     if not cfg["enabled"]:
         return

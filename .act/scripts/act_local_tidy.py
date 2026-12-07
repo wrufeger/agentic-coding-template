@@ -110,6 +110,7 @@ KNOWN_ENTRIES: tuple[str, ...] = (
     "tier-proposals.json",                                     # doctor.py
     "config-scaffold.json",                                    # doctor.py: scaffold state whose missing settings were filed
     "refusal-proposals.json",   # doctor.py: the day a question about a refusing check was last filed
+    "rework-proposals.json", "denial-proposals.json",   # doctor.py: the day the rework-reason / auto-mode question was last filed
     "outside-root-note.json",   # hooks/checks/session.py
     "session-start.txt",        # hooks/checks/session.py: the whole session-start output
     "log-state.json", "log-state.lock", "entries.lock",        # log.py, entries.py

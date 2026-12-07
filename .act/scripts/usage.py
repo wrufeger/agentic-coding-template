@@ -64,6 +64,7 @@
 #                               "outcomes": {"<tier-or-''>": {"accepted": n, "reworked": n,
 #                                                              "escalated": n}},
 #                               "reasons": {"<tier-or-''>": {"assignment"|"edge-case"|"worker"|"decision": n}},
+#                               "reason_days": {"YYYY-MM-DD": {"assignment"|"edge-case"|"worker"|"decision": n}},
 #                               "recent": {"<tier-or-''>": ["accepted"|"reworked"|"escalated", ...]}}},
 #                               (recent: the last 30 outcomes per tier, oldest first, written by --outcome;
 #                                a file without it keeps working; it leaves out the outcomes the orchestrator
@@ -74,6 +75,7 @@
 #    "commands":   {"<command>":   {"count": n, "first_used": ..., "last_used": ...}},
 #    "scripts":    {"<script>":    {"count": n, "first_used": ..., "last_used": ...}},
 #    "checklists": {"<checklist>": {"count": n, "first_used": ..., "last_used": ...}},
+#    "denials":    {"YYYY-MM-DD": {"<role>|main|worker": {"<tool name>": n}}},
 #    "checks":     {"<check>":     {"count": n, "first_used": ..., "last_used": ...,
 #                                    "kinds": {"<kind>": n, ...},
 #                                    "refusals": {"YYYY-MM-DD": {"<role>|main": n}},
@@ -81,6 +83,10 @@
 #   (refusals: how often the check refused a call, per day and role; classes: the same refusals per day and class
 #    word the check named, e.g. `outside-scope`; written by record_refusal(), days older
 #    than 30 are dropped. Such an entry carries no count: a refusal is not a use of the check.)
+#   (denials: how often auto mode blocked a call (the PermissionDenied hook event), per day, role and tool name,
+#    whatever the logging setting; written by record_denial(), days older than 30 are dropped. Never a tool input
+#    or a reason text. roles.<role>.reason_days.<day>.<reason>: the same reasons as `reasons`, per day, for the
+#    reworked or escalated outcomes given with one; written by --outcome, pruned like the refusals.)
 #   An empty string key ("" under "tiers"/"models") means "no Tier: line found in the prompt" /
 #   "tool_input.model was absent" — kept distinct from an actual value, on purpose, so a tip or a
 #   report can tell "workers of this role never carry a tier" from "they always run 'light'".
@@ -107,6 +113,10 @@
 #   identifiers only (the check's module name, the worker's role name or `main`, a class word the check named), never
 #   a command or a path. `doctor.py
 #   --inbox` reads refusal_counts() to ask when one check refused workers often. Best-effort like record().
+#
+# record_denial(root, role, tool) -- the count of one auto-mode block (PermissionDenied), called by checks/event_log.py;
+#   `doctor.py --inbox` reads denial_counts() (and rework_reason_counts() for the reasons per day) to ask when the same
+#   kind keeps coming. Best-effort like record(); a link guard and the event files apply as for every write here.
 #
 # Concurrency: recording (record_event()/record()) never opens usage.json — see .act/hooks/checks/
 # usage.py's header for why (many dispatch.py processes can run at once; a shared JSON file
@@ -159,6 +169,7 @@ _CATEGORIES = ("roles", "skills", "commands", "scripts", "checklists", "checks")
 _OUTCOME_VALUES = ("accepted", "reworked", "escalated")
 _REASON_VALUES = ("assignment", "edge-case", "worker", "decision")  # why work was reworked or escalated
 _REASONS_NOT_RECENT = ("assignment", "edge-case", "decision")  # the orchestrator's reasons: not in `recent`
+_DENIAL_EVENT_CAT = "denial"  # event-file category of one auto-mode block (not a store category)
 _RUN_EVENT_CAT = "run"  # event-file category of one measured worker run (not a store category)
 _RUNS_KEPT = 50  # newest measured runs kept per role and tier in usage.json
 _MEASURED_ROLE_SKIP = ("fork",)  # not a role choice, see checks/usage.py
@@ -188,7 +199,7 @@ def _store_path(root: Path) -> Path:
 
 
 def _empty_store() -> dict:
-    return {"version": 1, **{cat: {} for cat in _CATEGORIES}}
+    return {"version": 1, **{cat: {} for cat in _CATEGORIES}, "denials": {}}
 
 
 def _lock_path(root: Path) -> Path:
@@ -264,6 +275,23 @@ def record_refusal(root: Path, check: str, role: str, refusal_class: str = "") -
                 word = ""
             _write_event(root, "checks", check, kind="refusal", role=role, cls=word)
     except Exception:  # noqa: BLE001 -- bookkeeping must never reach a check's verdict
+        pass
+
+
+def record_denial(root: Path, role: str, tool: str) -> None:
+    """Count one auto-mode block (PermissionDenied) of `tool` for `role` (a worker's role name, `worker` when it has
+    none, or `main`) on today's date: identifiers only, never a tool input or a reason text. Never raises."""
+    try:
+        role = role.rsplit(":", 1)[-1]
+        if not _ROLE_WORD_RE.match(role) or not isinstance(tool, str) or not _TOOL_WORD_RE.match(tool):
+            return
+        events_dir = _events_dir(root)
+        if _linked(root):
+            return
+        events_dir.mkdir(parents=True, exist_ok=True)
+        _write_entry(events_dir, {"cat": _DENIAL_EVENT_CAT, "key": tool, "role": role,
+                                  "date": date.today().isoformat()})
+    except Exception:  # noqa: BLE001 -- bookkeeping must never reach a hook's output
         pass
 
 
@@ -486,7 +514,7 @@ def _read_store(root: Path) -> dict:
     except (OSError, json.JSONDecodeError):
         return store
     if isinstance(data, dict):
-        for cat in _CATEGORIES:
+        for cat in _CATEGORIES + ("denials",):
             value = data.get(cat)
             if isinstance(value, dict):
                 store[cat] = value
@@ -496,13 +524,26 @@ def _read_store(root: Path) -> dict:
 
 # Fields of a store entry that hold a mapping, and the type their values must have.
 _ENTRY_MAPS = {"tiers": int, "models": int, "kinds": int, "runs": list, "outcomes": dict, "recent": list,
-               "refusals": dict, "classes": dict, "reasons": dict}
+               "refusals": dict, "classes": dict, "reasons": dict, "reason_days": dict}
 _REFUSAL_DAYS_KEPT = 30  # days of refusal counts kept per check
+_TOOL_WORD_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_.:-]{0,80}\Z")  # a tool name as the count's key: a plain word, never text
 _CLASS_WORD_RE = re.compile(r"\A[a-z][a-z-]{0,30}\Z")  # a refusal class as the count's key: a plain lowercase word
 _ROLE_WORD_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_-]{0,40}\Z")  # a role name as the count's key: a plain word, never text
 # How many of the latest outcomes per role/tier are kept in order (roles.<name>.recent); the tier
 # proposal in doctor.py looks at exactly this window.
 _RECENT_KEEP = 30
+
+
+def _past_day(day: object) -> bool:
+    """True for an ISO date (YYYY-MM-DD) that is not after today."""
+    try:
+        return isinstance(day, str) and len(day) == 10 and date.fromisoformat(day) <= date.today()
+    except ValueError:
+        return False
+
+
+def _count_ok(number: object) -> bool:
+    return isinstance(number, int) and not isinstance(number, bool) and number >= 1
 
 
 def _sanitize_store(store: dict, path: Path) -> None:
@@ -559,6 +600,22 @@ def _sanitize_store(store: dict, path: Path) -> None:
                                 problems.append(f"{cat}.{name}.{field}.{tier_key or '?'}.{kind} is "
                                                 f"{number!r}, not a number")
                                 del counts[kind]
+                elif field == "reason_days":
+                    # Per day a mapping reason word -> count of at least 1; a day that is no date or lies in the
+                    # future, a word that is no reason or a count of another shape is dropped.
+                    for day in list(value):
+                        words = value[day]
+                        if not _past_day(day):
+                            problems.append(f"{cat}.{name}.{field}.{day} is not a day up to today")
+                            del value[day]
+                            continue
+                        for word in list(words):
+                            if word not in _REASON_VALUES or not _count_ok(words[word]):
+                                problems.append(f"{cat}.{name}.{field}.{day}.{word} is {words[word]!r}, not a count "
+                                                "of a reason word")
+                                del words[word]
+                        if not words:
+                            del value[day]
                 elif field == "classes":
                     # Per day a mapping class word -> count; a word or count of another shape is dropped.
                     for day in list(value):
@@ -585,6 +642,27 @@ def _sanitize_store(store: dict, path: Path) -> None:
                             problems.append(f"{cat}.{name}.{field}.{tier_key or '?'} holds "
                                             f"{len(items) - len(kept)} item(s) that are not an outcome")
                         items[:] = kept[-_RECENT_KEEP:]
+    denials = store.get("denials", {})
+    for day in list(denials):
+        roles = denials[day]
+        if not _past_day(day) or not isinstance(roles, dict):
+            problems.append(f"denials.{day} is not a day up to today with an object of roles")
+            del denials[day]
+            continue
+        for role in list(roles):
+            tools = roles[role]
+            if not _ROLE_WORD_RE.match(role) or not isinstance(tools, dict):
+                problems.append(f"denials.{day}.{role} is not a role word with an object of tools")
+                del roles[role]
+                continue
+            for tool in list(tools):
+                if not _TOOL_WORD_RE.match(tool) or not _count_ok(tools[tool]):
+                    problems.append(f"denials.{day}.{role}.{tool[:40]} is not a count of a tool name")
+                    del tools[tool]
+            if not tools:
+                del roles[role]
+        if not roles:
+            del denials[day]
     for problem in problems:
         print(f"usage: ignoring {problem} in {path}", file=sys.stderr)
 
@@ -670,10 +748,24 @@ def _fold_refusal(store: dict, check: str, event: dict) -> None:
 
 
 def _prune_refusals(store: dict) -> bool:
-    """Drop the refusal counts of every check older than _REFUSAL_DAYS_KEPT days (an entry left without any
-    other data goes too). True when something was dropped."""
+    """Drop the refusal counts of every check, the per-day reason counts of every role and the auto-mode denials
+    older than _REFUSAL_DAYS_KEPT days (an entry left without any other data goes too). True when something was
+    dropped."""
     cutoff = (date.today() - timedelta(days=_REFUSAL_DAYS_KEPT)).isoformat()
     dropped = False
+    for role_entry in (store.get("roles") or {}).values():
+        reason_days = role_entry.get("reason_days") if isinstance(role_entry, dict) else None
+        if isinstance(reason_days, dict):
+            for old in [name for name in reason_days if name < cutoff]:
+                del reason_days[old]
+                dropped = True
+            if not reason_days:
+                del role_entry["reason_days"]
+    denials = store.get("denials")
+    if isinstance(denials, dict):
+        for old in [name for name in denials if name < cutoff]:
+            del denials[old]
+            dropped = True
     for check in list(store["checks"]):
         entry = store["checks"][check]
         if isinstance(entry, dict) and isinstance(entry.get("classes"), dict):
@@ -710,6 +802,36 @@ def refusal_counts(root: Path, days: int = 7) -> dict[str, dict[str, int]]:
     return found
 
 
+def rework_reason_counts(root: Path, days: int = 7) -> dict[str, dict[str, int]]:
+    """role -> {reason word: times} over the last `days` days (today included), from roles.<role>.reason_days with
+    the pending events folded in. Only roles with at least one reason in the window appear."""
+    store = consolidate(root)
+    first = (date.today() - timedelta(days=max(0, days - 1))).isoformat()
+    found: dict[str, dict[str, int]] = {}
+    for role, entry in (store.get("roles") or {}).items():
+        for day, words in ((entry.get("reason_days") if isinstance(entry, dict) else None) or {}).items():
+            if day >= first and isinstance(words, dict):
+                for word, number in words.items():
+                    if isinstance(number, int) and not isinstance(number, bool):
+                        found.setdefault(role, {})[word] = found.setdefault(role, {}).get(word, 0) + number
+    return found
+
+
+def denial_counts(root: Path, days: int = 7) -> dict[str, dict[str, int]]:
+    """role -> {tool name: auto-mode blocks} over the last `days` days (today included), from the store with the
+    pending events folded in. Only roles with at least one block in the window appear."""
+    store = consolidate(root)
+    first = (date.today() - timedelta(days=max(0, days - 1))).isoformat()
+    found: dict[str, dict[str, int]] = {}
+    for day, roles in (store.get("denials") or {}).items():
+        if day >= first and isinstance(roles, dict):
+            for role, tools in roles.items():
+                for tool, number in (tools.items() if isinstance(tools, dict) else []):
+                    if isinstance(number, int) and not isinstance(number, bool):
+                        found.setdefault(role, {})[tool] = found.setdefault(role, {}).get(tool, 0) + number
+    return found
+
+
 def refusal_classes(root: Path, days: int = 7) -> dict[str, dict[str, int]]:
     """check -> {class word: refusals} over the last `days` days (today included), from the store with the pending
     events folded in. Only checks with at least one classed refusal in the window appear."""
@@ -731,6 +853,13 @@ def _fold_event(store: dict, event: dict) -> None:
     if cat == "checks" and event.get("kind") == "refusal":
         if isinstance(key, str) and key:
             _fold_refusal(store, key, event)
+        return
+    if cat == _DENIAL_EVENT_CAT:
+        role, day = event.get("role"), event.get("date")
+        if (isinstance(key, str) and _TOOL_WORD_RE.match(key) and isinstance(role, str)
+                and _ROLE_WORD_RE.match(role) and isinstance(day, str) and day):
+            counts = store.setdefault("denials", {}).setdefault(day, {}).setdefault(role, {})
+            counts[key] = counts.get(key, 0) + 1
         return
     if cat == _RUN_EVENT_CAT:
         if isinstance(key, str) and key:
@@ -981,6 +1110,8 @@ def cmd_outcome(root: Path, role: str, tier: str, outcome: str, reason: Optional
         if reason is not None:
             reasons = bucket.setdefault("reasons", {}).setdefault(tier or "", {})
             reasons[reason] = reasons.get(reason, 0) + 1
+            per_day = bucket.setdefault("reason_days", {}).setdefault(date.today().isoformat(), {})
+            per_day[reason] = per_day.get(reason, 0) + 1
         recent = bucket.setdefault("recent", {}).setdefault(tier or "", [])
         if reason not in _REASONS_NOT_RECENT:
             recent.append(outcome)

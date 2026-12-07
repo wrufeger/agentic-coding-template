@@ -192,6 +192,12 @@
 #                                                     # 7 days (usage.py counts every refusal silently;
 #                                                     # the proposal tells the worker beforehand what the
 #                                                     # check does not allow, it never loosens the check)
+#                                                     # and one question each for a role given the same
+#                                                     # rework reason (edge-case, assignment, decision) at
+#                                                     # least 3 times in 7 days (slug rework-reasons,
+#                                                     # memory .act-local/rework-proposals.json) and for
+#                                                     # auto-mode blocks, at least 3 in 7 days (slug
+#                                                     # auto-mode-denials, .act-local/denial-proposals.json)
 #   python .act/scripts/doctor.py --accept ID [...]  # record ID's current template text as the
 #                                                     # accepted baseline (clears finding 4 for it);
 #                                                     # ID may be skill:<name> for a local skill override
@@ -3582,6 +3588,176 @@ def file_refusal_questions(root: Path) -> list[Path]:
     return written
 
 
+# --- Repeated rework reasons and auto-mode blocks ---------------------------------------------------
+# Two more questions of the same kind as the refusal question, both from numbers usage.py keeps (only role names,
+# reason words and tool names, never a command, path or content). Rework: a role given the same reason edge-case,
+# assignment or decision (never the reason `worker`, which feeds the tier proposal) at least _REFUSAL_THRESHOLD
+# times in _REFUSAL_WINDOW_DAYS days. Auto mode: at least _REFUSAL_THRESHOLD blocks (the PermissionDenied event) in the
+# window. Each kind: one question bundling every pair over the threshold, none while one is open, none within
+# _REFUSAL_WINDOW_DAYS days of the last one (memory file under .act-local/).
+_REWORK_REASONS = ("edge-case", "assignment", "decision")
+_REWORK_SLUG = "rework-reasons"
+_REWORK_MEMORY_FILE = Path(".act-local") / "rework-proposals.json"
+_DENIAL_SLUG = "auto-mode-denials"
+_DENIAL_MEMORY_FILE = Path(".act-local") / "denial-proposals.json"
+
+
+def _count_question_due(root: Path, slug: str, memory_file: Path) -> bool:
+    """False while a question with `slug` is open or one was filed within _REFUSAL_WINDOW_DAYS days."""
+    inbox = root / actlib.INBOX_DIR
+    for path in inbox.glob(f"*-{slug}.md") if inbox.is_dir() else []:
+        try:
+            if re.search(r"^status:\s*open\b", path.read_text(encoding="utf-8"), re.MULTILINE):
+                return False
+        except (OSError, UnicodeDecodeError):
+            continue
+    try:
+        data = json.loads((root / memory_file).read_text(encoding="utf-8"))
+        filed = date.fromisoformat(str(data.get("filed", ""))) if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        filed = None
+    return filed is None or filed.toordinal() <= date.today().toordinal() - _REFUSAL_WINDOW_DAYS
+
+
+def _note_count_question(root: Path, memory_file: Path) -> None:
+    try:
+        (root / memory_file).parent.mkdir(parents=True, exist_ok=True)
+        actlib.write_text_atomic(root / memory_file,
+                                 json.dumps({"filed": date.today().isoformat()}, indent=2) + "\n")
+    except OSError:
+        print(f"doctor.py: could not write {memory_file.as_posix()}", file=sys.stderr)
+
+
+def _rework_pairs(root: Path) -> dict[str, dict[str, int]]:
+    """role -> {reason: times} for every pair of reason (edge-case, assignment, decision) that reached the threshold."""
+    try:
+        import usage
+        counts = usage.rework_reason_counts(root, _REFUSAL_WINDOW_DAYS)
+    except Exception:  # noqa: BLE001 -- no counts, no question
+        return {}
+    found: dict[str, dict[str, int]] = {}
+    for role, words in sorted(counts.items()):
+        over = {word: number for word, number in words.items()
+                if word in _REWORK_REASONS and number >= _REFUSAL_THRESHOLD}
+        if over:
+            found[role] = over
+    return found
+
+
+def _denial_counts(root: Path) -> dict[str, dict[str, int]]:
+    """role -> {tool name: blocks} when the blocks of the window reach the threshold, else empty."""
+    try:
+        import usage
+        counts = usage.denial_counts(root, _REFUSAL_WINDOW_DAYS)
+    except Exception:  # noqa: BLE001 -- no counts, no question
+        return {}
+    total = sum(number for tools in counts.values() for number in tools.values())
+    return counts if total >= _REFUSAL_THRESHOLD else {}
+
+
+def _split_text(counts: dict[str, dict[str, int]]) -> str:
+    return "; ".join(
+        f"`{role}`: " + ", ".join(f"`{word}` {number}" for word, number in
+                                  sorted(words.items(), key=lambda item: (-item[1], item[0])))
+        for role, words in sorted(counts.items()))
+
+
+def rework_question_text(pairs: dict[str, dict[str, int]], language: str) -> tuple[str, str]:
+    """(title, body) of the question for roles whose work was reworked or escalated for the same reason again and
+    again. Only numbers, role names and reason words; options: a check first, a rule, nothing."""
+    def loc(en: str, de: str) -> str:
+        return actlib.localized(language, en, de)
+
+    total = sum(number for words in pairs.values() for number in words.values())
+    split = _split_text(pairs)
+    title = loc(f"The same reason for rework {total} times in {_REFUSAL_WINDOW_DAYS} days: make it a check or a rule?",
+                f"Nacharbeit aus demselben Grund {total}-mal in {_REFUSAL_WINDOW_DAYS} Tagen: Prüfung oder Regel daraus machen?")
+    hint = loc(f"Within the last {_REFUSAL_WINDOW_DAYS} days work was reworked or escalated for the same reason at "
+               f"least {_REFUSAL_THRESHOLD} times by role and reason: {split}. Only the counts are kept, no content. "
+               "A fault that comes back is better stopped by the mechanism than by remembering it.",
+               f"In den letzten {_REFUSAL_WINDOW_DAYS} Tagen wurde Arbeit mindestens {_REFUSAL_THRESHOLD}-mal aus "
+               f"demselben Grund nachgearbeitet oder eskaliert, je Rolle und Grund: {split}. Gezählt wird nur, "
+               "nie ein Inhalt. Ein Fehler, der wiederkehrt, wird besser von der Mechanik gestoppt als durch Erinnern.")
+    lines = [
+        hint, "",
+        "- **a)** " + loc("(Recommended) Turn the recurring fault into a check first: it stops the fault mechanically "
+                          "before the work is handed back. Effort: one check, an assignment.",
+                          "(Empfehlung) Den wiederkehrenden Fehler zuerst zu einer Prüfung machen: sie hält den Fehler "
+                          "mechanisch auf, bevor die Arbeit zurückgegeben wird. Aufwand: eine Prüfung, ein Auftrag."),
+        "",
+        "- **b)** " + loc("Turn it into a rule: a sentence in the rules or the assignment header that names the fault "
+                          "beforehand. Effort: one sentence, a few minutes.",
+                          "Zu einer Regel machen: ein Satz in den Regeln oder im Auftragskopf, der den Fehler vorher "
+                          "nennt. Aufwand: ein Satz, ein paar Minuten."),
+        "",
+        "- **c)** " + loc(f"Do nothing. A new question of this kind comes at the earliest {_REFUSAL_WINDOW_DAYS} days after "
+                          "this one, if the reasons keep coming. Effort: none.",
+                          f"Nichts tun. Eine neue Frage dieser Art kommt frühestens {_REFUSAL_WINDOW_DAYS} Tage nach "
+                          "dieser, wenn die Gründe wiederkehren. Aufwand: keiner."),
+        "",
+    ]
+    return title, "\n".join(lines) + "\n"
+
+
+def denial_question_text(counts: dict[str, dict[str, int]], language: str) -> tuple[str, str]:
+    """(title, body) of the question for auto-mode blocks that keep coming. Only numbers, role names and tool names;
+    the human decides which kind to allow, nothing is changed by the question itself."""
+    def loc(en: str, de: str) -> str:
+        return actlib.localized(language, en, de)
+
+    total = sum(number for tools in counts.values() for number in tools.values())
+    split = _split_text(counts)
+    title = loc(f"Auto mode blocked calls {total} times in {_REFUSAL_WINDOW_DAYS} days: allow one of the counted kinds?",
+                f"Der Auto-Modus hat Aufrufe in {_REFUSAL_WINDOW_DAYS} Tagen {total}-mal gesperrt: eine der gezählten Arten erlauben?")
+    hint = loc(f"Auto mode blocked calls {total} times in the last {_REFUSAL_WINDOW_DAYS} days, by role and tool: "
+               f"{split}. Only the counts are kept, no input and no reason text.",
+               f"Der Auto-Modus hat in den letzten {_REFUSAL_WINDOW_DAYS} Tagen {total}-mal Aufrufe gesperrt, je Rolle "
+               f"und Werkzeug: {split}. Gezählt wird nur, nie eine Eingabe oder ein Begründungstext.")
+    lines = [
+        hint, "",
+        "- **a)** " + loc("(Recommended) Allow one of the counted kinds in the permission settings; the human decides "
+                          "which, nothing is allowed by this question. Effort: one setting, a few minutes.",
+                          "(Empfehlung) Eine der gezählten Arten in den Berechtigungs-Einstellungen erlauben; der "
+                          "Mensch entscheidet, welche, diese Frage erlaubt nichts. Aufwand: eine Einstellung, ein paar Minuten."),
+        "",
+        "- **b)** " + loc("Change the procedure that triggers the block, so the call is no longer needed or goes "
+                          "another allowed way. Effort: depends on the procedure, an assignment.",
+                          "Den Ablauf ändern, der die Sperre auslöst, damit der Aufruf nicht mehr nötig ist oder "
+                          "einen erlaubten Weg geht. Aufwand: je nach Ablauf, ein Auftrag."),
+        "",
+        "- **c)** " + loc(f"Do nothing. A new question of this kind comes at the earliest {_REFUSAL_WINDOW_DAYS} days after "
+                          "this one, if the blocks keep coming. Effort: none.",
+                          f"Nichts tun. Eine neue Frage dieser Art kommt frühestens {_REFUSAL_WINDOW_DAYS} Tage nach "
+                          "dieser, wenn die Sperren weiter kommen. Aufwand: keiner."),
+        "",
+    ]
+    return title, "\n".join(lines) + "\n"
+
+
+def file_count_questions(root: Path) -> list[Path]:
+    """Write the rework-reason question and the auto-mode question when due (see above). Best effort: a question
+    that cannot be written is skipped with a warning and returns with the next run."""
+    language = actlib.docs_language(root)
+    written: list[Path] = []
+    kinds = ((_REWORK_SLUG, _REWORK_MEMORY_FILE, _rework_pairs, rework_question_text),
+             (_DENIAL_SLUG, _DENIAL_MEMORY_FILE, _denial_counts, denial_question_text))
+    for slug, memory_file, counts_of, text_of in kinds:
+        if not _count_question_due(root, slug, memory_file):
+            continue
+        counts = counts_of(root)
+        if not counts:
+            continue
+        title, body = text_of(counts, language)
+        try:
+            path, _ = entries.create_entry(root, "question", title, body=body, answer_block=True, slug=slug)
+        except (OSError, ValueError) as exc:
+            print(f"doctor.py: question {slug!r} not filed: {exc}", file=sys.stderr)
+            continue
+        written.append(path)
+        _note_count_question(root, memory_file)
+    return written
+
+
 def _reasoning_none_places(root: Path) -> list[tuple[str, Optional[int], str]]:
     """(file, line, what) for each place of the project that still carries the reasoning value `none`: the
     Reasoning cell of a row of docs/ai/config.md § Roles, the `reasoning:` frontmatter line of an own role
@@ -4880,7 +5056,7 @@ def main(argv: list[str]) -> int:
         # A tier proposal is a decision, so it goes into a question of its own, not into the
         # doctor report; its numbers go into a report of their own that the question names. The
         # doctor report carries the other findings and is skipped when there are none.
-        for question in file_tier_questions(root) + file_refusal_questions(root):
+        for question in file_tier_questions(root) + file_refusal_questions(root) + file_count_questions(root):
             print(f"doctor.py: wrote {_rel(question, root)}")
         # The settings todo holds the config-scaffold gaps: once it is filed they are neither in the report nor
         # in the count and exit code below; if it was not filed they stay findings like any other.
