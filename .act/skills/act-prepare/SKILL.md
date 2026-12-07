@@ -53,7 +53,7 @@ Explicitly cleared to run unattended ("I'll be away", "let it run through"):
 - Anything irreversible stays untouched even if it blocks the rest — being away is not approval
   (`R-safe-approval`).
 - Journal and task status updated as they happen (`R-work-record-now`), not from memory later —
-  working state via `entries.py state <id> <text>`, not in the task file itself.
+  working state via `entries.py state <id> <text>` (it also lands, dated, in the task's history).
 - On return: **one** summary — done with evidence, still open and why, the bundled questions.
 
 ## Limits

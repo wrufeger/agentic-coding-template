@@ -71,7 +71,11 @@
 #     line next to the task's title. The first state for a task also writes "started: <timestamp>"
 #     into the task file's versioned header (the line then ends "— task marked started"), which is
 #     what board.py counts as a running task; a note on a task not begun yet
-#     belongs in the task file itself, not in `state`. With `--wait` the line reads "State
+#     belongs in the task file itself, not in `state`. The same call also appends one dated line
+#     "- <YYYY-MM-DD HH:MM> state: <text>" ("Stand" in a German project) to the task file's
+#     history section (`## History` / `## Verlauf`, created above the `---` before `## Open` if
+#     missing), wrapped at 120 characters; a UTF-8 BOM and CRLF line endings are kept, and when
+#     the state file is not written (a link) the task file is left alone. With `--wait` the line reads "State
 #     <YYYY-MM-DD HH:MM> (wait): <text>": the task is then shown as waiting (board)
 #     until the next plain `state` line; lines without the marker keep reading as before.
 #   "start": writes "started: <timestamp>" into the task's header without a state line —
@@ -187,6 +191,7 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import unicodedata
 import urllib.parse
@@ -652,6 +657,70 @@ def _mark_started(path: Path) -> Optional[str]:
     return value
 
 
+HISTORY_HEADING_RE = re.compile(r"^## (?:History|Verlauf)\s*$")
+OPEN_HEADING_RE = re.compile(r"^## (?:Open|Offen)\s*$")
+HISTORY_WRAP = 120
+
+
+def _append_history(text: str, line: str, language: str) -> str:
+    """`text` (LF only, no BOM) with the history line `line` added to the task's history section:
+    right after the section's last non-blank line (the section is the `## History`/`## Verlauf`
+    heading up to the next `## ` heading or `---` line); without one a new section goes just above
+    the `---` line before `## Open`/`## Offen`, else to the end. The line is wrapped at
+    HISTORY_WRAP characters at spaces, continuation lines indented by two."""
+    wrapped = textwrap.wrap(line, width=HISTORY_WRAP, subsequent_indent="  ",
+                            break_long_words=False, break_on_hyphens=False) or [line]
+    head, body = actlib.split_header(text)
+    lines = body.split("\n")
+    heading = next((i for i, item in enumerate(lines) if HISTORY_HEADING_RE.match(item)), None)
+    if heading is not None:
+        end = next((i for i in range(heading + 1, len(lines))
+                    if lines[i].startswith("## ") or lines[i].rstrip() == "---"), len(lines))
+        last = max((i for i in range(heading + 1, end) if lines[i].strip()), default=heading)
+        lines[last + 1:last + 1] = wrapped
+        return head + "\n".join(lines)
+    section = [actlib.localized(language, "## History", "## Verlauf"), "", *wrapped]
+    opened = next((i for i, item in enumerate(lines) if OPEN_HEADING_RE.match(item)), None)
+    separator = None
+    if opened is not None:
+        back = opened - 1
+        while back >= 0 and not lines[back].strip():
+            back -= 1
+        if back >= 0 and lines[back].rstrip() == "---":
+            separator = back
+    if separator is not None:
+        before = lines[separator - 1] if separator > 0 else ""
+        lines[separator:separator] = ([] if not before.strip() or separator == 0 else [""]) + section + [""]
+        return head + "\n".join(lines)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines += ["", *section, ""]
+    return head + "\n".join(lines)
+
+
+def _record_state(path: Path, stamp: str, mark: str, text: str, language: str) -> Optional[str]:
+    """In one read and one write of the task file at `path`: add `started: <now>` to the header when
+    it has none and append the dated history line `- <stamp> <mark>: <text>`. A UTF-8 BOM and CRLF
+    line endings the file has are kept. Returns the `started:` value written, or None when the task
+    was started already; nothing is written when the file cannot be read as UTF-8."""
+    try:
+        raw = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    bom = "\ufeff" if raw.startswith("\ufeff") else ""
+    crlf = "\r\n" in raw
+    content = raw.removeprefix("\ufeff").replace("\r\n", "\n")
+    value = None
+    if _started_value(content) is None:
+        value = datetime.now().isoformat(timespec="seconds")
+        content = _insert_header_field(content, "started", value, ("created",))
+    content = _append_history(content, f"- {stamp} {mark}: {text}", language)
+    if crlf:
+        content = content.replace("\n", "\r\n")
+    path.write_bytes((bom + content).encode("utf-8"))
+    return value
+
+
 def _create_unique(entry_dir: Path, filename: str, text: str) -> Path:
     """Exclusively create `filename` (already the full "*.md" name a caller wants — a date-based,
     id-based, team-mode, or kind+timestamp name, see create_entry()) under entry_dir, writing `text`
@@ -1102,7 +1171,12 @@ def cmd_state(root: Path, raw_id: str, text_words: list[str], wait: bool = False
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         with open(state_path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(f"State {stamp}{' (wait)' if wait else ''}: {text}\n")
-    started = _mark_started(path)
+        language = actlib.docs_language(root)
+        mark = actlib.localized(language, "state, waiting" if wait else "state",
+                                "Stand, wartet" if wait else "Stand")
+        started = _record_state(path, stamp, mark, text, language)
+    else:
+        started = None
     entry_id = _entry_id(_safe_read(path) or "") or _canonical_id(raw_id.strip())
     suffix = " — task marked started" if started else ""
     if link:
@@ -2409,7 +2483,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     state_help = ("append a working-state line for an open task to .act-local/state/ — needs an id "
                   "already assigned; in 'team' mode a task awaiting one (filename only) has no `state` "
-                  "target yet. With --wait the line marks the task as waiting (for the human, a "
+                  "target yet. The line also lands, dated, in the task file's history section. With --wait "
+                  "the line marks the task as waiting (for the human, a "
                   "review, an outside party) until the next plain state line")
     p_state = sub.add_parser("state", help=state_help, description=state_help)
     p_state.add_argument("--wait", action="store_true",

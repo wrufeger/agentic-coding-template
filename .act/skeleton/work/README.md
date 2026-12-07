@@ -13,8 +13,8 @@ legacy archive, `archive/legacy/`, and every `README.md` stay as they are).
   by `board.py` for the board. The header carries `for: <identity>` (whose task it is;
   `entries.py new task` writes the current workspace identity, `--for` changes it, `all` or no
   field = shared); the board lists other people's tasks apart (`board-others` in `config.md`).
-  Working state (`Stand ...`) goes to `.act-local/state/` instead (`entries.py state <id> <text>`),
-  not into the task file itself.
+  Working state (`Stand ...`) goes to `.act-local/state/` (`entries.py state <id> <text>`); the
+  same call adds one dated line to the task file's history section.
 - `backlog/` — ideas and change requests not yet built, one per file.
 - `ledger/` — journal entries, one per step, named `YYYY-MM-DD-<slug>.md`; read by `board.py` for
   the board's recent history.

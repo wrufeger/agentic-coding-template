@@ -8,9 +8,10 @@ file is named `T<n>-<slug>.md`; in team mode, before that, `T-<identity>-<YYYYMM
 renamed by `entries.py assign`. Read by `.act/scripts/board.py` for the board; moved to
 `docs/ai/work/archive/` once accepted (`docs/ai/work/archive/README.md`) and folded from there by
 `act-compact`. The current working
-state ("Stand ...") never goes into this file — it goes to the gitignored
-`.act-local/state/<this file's name>` via `python .act/scripts/entries.py state <T-id> <text>`,
-which the board then shows next to the task title. The first `state` also writes
+state ("Stand ...") goes to the gitignored `.act-local/state/<this file's name>` via
+`python .act/scripts/entries.py state <T-id> <text>`, which the board then shows next to the task
+title; the same call appends one dated line to this file's history section (`## History`), which
+the board does not read. The first `state` also writes
 `started: <timestamp>` into this header (`entries.py start <T-id>` does it without a state line):
 the board marks the task "(running)" and counts running and new tasks apart — so a
 note on a task not begun yet belongs in this file, not in `state`. `entries.py archive` adds

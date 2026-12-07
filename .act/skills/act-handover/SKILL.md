@@ -20,7 +20,7 @@ start a new session at any task boundary. Applies `R-work-handover`, `R-human-ex
    accepted but uncommitted change: `act-commit` (this skill never commits).
 4. **Task state.** A started task without a state line, or whose state is older than what was done
    since: `python .act/scripts/entries.py state <id> <text>` with status and next step
-   (`R-work-handover`).
+   (`R-work-handover`); the line also lands, dated, in the task's history.
 5. **Answered inbox entries.** Book them first (`R-human-inbox-first`).
 6. **Close.** Run the check again. Ready: say "now `/clear` or a new session" - a bare "continue"
    in the chat language is then enough, since the state lines of step 4 put the next step on the

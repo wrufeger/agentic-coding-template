@@ -39,6 +39,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ### Changed
 - `act-update` replaces a docs scaffold file the template changed when the project copy still carries `<!-- act:default -->` and equals the installed template file; `--plan` names it. A changed or translated copy gets a todo.
+- `entries.py state` also appends the state line, dated, to the task file's `## History` (`## Verlauf`), creating it when missing; with `state`, a BOM and CRLF now stay.
 - A learning note under `docs/project/learnings/` carries `origin:` (task or bug id, or what happened) and `date:` in its head (`act-bug`, `act-commit`, `docs-order.md`); a statement that no longer holds is changed, not contradicted.
 - `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
