@@ -1,6 +1,8 @@
 <!-- act:template-readme -->
 # act — agentic coding template
 
+**Documentation:** [English][docs-en] · [Deutsch][docs-de]
+
 A thin, versioned layer that gives any project the same working agreement with its AI assistant:
 rules, coding rule sets, a session dispatcher, and the scripts that keep them in sync.
 
@@ -8,15 +10,9 @@ rules, coding rule sets, a session dispatcher, and the scripts that keep them in
 want — it checks for Python, asks whether the project goes right here or in another folder, and
 does the rest (`.act/skills/act-setup/SKILL.md`; commands below are the by-hand path).
 
-**Documentation:** https://wrufeger.github.io/agentic-coding-template-docs/ (English and German).
-
-This file is the template's own — `init` (step 8) replaces it with a short project skeleton once a
-project is set up from here, recognized by the `<!-- act:template-readme -->` marker on its first
-line and by its content still matching the template's own version at the commit the project was
-cloned from (an edit made after cloning, marker or not, is kept and noted instead); a project's own
-`README.md` never carries that marker and is left untouched either way. The GitHub-facing
-description of the template itself lives in `.github/README.md` (GitHub shows that one in
-preference to this one), removed by the same step under the same condition.
+This file and `.github/README.md` (the GitHub-facing description) are the template's own: `init`
+(step 8) replaces this one with a short project skeleton and removes the other, as long as the first
+line still carries the `<!-- act:template-readme -->` marker and the text is unedited since cloning.
 
 ## What is in here
 
@@ -24,11 +20,11 @@ preference to this one), removed by the same step under the same condition.
 | :--- | :--- |
 | `.act/rules/` | core rules, `shared/` for every role and `orchestrator/` for the main session |
 | `.act/coding/` | coding rule sets (`CR-<set>-<group>`), one file per language or framework |
-| `.act/scripts/` | `init.py` (set up or adopt a project), `rules.py` (read the effective rules), `board.py`, `manifest.py`, `actlib.py` |
+| `.act/scripts/` | `init.py` (set up or adopt a project), `rules.py` (read the effective rules), more helpers |
 | `.act/hooks/dispatch.py` | one entry point per session event: write guard for `.act/**`, session start |
-| `.act/bridges/` | the files `init.py` generates in a project (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `docs/ai/local/rules.md`, hooks, git files) |
+| `.act/bridges/` | the files `init.py` generates in a project (`CLAUDE.md`, `AGENTS.md`, rules file, hooks) |
 | `.act/skeleton/` | starting files for `docs/ai/` — config, whiteboard rules, inbox, working memory |
-| `CHANGELOG.md` | changes to the template itself; `init` removes it under the same condition as this README, a project keeps its own |
+| `CHANGELOG.md` | changes to the template; `init` removes it under the same condition as this README |
 
 ## Getting started
 
@@ -55,11 +51,15 @@ python .act/scripts/rules.py --validate     # check the project's rule files
 ## Packages
 
 A package bundles rules, skills, roles and checks that not every project needs. A project adds one from
-[act-packages](https://github.com/wrufeger/act-packages) with `/act-packages`, which shows the plan and the diff first
-and installs only after your yes. Which packages exist and what each contains:
-[package overview](https://wrufeger.github.io/agentic-coding-template-docs/packages/); how to use, create and submit
-one: [packages guide](https://wrufeger.github.io/agentic-coding-template-docs/guides/packages/).
+[act-packages][act-packages] with `/act-packages`, which shows the plan and the diff first and installs only after
+your yes. What exists: [package overview][packages]; how to use, create and submit one: [packages guide][guide].
 
 ## License
 
 MIT — see `LICENSE`.
+
+[docs-en]: https://wrufeger.github.io/agentic-coding-template-docs/
+[docs-de]: https://wrufeger.github.io/agentic-coding-template-docs/de/
+[act-packages]: https://github.com/wrufeger/act-packages
+[packages]: https://wrufeger.github.io/agentic-coding-template-docs/packages/
+[guide]: https://wrufeger.github.io/agentic-coding-template-docs/guides/packages/
