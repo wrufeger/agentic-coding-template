@@ -501,9 +501,9 @@ positional arguments:
     assign              hand out ids still missing ('team' mode: only on the default branch)
     state               append a working-state line for an open task to .act-local/state/ — needs
                         an id already assigned; in 'team' mode a task awaiting one (filename only)
-                        has no `state` target yet. With --wait the line marks the task as waiting
-                        (for the human, a review, an outside party) until the next plain state
-                        line
+                        has no `state` target yet. The line also lands, dated, in the task file's
+                        history section. With --wait the line marks the task as waiting (for the
+                        human, a review, an outside party) until the next plain state line
     start               mark an open task as started (versioned `started:` header) without a state
                         line; `state` does the same on its first call
     list                list entries, optionally filtered by kind
@@ -577,9 +577,9 @@ options:
 usage: entries.py state [-h] [--wait] T-ID text [text ...]
 
 append a working-state line for an open task to .act-local/state/ — needs an id already assigned;
-in 'team' mode a task awaiting one (filename only) has no `state` target yet. With --wait the line
-marks the task as waiting (for the human, a review, an outside party) until the next plain state
-line
+in 'team' mode a task awaiting one (filename only) has no `state` target yet. The line also lands,
+dated, in the task file's history section. With --wait the line marks the task as waiting (for the
+human, a review, an outside party) until the next plain state line
 
 positional arguments:
   T-ID        the task's id, e.g. T12
