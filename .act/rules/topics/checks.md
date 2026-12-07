@@ -576,7 +576,10 @@ the old one), a `ref changed` (a switch of HEAD's branch, a branch added, moved 
 `outside every running worker's Write scope` (paths under `.act-local/` and paths that match the `Write scope:` of any
 running worker are left out). The orchestrator gets the same facts with the worker's id and, for a `new commit` in the
 project repository, the way back (`git reset --soft <old id>` after looking at what the commit holds); for a `ref
-changed` it gets the old targets and ids and no such command. The incident log gets identifiers only. The worker must
+changed` it gets the old targets and ids and no such command. The incident log gets identifiers only: a certain finding
+(no other writer in the call's window) one row naming its kinds and counts, a finding marked `author uncertain` no row
+of its own but one count row `uncertain findings`, which the day's incident report shows as one line with the number.
+The note to the worker and the orchestrator is the same either way. The worker must
 not undo a commit or ref change itself and names it in its result. Time: the git calls of one event, and the loops that
 read the changed paths, share 3 s and never more than the hook has left; a time-out, a git error or a call whose
 snapshot is missing is reported as `comparison not possible` with the reason, never passed silently.

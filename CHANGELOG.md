@@ -39,6 +39,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `packages.py remove <id>` for an active package lists before `--yes` where the project and other active packages name it (`path:line`; conversation files under `docs/ai/` skipped); a find, or git failing, refuses `--yes` unless `--despite-uses`.
 - The scaffold translation todo names the whiteboard starting text in `docs/ai/README.md` as the one code block that is translated; its mark line and the `{identity}` placeholder stay unchanged.
 - `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
+- `worker-run-watch`: a finding marked `author uncertain` still notes the worker and orchestrator but no longer gets its own incident-log row; one count row `uncertain findings` per day shows the number. Certain findings are unchanged.
 
 ### Fixed
 - `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.

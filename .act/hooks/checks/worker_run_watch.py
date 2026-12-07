@@ -67,7 +67,10 @@
 #     (at most _MAX_FILES paths);
 #   - "author uncertain": another worker runs besides the caller, or a main-session call of a writing tool ended
 #     during the window (the note function touches .act-local/worker-run-watch/main-activity for such a call while a
-#     snapshot is pending; the comparison reads its modification time against the snapshot time).
+#     snapshot is pending; the comparison reads its modification time against the snapshot time). The note to the
+#     worker and the orchestrator stays; the incident log gets no row of its own for it, only one count row
+#     "uncertain findings" (equal rows of a day merge into one with a number), so the day's report names the
+#     certain findings as before and the uncertain ones in one line.
 #
 # Reports (identifiers and paths, never file contents): the worker gets one block starting `worker-run-watch:` in
 # the additionalContext of the call's PostToolUse; the orchestrator gets a note (protected_watch.queue_orchestrator_note)
@@ -117,6 +120,7 @@ __all__ = ["check_worker_run_watch", "note_worker_run_watch"]
 
 _DIRNAME = "worker-run-watch"
 _MAIN_ACTIVITY = "main-activity"
+_UNCERTAIN_ROW = "uncertain findings"  # the incident-log message that only counts findings whose author is uncertain
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")  # the dispatcher's failure-key shape (dispatch._FAILURE_ID_RE)
 _GIT_BUDGET = 3.0        # seconds for all git calls of one event together
 _MAX_REPOS = 3
@@ -852,7 +856,9 @@ def _incident_rows(found: dict, uncertain: bool) -> list[str]:
         parts.append(f"ref x{len(found['refs'])}")
     if found["files"]:
         parts.append(f"outside-scope x{len(found['files'])}")
-    rows = [" ".join(parts + (["uncertain"] if uncertain else []))] if parts else []
+    # An uncertain finding (another writer in the window) is only counted: equal rows are one row with a count in
+    # the day's report, so it shows as one line "uncertain findings" with the number; a certain one keeps its row.
+    rows = ([_UNCERTAIN_ROW] if uncertain else [" ".join(parts)]) if parts else []
     reasons = sorted({reason for _label, reason in found["problems"]} | ({"too-many-changes"} if found["skipped"] else set()))
     rows += [f"unchecked {reason}" for reason in reasons]
     return rows
