@@ -1,6 +1,6 @@
 # Work rules
 
-summary: recording, process errors, restarts, concept-first, config.md, handover
+summary: recording, process errors, restarts, concept-first, config.md, handover, tool memory
 
 ## `R-work-record-now` — Write immediately, not at session end
 
@@ -78,3 +78,14 @@ From `context-hint` on, no worker starts for a new topic: a new request is only 
 what is running is finished and committed, then the task boundary with `/clear` follows. A higher limit holds
 only on the human's explicit instruction with a number, for that assignment alone; it is not lifted by
 "continue", a release assignment or a new request.
+
+## `R-work-memory` — The tool's own memory holds only what is personal
+
+summary: tool memory only for person- and machine-related facts; what holds for every clone becomes a rule or learning; an outdated entry is changed or deleted, never contradicted
+
+The tool's own auto-memory (for Claude Code `~/.claude/projects/<project folder>/memory/`) holds only facts about
+the person and the machine. What holds for every clone of the project (a convention, a pitfall, a decision) becomes
+an own rule (`R-work-override`) or a learning (`docs/project/learnings/`) and leaves the memory: no other clone,
+session or tool reads it. An entry that is outdated is changed or deleted, never contradicted by a newer one beside
+it; the same holds for a learning. `act-doctor` notes memory entries that name a file, script or rule the project
+no longer has, when `outside-root-allow` lets it read the folder (`topics/checks.md`).

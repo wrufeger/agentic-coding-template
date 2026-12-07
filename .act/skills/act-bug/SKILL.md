@@ -27,9 +27,11 @@ cleanup found along the way, and not for a fix nobody could actually trigger.
 8. **Capture what the code doesn't carry.** Ask: would someone who reads only the finished code
    repeat the mistake or redo the search? Only on yes, write a note
    `docs/project/learnings/<topic>.md` (folder created on first use) — header `area:`, `tags:`,
-   `retire_when:` (the condition that makes it obsolete), then sections Problem, What didn't work,
+   `origin:` (the task or bug id, or in words what happened), `date:` (YYYY-MM-DD), `retire_when:` (the
+   condition that makes it obsolete), then sections Problem, What didn't work,
    Solution, Prevention; at most about 30 lines, in `language-docs`. A note on the same topic
-   exists: extend it, don't add a second. Keep it relevant, atomic, evidenced and time-stable; no
+   exists: extend it, don't add a second; a statement of it that no longer holds is changed or deleted,
+   never contradicted by a new line, and its `date:` is updated. Keep it relevant, atomic, evidenced and time-stable; no
    secrets, no personal data; then `act-commit`. `act-perf` and `act-refactor` end with this step
    too. A pitfall every coding session must know also becomes one imperative line under "Own rules" in
    `docs/project/coding_rules.md`; incident, evidence and identifiers stay in the note, never in that line.

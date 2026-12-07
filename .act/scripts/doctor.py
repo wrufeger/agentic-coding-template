@@ -156,6 +156,17 @@
 #               `decision: open` (a task always, a backlog item only with `inbox-decisions: immediate`, the
 #               default) and the section names no inbox question that exists with `status: open`
 #               (decision-no-question).
+#          33. the project's own Claude Code memory (R-work-memory), two notes and never a block, read only:
+#               `~/.claude/projects/<the project folder with every character outside [A-Za-z0-9] written
+#               as `-`>/memory/*.md` (`Path.home()`). An entry whose backticked project-relative file path,
+#               `.py` script name or rule id (`R-...`) no longer exists in the project (memory-dead-ref:
+#               paths and scripts by lookup in the project, rule ids among the template's, a package's and
+#               those in the project's own rule files; absolute, home and parent-relative paths, globs and
+#               placeholders are not looked at), and a count line when the folder has more than 50 entries
+#               (memory-size: the files besides MEMORY.md, plus the list items of MEMORY.md that link to no
+#               file). The folder is read only when `outside-root-allow` in docs/ai/config.md has an entry
+#               that covers it (`~/.claude/projects`, ` (read)` behind it or not); otherwise the check skips
+#               it without a word. Nothing is ever written there. With --inbox the notes go into the report.
 #          Finding 6's `act:ref` scan skips fenced code blocks and inline code spans (D2) — those
 #          markers are illustration, not a live reference, and used to be reported as broken.
 #          The content-based half of the reconcile skill (contradictions, near-duplicate rules,
@@ -199,6 +210,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import fnmatch
 import hashlib
 import json
 import os
@@ -311,6 +323,8 @@ KIND_LABELS: dict[str, str] = {
     "package-unit-twice": "Units (skill, role, rule ...) that more than one package brings",
     "package-copy": "Package copies that differ from what loading the packages gives",
     "config-scaffold": "Settings of the scaffold config.md that docs/ai/config.md lacks",
+    "memory-dead-ref": "Entries of the project's own Claude Code memory that name a file, script or rule the project no longer has",
+    "memory-size": "The project's own Claude Code memory holds more than 50 entries",
 }
 KIND_ORDER = list(KIND_LABELS)
 
@@ -374,6 +388,8 @@ KIND_LABELS_DE: dict[str, str] = {
     "package-unit-twice": "Einheiten (Skill, Rolle, Regel ...), die mehr als ein Paket mitbringt",
     "package-copy": "Paketkopien, die von dem abweichen, was das Laden der Pakete ergibt",
     "config-scaffold": "Einstellungen aus dem Gerüst von config.md, die docs/ai/config.md fehlen",
+    "memory-dead-ref": "Einträge im eigenen Claude-Code-Gedächtnis des Projekts, die eine Datei, ein Script oder eine Regel nennen, die es im Projekt nicht mehr gibt",
+    "memory-size": "Das eigene Claude-Code-Gedächtnis des Projekts hat mehr als 50 Einträge",
 }
 
 
@@ -2571,6 +2587,211 @@ def check_changelog_length(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# 33. The project's own Claude Code memory (R-work-memory): two notes, read-only, only when allowed.
+#     ~/.claude/projects/<project folder, every character outside [A-Za-z0-9] written as `-`>/memory/*.md.
+#     Read only when `outside-root-allow` in docs/ai/config.md has an entry that covers that folder
+#     (`~/.claude/projects`, with or without ` (read)`); otherwise skipped without a word. Never written.
+# ---------------------------------------------------------------------------
+
+MEMORY_ENTRY_LIMIT = 50
+MEMORY_SHOWN_MAX = 5
+MEMORY_INDEX_NAME = "memory.md"
+MEMORY_SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", "dist", "build",
+                              ".act-local", ".mypy_cache", ".pytest_cache", ".ruff_cache"})
+MEMORY_WALK_MAX = 50000
+RE_MEMORY_TICKS = re.compile(r"`([^`\n]+)`")
+RE_MEMORY_RULE_ID = re.compile(r"^C?R-[a-z][a-z0-9]*(?:-[a-z0-9]+)+$")
+RE_MEMORY_PATH = re.compile(r"^[\w.\-@+]+(?:/[\w.\-@+]+)+$")
+RE_MEMORY_EXTENSION = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,7}$")
+RE_MEMORY_HOST = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|co|me|info|eu|de|uk|us|edu|gov)$",
+                            re.IGNORECASE)
+RE_MEMORY_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+RE_MEMORY_LINK_TO_MD = re.compile(r"\]\([^)]*\.md(?:#[^)]*)?\)", re.IGNORECASE)
+MEMORY_RULE_FILES = ("docs/ai/local/rules.md", "docs/ai/rules.md", "docs/project/coding_rules.md", "CLAUDE.md")
+
+
+def _memory_allow_covers(root: Path, folder: Path, value: str) -> bool:
+    """True when an entry of `outside-root-allow` (a comma list, ` (read)` behind an entry allowed) is `folder` or
+    a place above it; an entry with glob characters counts when it matches `folder` or a place above it."""
+    text = value.strip().strip("`").strip()
+    if not text or text.lower() == "none":
+        return False
+    target = os.path.normcase(os.path.abspath(str(folder))).replace("\\", "/")
+    places = [target]
+    for parent in folder.parents:
+        places.append(os.path.normcase(os.path.abspath(str(parent))).replace("\\", "/"))
+    for part in text.split(","):
+        part = re.sub(r"\s*\(read\)\s*$", "", part.strip().strip("`").strip(), flags=re.IGNORECASE)
+        part = part.strip("`'\" ")
+        if not part or part.lower().startswith("file:"):
+            continue
+        if part == "~" or part.startswith(("~/", "~\\")):
+            full = Path.home() / part[1:].lstrip("/\\")
+        elif os.path.isabs(part) or RE_MEMORY_DRIVE.match(part) or part.startswith(("/", "\\")):
+            full = Path(part)
+        else:
+            full = root / part
+        key = os.path.normcase(os.path.abspath(str(full))).replace("\\", "/").rstrip("/")
+        if any(char in part for char in "*?["):
+            if any(fnmatch.fnmatchcase(place, key) for place in places):
+                return True
+        elif key in places:
+            return True
+    return False
+
+
+def _memory_folders(root: Path) -> list[Path]:
+    """The candidate memory folders below the home directory, computed without touching the file system there; the
+    name is the project path with every character outside [A-Za-z0-9] written as `-`, as Claude Code writes it
+    (tried for the resolved and the plain absolute path)."""
+    try:
+        home = Path.home()
+    except (RuntimeError, OSError):
+        return []
+    names: list[str] = []
+    for candidate in (root.resolve(), Path(os.path.abspath(str(root)))):
+        name = re.sub(r"[^A-Za-z0-9]", "-", str(candidate))
+        if name not in names:
+            names.append(name)
+    return [home / ".claude" / "projects" / name / "memory" for name in names]
+
+
+def _memory_rule_ids_exist(root: Path) -> set[str]:
+    """Every rule id the project knows: the template's (both areas, retired ones left out), those of an active
+    package, and any id that stands in the project's own rule files."""
+    known: set[str] = set()
+    for area_name in rules.AREAS:
+        known |= set(_build_corpus(root, area_name).ids)
+        known |= set(rules.package_rule_ids(root, area_name))
+    for rel in MEMORY_RULE_FILES:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        known |= set(re.findall(r"R-[a-z][a-z0-9]*(?:-[a-z0-9]+)+", text))
+    return known
+
+
+def _memory_script_names(root: Path) -> tuple[set[str], bool]:
+    """The names of the `.py` files in the project (a bounded walk that skips build, dependency and throwaway
+    folders) and whether the walk was complete."""
+    names: set[str] = set()
+    seen = 0
+    for _folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in MEMORY_SKIP_DIRS]
+        for name in files:
+            seen += 1
+            if name.endswith(".py"):
+                names.add(name)
+        if seen > MEMORY_WALK_MAX:
+            return names, False
+    return names, True
+
+
+def _memory_references(text: str) -> list[tuple[int, str, str]]:
+    """(line, kind, token) for every backticked rule id, `.py` script and project-relative file path in `text`;
+    kind is `rule`, `script` or `path`. Absolute, home, parent-relative and URL words, globs and placeholders
+    are none of these."""
+    found: list[tuple[int, str, str]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for span in RE_MEMORY_TICKS.findall(line):
+            span = span.strip()
+            if RE_MEMORY_RULE_ID.match(span):
+                found.append((number, "rule", span))
+                continue
+            for word in span.split():
+                token = word.strip("\"'(),;")
+                token = re.sub(r"(?::\d+(?:-\d+)?)?(?:#\S*)?$", "", token)
+                token = token.replace("\\", "/")
+                while token.startswith("./"):
+                    token = token[2:]
+                if (not token or token.startswith(("-", "~", "/", "@", "$", "..")) or RE_MEMORY_DRIVE.match(token)
+                        or "://" in token or any(char in token for char in "*?<>{}[]$|=%")
+                        or RE_MEMORY_HOST.match(token.split("/", 1)[0])):
+                    continue
+                if token.endswith(".py"):
+                    found.append((number, "script", token))
+                elif RE_MEMORY_PATH.match(token) and RE_MEMORY_EXTENSION.search(token):
+                    found.append((number, "path", token))
+    return found
+
+
+def check_memory(root: Path) -> list[Finding]:
+    """Two notes on the project's own Claude Code memory folder (`memory-dead-ref`, `memory-size`). Reads it only
+    when `outside-root-allow` covers it; never writes there."""
+    allow = actlib.read_config(root).get("outside-root-allow", "")
+    if allow.strip().strip("`").strip().lower() in ("", "none"):
+        return []  # nothing allowed: not even a look at the home directory
+    folder: Optional[Path] = None
+    for candidate in _memory_folders(root):
+        if not _memory_allow_covers(root, candidate, allow):
+            continue  # not allowed: no file system call under the home directory
+        if candidate.is_dir():
+            folder = candidate
+            break
+    if folder is None:
+        return []
+    try:
+        files = sorted(p for p in folder.glob("*.md") if p.is_file())
+    except OSError:
+        return []
+    shown = "~/.claude/projects/<project>/memory"  # never the encoded project path: it carries account names
+    ids: Optional[set[str]] = None
+    scripts: Optional[set[str]] = None
+    walk_complete = True
+    entries_count = 0
+    findings: list[Finding] = []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if path.name.lower() == MEMORY_INDEX_NAME:
+            entries_count += sum(1 for line in text.splitlines()
+                                 if line.lstrip()[:2] in ("- ", "* ") and not RE_MEMORY_LINK_TO_MD.search(line))
+        else:
+            entries_count += 1
+        dead: list[tuple[int, str]] = []
+        for number, kind, token in _memory_references(text):
+            if kind == "rule":
+                if ids is None:
+                    ids = _memory_rule_ids_exist(root)
+                missing = token not in ids
+            elif kind == "script" and "/" not in token:
+                if scripts is None:
+                    scripts, walk_complete = _memory_script_names(root)
+                if not walk_complete:
+                    continue  # a bare name cannot be told dead from a file the walk never reached
+                missing = token not in scripts and not os.path.lexists(root / token)
+            else:
+                missing = not os.path.lexists(root / token)
+            if missing and all(token != seen for _, seen in dead):
+                dead.append((number, token))
+        if dead:
+            names = ", ".join(f"`{token}`" for _, token in dead[:MEMORY_SHOWN_MAX])
+            more = len(dead) - MEMORY_SHOWN_MAX
+            findings.append(Finding(
+                path=f"{shown}/{path.name}", line=dead[0][0], kind="memory-dead-ref",
+                message=(f"names {names}{f' and {more} more' if more > 0 else ''}, not in the project any more — "
+                         "change or delete the entry, never write a contradicting one beside it (`R-work-memory`)"),
+            ))
+    if not walk_complete:
+        findings.append(Finding(
+            path=shown, line=None, kind="memory-dead-ref",
+            message=("bare script names not checked: the project holds more files than the lookup reads "
+                     f"({MEMORY_WALK_MAX}); entries with a path were checked"),
+        ))
+    if entries_count > MEMORY_ENTRY_LIMIT:
+        findings.append(Finding(
+            path=shown, line=None, kind="memory-size",
+            message=(f"{entries_count} memory entries (more than {MEMORY_ENTRY_LIMIT}) — what holds for every clone of "
+                     "the project belongs in an own rule or a learning, an outdated entry is changed or deleted "
+                     "(`R-work-memory`)"),
+        ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # 9. .act/MANIFEST.json drift — a project's .act/ hand-edited since the last update, or, in the
 #    template's own checkout, .act/ changed without re-running `manifest.py --write` before
 #    committing (the template ships its own MANIFEST.json now, so this same comparison
@@ -4568,6 +4789,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_tier_proposal(root)
     findings += check_template_remote(root)
     findings += check_config_scaffold(root)
+    findings += check_memory(root)
 
     return findings, effective
 

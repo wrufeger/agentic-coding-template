@@ -707,6 +707,21 @@ a German file) in the part after the last `---` line; an id in the history above
   `status: open`. A decision that waits for the human is asked in the inbox (`R-human-ask`): file the question and name
   its id in the section, or clear the header once it is decided.
 
+## `act-doctor` notes on the tool's own memory (`R-work-memory`)
+
+Two notes of `doctor.py` read the project's own Claude Code memory, `~/.claude/projects/<project folder>/memory/*.md`
+(`<project folder>` is the project path with every character outside `[A-Za-z0-9]` written as `-`). Neither blocks, and
+nothing is ever written there; with `--inbox` the notes go into the report.
+
+- **Allowed reading only.** The folder is read only when `outside-root-allow` in `docs/ai/config.md` has an entry that
+  covers it (`~/.claude/projects`, with or without ` (read)`; `R-safe-outside-root`). Without such an entry the check
+  skips the folder without a word.
+- `memory-dead-ref` — an entry names, in backticks, a project-relative file path, a `.py` script or a rule id (`R-...`)
+  that the project no longer has. Absolute and home paths (the machine's own), globs and placeholders are not looked
+  at. Change or delete the entry; a newer entry beside it that contradicts it does not mend it.
+- `memory-size` — the folder holds more than 50 entries (the files besides `MEMORY.md`, plus the list items of
+  `MEMORY.md` that link to no file). What holds for every clone of the project belongs in an own rule or a learning.
+
 ## Packages — check modules, the source switch and the scan (no rule of its own)
 
 A package installed with `packages.py add` (an entry in `.act-lock.json` § packages, its folder

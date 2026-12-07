@@ -34,8 +34,11 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-audit-docs` plans before it checks: a table of docs files with data-as-of line and age since the last commit, a files-to-sources table, and one checker per file group built from it.
 - Config key `docs-audit-exclude` (default `none`): patterns (`*`, `**`) for files and folders `act-audit-docs` leaves out, such as result data; the plan names what was left out.
 - `act-audit-docs` adds a contradiction pass over statements on one topic in several docs files (code and configuration outrank decisions, these outrank docs) and files each security observation as an inbox report.
+- Rule `R-work-memory`: the tool's own memory holds only person- and machine-related facts; what holds for every clone becomes an own rule or a learning, and an outdated entry or learning is changed or deleted, never contradicted.
+- `act-doctor` notes `memory-dead-ref` (a memory entry naming a file, script or rule the project lacks) and `memory-size` (over 50 entries) for `~/.claude/projects/<project>/memory`; read only when `outside-root-allow` covers it, never written.
 
 ### Changed
+- A learning note under `docs/project/learnings/` carries `origin:` (task or bug id, or what happened) and `date:` in its head (`act-bug`, `act-commit`, `docs-order.md`); a statement that no longer holds is changed, not contradicted.
 - `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
 - `testing.md` holds principles, commands, test server, test data, coverage and the latest result only, and `act-audit-docs` writes no run log there; `test-writer`: one behavior per test, the steps of one end-to-end flow in one test.

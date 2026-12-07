@@ -36,6 +36,9 @@ move a document stand here.
   project docs or a learning. Then the file is archived with `python .act/scripts/entries.py archive <file>`;
   `act-compact` folds it into the monthly file (`other-<YYYY-MM>.md`), and only then is it gone. A concept is
   never just deleted.
+- A learning under `docs/project/learnings/` carries its origin (task or bug id, or what happened) and its date in
+  its head. An outdated learning is changed or deleted, never contradicted by a newer note beside it
+  (`R-work-memory`).
 
 ## What `doctor.py` reports
 

@@ -64,6 +64,7 @@ Applies to the main session only — workers skip this section.
   - [x] `R-work-idea-first`
   - [x] `R-work-config`
   - [x] `R-work-handover`
+  - [x] `R-work-memory`
 
 @../../../.act/rules/orchestrator/20-human.md
   - [x] `R-human-inbox-first`
