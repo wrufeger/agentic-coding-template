@@ -153,7 +153,7 @@ summary: ESLint with `@nuxt/eslint` plus Prettier, whichever the project has set
 
 ## `CR-nuxt-tests` — Unit and end-to-end tests
 
-summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, typecheck with its own `buildDir`
+summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, closed browser contexts, typecheck with its own `buildDir`
 
 - `vitest` (`vitest.config.ts`) for unit and component tests, `@playwright/test`
   (`playwright.config.ts`) for end-to-end tests — the template's usual choice; if the project has a
@@ -175,11 +175,26 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   file watchers must exclude it as a whole: add `.act-local/` to their ignores (`ignores` in `eslint.config`,
   `.prettierignore`, `ignore` in `nuxt.config`) where they do not skip it already. Each test server gets its own
   `buildDir`, Nitro output dir and Vite `cacheDir` (absolute: Vite resolves a relative one against `app/`), all
-  three from an environment variable that `nuxt.config` reads, plus its own port. Reported for the Nuxt 5 CLI:
-  `nuxt dev` locks its `buildDir` and refuses a second dev server on it, and on the same port a non-interactive
-  `nuxt dev` ends a non-interactive holder, so a test runner on the owner's port can stop the owner's server
+  three from an environment variable that `nuxt.config` reads, plus its own port from `docs/project/testing.md`;
+  before reusing a server that already answers there, check that it is the own app (`R-safe-dev-server`):
+  Playwright's `reuseExistingServer` only checks that the URL answers. Reported for the Nuxt 5 CLI: `nuxt dev`
+  locks its `buildDir` and refuses a second dev server on it, and on the same port a non-interactive `nuxt dev`
+  ends a non-interactive holder, so a test runner on the owner's port can stop the owner's server
   (`R-safe-dev-server`). A stale lock file in a test server's own `buildDir` may be removed before start only when
-  its process is gone or its PID now belongs to another process, never by its age.
+  its process is gone or its PID now belongs to another process, never by its age. Folders per run (`buildDir`,
+  Nitro output, Vite `cacheDir`) live only under the task's throwaway folder, nowhere else (not under
+  `node_modules`, not in the system temp directory): only there are they removed with the task or by
+  `act-local-tidy`, and only there may every worker remove its own. A fixed folder per test place (a build cache
+  reused across runs) lives under `.act-local/tmp/` with a name that `act-local-keep` lists (`docs/ai/config.md`).
+  Whoever made a run folder removes it when the run is done, never while its server still runs (the same check as
+  for the stale lock file).
+- A browser context a test opens itself (`browser.newContext()`) and its pages stay alive until the Playwright
+  worker process ends unless closed; several workers that keep opening contexts can exhaust the machine's memory.
+  Close each self-opened context per test in one place: an auto-fixture in a shared test module that all specs
+  import `test` and `expect` from. The built-in `context` and `page` fixtures are closed by Playwright already.
+  Sign out and clean up per test in `afterEach`, not in `afterAll`. On long runs give each visited page a new tab:
+  one tab across many dev pages was reported on Windows to raise the memory the system has committed, which the
+  browser process itself does not show, so check that figure, not just how much RAM is free.
 - `nuxt typecheck` writes generated files (tsconfig, the types of the server imports, the ESLint config, build info)
   into the default `buildDir`, even while the owner's dev server runs; a build may be redirected elsewhere, but
   this command has no such detour. Run it with the same environment variable for the own `buildDir` as the build and the test servers, and name

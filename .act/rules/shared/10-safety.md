@@ -88,8 +88,12 @@ summary: test servers on their own ports; the owner's server never stopped, rest
 A server the assistant starts for tests, a browser check or a screenshot (a Playwright `webServer`,
 `npm run dev`, `vite`, `php -S` …) never runs on a default port of the project; those belong to the
 owner (set by `run` in `docs/ai/config.md` or the framework config, else the framework's own;
-frontend and API have one each). The test server takes the port `docs/project/testing.md` names, else
-its default plus 100, and is stopped when the work is done. A browser it opens for such a check (a
+frontend and API have one each). The test server takes the port or port range `docs/project/testing.md`
+names, which this project alone uses on this machine; only without such an entry its default plus 100,
+where every project on the same framework lands on the same number. It is stopped when the work is done.
+A test setup that reuses a server already answering on its port first checks a mark of its own app (a
+route, a response header, the page title); a foreign answer counts as an occupied port, never as its own
+server. A browser the assistant opens for such a check (a
 Playwright session, a screenshot) does not outlive its use: it is shut once the check has its result, with
 the task at the latest. A test setup that starts its own server on
 a default port whenever nothing answers there breaks this rule too. A server the owner already runs
