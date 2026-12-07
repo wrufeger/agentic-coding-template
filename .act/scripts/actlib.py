@@ -620,8 +620,9 @@ def write_lock(data: dict) -> dict:
     return _write_json_merged(path, data)
 
 
-# The lock's `packages` record: per installed package id, {"version", "source", "sha256", "check", "files":
-# {"<relpath in the package>": "<sha256>"}, "units": ["<kind>:<name>", ...], "config": ["<config line>", ...]}.
+# The lock's `packages` record: per installed package id, {"version", "source", "sha256", "check", "installed"
+# (YYYY-MM-DD, the day of the add), "from" (`release` or `local`), "files": {"<relpath in the package>": "<sha256>"},
+# "units": ["<kind>:<name>", ...], "config": ["<config line>", ...]}.
 # Not part of _default_lock(): a lock without the key is a project without packages, and every reader below
 # answers {} for it, so no existing lock changes. Like read_rules_cut()/write_rules_cut(), the writers only
 # touch an existing, readable lock.

@@ -3,7 +3,8 @@
 #
 # Purpose: Gets a package, reads it and makes it active or inactive: validates a package folder or zip against the
 #          template and prints what installing it would do, fetches a package zip with its signature into
-#          `.act-local/packages/`, installs a package (`add`) and takes it out again (`remove`). A package brings
+#          `.act-local/packages/`, installs a package (`add`; `install` fetches and adds in one flow, `update` does it for
+#          every installed package with a newer version, with one plan and one code) and takes it out again (`remove`). A package brings
 #          rules, coding sets, skills, roles, topics, scripts and check modules into a project on the template
 #          (format: `.act/formats/package.md`). The safe half of getting one lives here: a zip or folder is copied
 #          into a fresh staging folder (`.act-local/packages/.staging/`) after every safety check, its origin is
@@ -11,7 +12,7 @@
 #          decides whether an unverified one is admitted. `add` and `remove` always show the plan and a diff of every
 #          project file first and write only with an explicit `--yes` and a code; what a package changes is derived
 #          by `package_load.py` from the lock's record, so `remove` restores the project byte for byte. Only `add
-#          --yes` runs a package's `install.py`; plan, fetch, list, remove and every session-start path never do. It
+#          --yes`, `install --yes` and `update --yes` run a package's `install.py`; plan, fetch, list, remove and every session-start path never do. It
 #          also lists the packages the lock records (`.act-lock.json`, key `packages`, helpers in actlib.py) and the
 #          folders resting under `.act-local/packages/`, naming a package that is broken (its folder is missing or a
 #          file differs from the lock) with the fix. `settings` shows or sets the answers to the questions of a package's
@@ -22,8 +23,10 @@
 #   python .act/scripts/packages.py fetch <id> [--source <place>]   # download zip and signature of a package
 #   python .act/scripts/packages.py index [--source <place>] [--json]   # what the first source's index.json lists
 #   python .act/scripts/packages.py add <zip|folder|id> [--yes <code>]   # show plan and diff; with --yes install
+#   python .act/scripts/packages.py install <id> [--source <place>] [--yes <code>]   # fetch (or take a local source) and add
+#   python .act/scripts/packages.py update [--yes <code>]   # one plan and one code for every package with a newer version
 #   python .act/scripts/packages.py remove <id> [--keep] [--despite-uses] [--yes <id>]   # show the diff; --yes takes it out
-#   python .act/scripts/packages.py list                    # packages in the lock and resting folders
+#   python .act/scripts/packages.py list [--source <place>]   # table: installed, available, update, origin; resting folders
 #   python .act/scripts/packages.py settings <id> [<key>=<value> ...]   # show or set a package's settings
 # Output format:
 #   plan, valid:   a head (package, license, tools, contains-code, sha256, contents), `origin: <state> (<why>)`
@@ -33,7 +36,10 @@
 #   plan, refused: `refused: <source>` and one `- <reason>` line per reason (all of them, not only the
 #                  first) on stderr; exit 1. The staging folder is removed either way, nothing else is written.
 #   fetch:         `fetch: <id> <version> from <source>`, one line per file (wrote, replaced, unchanged) and
-#                  `origin: <state> (<why>)`; exit 0. A source that cannot deliver, a refused index or a bad
+#                  `origin: <state> (<why>)`; exit 0. It records the zip's source, sha256 and day in
+#                  `.act-local/packages/fetched.json` (per zip name): a zip or folder that is not listed there with the
+#                  same sha256 is local, and so is a zip fetched from a source folder the owner named (only an `https://`
+#                  source is the release). A source that cannot deliver, a refused index or a bad
 #                  signature: reasons on stderr, exit 1. A time-out aborts with a message and writes nothing.
 #   index:         reads `index.json` of the first source of `packages-sources` (or `--source`) that answers, with the
 #                  rules of `fetch` (https or a local folder, no UNC, time and size limits; a bad file is refused and
@@ -55,6 +61,22 @@
 #                  `contains-code: yes` and an `install.py`, it runs it once (time limit 300 s; on a time-out or exit
 #                  other than 0 the package stays installed, exit 1, the message names `remove`), and for an
 #                  `install.md` it prints one line telling the AI agent to follow it now.
+#   install:       `install <id>` is one flow of fetch and add. A local source wins over the release: the resting folder
+#                  `.act-local/packages/<id>/` or the newest zip `<id>-X.Y.Z.zip` there that `fetch` did not write, or
+#                  `--source <place>`, a package zip or folder the owner names (a folder with an index.json or an https://
+#                  address is a source to fetch from instead); otherwise the zip is fetched from `packages-sources`. Then
+#                  the plan and diff of `add`, ending in `install exactly this: ... install <id> --yes <code>` (the code of
+#                  the package, as `add` gives it); nothing is written beyond the fetched zip and its signature. With
+#                  `--yes <code>` exactly that package is installed. An installed package is the same as `update` for this
+#                  one package (code over the set of one; nothing newer: `<id> <version> is up to date`, exit 0).
+#   update:        one plan and diff over all installed packages with a newer version (a local zip first, else fetched from
+#                  the sources), `update exactly this: ... update --yes <code>`, the code being the first 12 hex digits of
+#                  the sha256 over the sorted lines `<id>:<package hash over the raw bytes>` plus a line feed each. With
+#                  `--yes <code>` exactly that set is installed, one package after another in id order with the writes of
+#                  `add --yes`; a package that fails is put back, the run stops, `installed:` and `not installed:` name the
+#                  packages and the exit code is 1. Nothing newer: `all packages up to date`, exit 0, no code (with
+#                  sources that could not be read, the line says it holds for the sources read and names the others; exit 1
+#                  when nothing is newer and no source could be read). A package that is refused refuses the whole set.
 #   remove:        without `--yes`: the file list and diff, the line naming the folder that goes (none with `--keep`)
 #                  and `remove exactly this: ... remove <id> --yes <id>`; exit 0. With `--yes <id>`: the check rows
 #                  given back, the lock entry dropped, the package unloaded, then the folder deleted (never followed
@@ -75,16 +97,20 @@
 #                  alone never refuse. When git cannot list the files, one `uses: not searched (<reason>)` line says so
 #                  and refuses `--yes` the same way. Files kept by `fetch` are deleted before the folder: a zip that
 #                  cannot be deleted stops the run with the folder still in place.
-#   list:          one line per package in the lock (id, version, source, check; a broken one adds `broken:` lines and
-#                  the fix) and one per resting folder; `no packages` when both are empty. A lock that cannot be
-#                  read: reason, exit 1.
+#   list:          a table, one row per package: package, installed (version and day; `?` for an older entry without a day
+#                  that git history does not date), available (from the sources' index.json, short time-out, and from local
+#                  sources: a local source wins), update (`yes` when available is newer) and origin (installed: `local` for
+#                  `from: local` or an older entry whose source starts with `folder `, else the lock's check; not installed:
+#                  `local` or `release`); a broken package adds `broken:` lines and the fix; then the folders resting in
+#                  `.act-local/packages/`. A source that cannot be read leaves available empty and adds one hint line (exit
+#                  0); `no packages` when there is nothing to show. A lock that cannot be read: reason, exit 1.
 #   settings:      without pairs: the keys the package declares with their question and current value (`(not set)` when
 #                  there is no row), and the rows of its block that it no longer declares. With `<key>=<value>` pairs:
 #                  every key must be one the package's `## settings` declares (read from the hash-checked package.md of
 #                  an intact active package) and every value one line without `|`; then each row is written to
 #                  docs/ai/config.md (`<key>: <old> -> <new>`), nothing is committed. A refusal names the reason and
 #                  writes nothing, exit 1.
-# Exit:    0 ok, 1 refused (plan, fetch, index, add, remove, settings) or failed, or lock unreadable (list), 2 usage error
+# Exit:    0 ok, 1 refused (plan, fetch, index, add, install, update, remove, settings) or failed, or lock unreadable (list), 2 usage error
 #          or not inside a project.
 # Stdlib only.
 
@@ -92,6 +118,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import difflib
 import hashlib
 import http.client
@@ -111,7 +138,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import actlib
 import config
@@ -629,12 +656,14 @@ def analyze(folder: Path, root: Path) -> Analysis:
     return result
 
 
-def lock_entry(result: Analysis, source: str, check: str) -> dict:
-    """The record for the lock's `packages` key (see actlib.merge_package) from a valid analysis. Nothing calls
-    this to write yet: it fixes the shape. `units` is what a later install collides on, `extends` the part of it that only extends a template unit or rule (rule ids are not
-    in a file path); `config` holds the check lines the package sets."""
+def lock_entry(result: Analysis, source: str, check: str, origin_from: str = "local", installed: Optional[str] = None) -> dict:
+    """The record for the lock's `packages` key (see actlib.merge_package) from a valid analysis; the fields are listed in
+    `.act/formats/package.md`. `installed` is the day of the add (YYYY-MM-DD, today when not given), `from` is `release` for a
+    zip that `fetch` wrote and `local` for anything else. `units` is what a later install collides on, `extends` the part of it
+    that only extends a template unit or rule (rule ids are not in a file path); `config` holds the check lines the package sets."""
     return {"version": result.header.get("version", ""), "source": source, "sha256": actlib.package_hash(result.files),
-            "check": check, "files": dict(sorted(result.files.items())), "units": list(result.units), "extends": list(result.extends),
+            "check": check, "installed": installed or datetime.date.today().isoformat(), "from": origin_from,
+            "files": dict(sorted(result.files.items())), "units": list(result.units), "extends": list(result.extends),
             "config": [f"{name}: {value}" for name, value in result.checks]}
 
 
@@ -681,6 +710,9 @@ MAX_INDEX_BYTES = 1024 * 1024
 NET_TIMEOUT = 30        # seconds one network operation may take
 NET_DEADLINE = 120      # seconds a whole download may take
 VERIFY_TIMEOUT = 20     # seconds ssh-keygen may take
+LIST_TIMEOUT = 8        # seconds `list` waits for the index.json of one source (the whole read, not one operation)
+GIT_TIMEOUT = 15        # seconds one git call of `list` may take
+FETCHED_FILE = "fetched.json"  # in .act-local/packages/: per zip name where `fetch` got it, its sha256 and the day
 SIGNERS_FILE = ".act/package-signers"
 LOCAL_SIGNERS_FILE = "docs/ai/local/package-signers"  # the project's own keys, same form; never part of the template
 SIGNERS_IDENTITY = "act-packages"
@@ -1281,6 +1313,8 @@ def _http_get(url: str, limit: int) -> bytes:
         raise late()
     except (OSError, http.client.HTTPException) as error:
         raise PackageRefused(f"`{url}` cannot be read: {type(error).__name__}: {error}")
+    except ValueError as error:  # an address that cannot be opened at all (an empty label: the IDNA encoding raises UnicodeError)
+        raise PackageRefused(f"`{url}` is no address that can be opened: {type(error).__name__}: {error}")
     return bytes(data)
 
 
@@ -1433,24 +1467,90 @@ def _sources(place: Optional[str], root: Path) -> list[str]:
             if item.strip()]
 
 
+def _packages_base(root: Path) -> Path:
+    return root / ".act-local" / "packages"
+
+
+def _read_fetched(root: Path) -> dict[str, dict]:
+    """What `fetch` recorded in `.act-local/packages/fetched.json`: zip name -> {source, sha256, date}. A file that is
+    missing, is no plain file, cannot be read or is of another shape gives {}: every zip is then a local one."""
+    path = _packages_base(root) / FETCHED_FILE
+    try:
+        info = os.lstat(path)
+        if actlib.is_redirect(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_INDEX_BYTES:
+            return {}
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):  # a file that is not UTF-8 raises UnicodeDecodeError, a ValueError
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: item for name, item in data.items() if isinstance(item, dict)}
+
+
+def _fetched_json(records: dict[str, dict]) -> bytes:
+    return (json.dumps(dict(sorted(records.items())), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _file_sha256(path: Path) -> Optional[str]:
+    """The sha256 of a plain file of at most MAX_BYTES, None for anything else."""
+    try:
+        info = os.lstat(path)
+        if actlib.is_redirect(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _is_release_zip(records: dict[str, dict], path: Path) -> bool:
+    """True when `path` is a zip `fetch` wrote: listed in fetched.json under its name with the sha256 of the bytes it has
+    now. A zip or folder that is not listed so (or was changed since) is local."""
+    record = records.get(path.name)
+    digest = _file_sha256(path) if record else None
+    return digest is not None and record is not None and record.get("sha256") == digest
+
+
+def _forget_fetched(root: Path, names: list[str]) -> None:
+    """Drop the records of zips that were deleted (the file goes with the last record)."""
+    records = _read_fetched(root)
+    left = {name: item for name, item in records.items() if name not in names}
+    if left == records:
+        return
+    path = _packages_base(root) / FETCHED_FILE
+    try:
+        if left:
+            actlib.write_text_atomic(path, _fetched_json(left).decode("utf-8"))
+        else:
+            path.unlink()
+    except OSError as error:
+        print(f"remove: could not update .act-local/packages/{FETCHED_FILE} ({type(error).__name__})", file=sys.stderr)
+
+
 def cmd_fetch(package_id: str, place: Optional[str], root: Path) -> int:
     """Download `<id>`'s zip and signature from the first source that lists it (`--source` or the config key
-    `packages-sources`), keep them as `.act-local/packages/<id>-<version>.zip` and `.zip.sig`, print the origin.
-    Never unpacks and never activates. Exit 0 done, 1 not fetched or the signature is bad, 2 usage."""
+    `packages-sources`), keep them as `.act-local/packages/<id>-<version>.zip` and `.zip.sig`, record where the zip came
+    from in `.act-local/packages/fetched.json`, print the origin. Never unpacks and never activates. Exit 0 done, 1 not
+    fetched or the signature is bad, 2 usage."""
+    return _fetch_into(package_id, place, root)[0]
+
+
+def _fetch_into(package_id: str, place: Optional[str], root: Path) -> tuple[int, Optional[Path]]:
+    """`cmd_fetch` that also gives the zip it kept: (exit code, path of the zip; None when nothing was kept or the
+    signature is bad)."""
     if not ID_RE.match(package_id):
         print(f"fetch: `{package_id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)
-        return 2
+        return 2, None
     sources = _sources(place, root)
     if not sources:
         print("fetch: no source (`packages-sources` is empty and no --source was given)", file=sys.stderr)
-        return 2
+        return 2, None
     problems: list[str] = []
     for source in sources:
         try:
             found = _fetch_one(source, package_id)
         except FetchTimeout as error:
             print(f"fetch: {error}; aborted, nothing was written", file=sys.stderr)
-            return 1
+            return 1, None
         except PackageRefused as error:
             problems.append(f"{source}: {error}")
             continue
@@ -1459,24 +1559,29 @@ def cmd_fetch(package_id: str, place: Optional[str], root: Path) -> int:
             continue
         version, zip_bytes, sig_bytes = found
         name = f"{package_id}-{version}.zip"
+        records = _read_fetched(root)
+        records[name] = {"source": source, "sha256": hashlib.sha256(zip_bytes).hexdigest(),
+                         "date": datetime.date.today().isoformat()}
         try:
-            notes = _store(root, [(name, zip_bytes), (name + ".sig", sig_bytes)])
+            notes = _store(root, [(name, zip_bytes), (name + ".sig", sig_bytes), (FETCHED_FILE, _fetched_json(records))])
         except (PackageRefused, OSError) as error:
             print(f"fetch: {error}; nothing was kept", file=sys.stderr)
-            return 1
+            return 1, None
         print(f"fetch: {package_id} {version} from {source}")
         for note in notes:
-            print(f"  {note}")
-        state, why = origin(root / ".act-local" / "packages" / name, root)
+            if FETCHED_FILE not in note:
+                print(f"  {note}")
+        kept = _packages_base(root) / name
+        state, why = origin(kept, root)
         print(f"origin: {state} ({why})")
         if state == "bad":
             print("fetch: the signature does not verify; do not add this package", file=sys.stderr)
-            return 1
-        return 0
+            return 1, None
+        return 0, kept
     print(f"fetch: no source delivered `{package_id}`", file=sys.stderr)
     for problem in problems:
         print(f"- {problem}", file=sys.stderr)
-    return 1
+    return 1, None
 
 
 def _print_refused(source: "Path | str", reasons: list[str]) -> int:
@@ -1686,23 +1791,29 @@ class Candidate:
     entry: dict
     code: str
     source: Optional[Path] = None
+    digest: str = ""   # the raw package hash in full (`code` is its start)
 
     @property
     def package_id(self) -> str:
         return self.result.package_id
 
 
-def raw_code(folder: Path, files: "list[str] | dict[str, str]") -> str:
-    """The `--yes` code of a package: the first CODE_LENGTH hex digits of the package hash computed over the raw
-    bytes of every file, with no line-ending folding: any byte that changes after the plan was shown changes the
-    code. (The lock's `sha256` stays as it is: over the LF form, so it reads the same on every machine.)"""
+def raw_hash(folder: Path, files: "list[str] | dict[str, str]") -> str:
+    """The package hash computed over the raw bytes of every file, with no line-ending folding: any byte that changes
+    after the plan was shown changes it. (The lock's `sha256` stays as it is: over the LF form, so it reads the same on
+    every machine.)"""
     hashes: dict[str, str] = {}
     for rel in files:
         try:
             hashes[rel] = hashlib.sha256((folder / rel).read_bytes()).hexdigest()
         except OSError as error:
             raise PackageRefused(f"`{rel}` cannot be read: {type(error).__name__}")
-    return actlib.package_hash(hashes)[:CODE_LENGTH]
+    return actlib.package_hash(hashes)
+
+
+def raw_code(folder: Path, files: "list[str] | dict[str, str]") -> str:
+    """The `--yes` code of a package: the first CODE_LENGTH hex digits of `raw_hash`."""
+    return raw_hash(folder, files)[:CODE_LENGTH]
 
 
 def newest_zip(root: Path, package_id: str) -> Optional[Path]:
@@ -1784,10 +1895,26 @@ def _is_older(new: object, old: object) -> bool:
     return low is not None and high is not None and low < high
 
 
-def _prepare(arg: str, root: Path) -> Candidate:
-    """Stage what `arg` names, read it, find its origin and admission. Any refusal raises PackageRefused with every
-    reason and removes the staging; otherwise the caller owns the staging (`discard`)."""
-    source = _resolve_source(arg, root)
+def _provenance(root: Path, staged: Staged) -> str:
+    """`release` for a zip that `fetch` wrote from an `https://` source (listed in fetched.json under its name with the
+    sha256 of the zip that was staged and that source), `local` for any other zip, for a folder and for a zip fetched from
+    a source folder the owner named."""
+    if staged.zip_path is None or staged.copy is None:
+        return "local"
+    record = _read_fetched(root).get(staged.zip_path.name)
+    digest = _file_sha256(staged.copy)
+    if record is None or digest is None or record.get("sha256") != digest:
+        return "local"
+    return "release" if str(record.get("source") or "").lower().startswith("https://") else "local"
+
+
+def _prepare(arg: str, root: Path, source: Optional[Path] = None, expect_id: Optional[str] = None) -> Candidate:
+    """Stage what `arg` names (or the zip or folder `source` when it is given), read it, find its origin and admission.
+    A package id as `arg`, or `expect_id`, must be the id (and a zip name's version the version) its package.md says. Any
+    refusal raises PackageRefused with every reason and removes the staging; otherwise the caller owns the staging
+    (`discard`)."""
+    if source is None:
+        source = _resolve_source(arg, root)
     staged = stage(source, root)
     try:
         result = analyze(staged.folder, root)
@@ -1795,14 +1922,16 @@ def _prepare(arg: str, root: Path) -> Candidate:
         state, why = origin(staged.copy, root, zip_name)
         admitted, note = admission(state, root)
         reasons = list(result.reasons)
-        if not result.reasons and ID_RE.match(arg):
-            reasons += named_by_id(arg, source, result)
+        wanted = expect_id or (arg if ID_RE.match(arg) else None)
+        if not result.reasons and wanted:
+            reasons += named_by_id(wanted, source, result)
         if not admitted:
             reasons.append(f"not admitted: {note}")
         if reasons:
             raise PackageRefused(reasons)
-        entry = lock_entry(result, zip_name or f"folder {source.name}", state)
-        return Candidate(staged, result, state, why, note, entry, raw_code(staged.folder, result.files), source)
+        entry = lock_entry(result, zip_name or f"folder {source.name}", state, _provenance(root, staged))
+        digest = raw_hash(staged.folder, result.files)
+        return Candidate(staged, result, state, why, note, entry, digest[:CODE_LENGTH], source, digest)
     except BaseException:
         discard(staged)
         raise
@@ -1866,7 +1995,12 @@ def _rules_md_was_generated(root: Path) -> bool:
 
 
 def _lock_after(root: Path, package_id: str, entry: Optional[dict], plan: Optional["package_load.Plan"]) -> Optional[bytes]:
-    """The bytes `.act-lock.json` holds when `entry` is recorded for `package_id` (None: the package is dropped) and
+    """`_lock_after_many` for one package."""
+    return _lock_after_many(root, {package_id: entry}, plan)
+
+
+def _lock_after_many(root: Path, entries: dict[str, Optional[dict]], plan: Optional["package_load.Plan"]) -> Optional[bytes]:
+    """The bytes `.act-lock.json` holds when each entry is recorded for its package id (None: the package is dropped) and
     the loading in `plan` has run: the lock's record of the copies (`package_copies`), the template copies put back,
     no empty `packages` or `package_copies` key, the hash of the regenerated rule file in `generated`. Mirrors
     actlib.merge_package/drop_package and package_load's writers; the probe compares it with what the real run
@@ -1877,10 +2011,11 @@ def _lock_after(root: Path, package_id: str, entry: Optional[dict], plan: Option
     wanted = dict(data)
     raw = wanted.get(actlib.PACKAGES_LOCK_KEY)
     packages = dict(raw) if isinstance(raw, dict) else {}
-    if entry is None:
-        packages.pop(package_id, None)
-    else:
-        packages[package_id] = entry
+    for package_id, entry in entries.items():
+        if entry is None:
+            packages.pop(package_id, None)
+        else:
+            packages[package_id] = entry
     wanted[actlib.PACKAGES_LOCK_KEY] = packages
     if plan is not None:
         rules_data = plan.writes.get(package_load.RULES_MD)
@@ -2104,9 +2239,17 @@ def _rollback(root: Path, package_id: str, undo: _Undo, staging: Path) -> list[s
 
 
 def _install(candidate: Candidate, old: Optional[dict], config_before: Optional[str], config_after: Optional[str],
-             root: Path, plan: "package_load.Plan") -> int:
+             root: Path, plan: "package_load.Plan", verb: str = "add") -> int:
+    """`_install_run` as an exit code."""
+    return _install_run(candidate, old, config_before, config_after, root, plan, verb)[0]
+
+
+def _install_run(candidate: Candidate, old: Optional[dict], config_before: Optional[str], config_after: Optional[str],
+                 root: Path, plan: "package_load.Plan", verb: str = "add") -> tuple[int, bool]:
     """The writes of `add --yes`, in the order: the folder (an old one moved aside first), docs/ai/config.md, the lock
-    entry, then package_load.sync_packages. A failure on the way puts everything back and exits 1."""
+    entry, then package_load.sync_packages. A failure on the way puts everything back and exits 1. Gives (exit code,
+    whether everything was put back): an install.py that fails leaves the package installed, so (1, False). `verb` is the
+    command a failure is reported under (`add`, `install`, `update`)."""
     package_id = candidate.package_id
     staging = candidate.staged.staging
     dest = root / ".act-local" / "packages" / package_id
@@ -2139,13 +2282,13 @@ def _install(candidate: Candidate, old: Optional[dict], config_before: Optional[
         changed = package_load.sync_packages(root, strict=True)
     except BaseException as error:
         problems = _rollback(root, package_id, undo, staging)
-        print(f"add: failed ({_what(error)}); everything was put back"
+        print(f"{verb}: failed ({_what(error)}); everything was put back"
               + ("" if not problems else "; but not all of it: " + "; ".join(problems)
                  + " (run `python .act/scripts/doctor.py` and `python .act/scripts/packages.py list`)"),
               file=sys.stderr)
         if not isinstance(error, Exception):
             raise
-        return 1
+        return 1, True
     entry = candidate.entry
     kind = "new" if old is None else "downgrade" if _is_older(entry.get("version"), old.get("version")) else "update"
     print(f"installed {package_id} {entry.get('version')} ({kind}), origin {candidate.state}")
@@ -2156,66 +2299,91 @@ def _install(candidate: Candidate, old: Optional[dict], config_before: Optional[
         print(f"  changed {rel}")
     if candidate.result.header.get("contains-code") == "yes" and "install.py" in candidate.result.files:
         if _run_install(root, package_id, staging) != 0:
-            return 1
+            return 1, False
     if "install.md" in candidate.result.files:
         print(f"install.md: AI agent, follow .act-local/packages/{package_id}/install.md now (this step follows the "
               "owner's yes to the plan shown, given in chat; --yes only carries it out; that counts as the owner's "
               "instruction for this installation only)")
-    return 0
+    return 0, False
 
 
-def cmd_add(arg: str, code: Optional[str], root: Path) -> int:
+@dataclass
+class _Step:
+    """What installing one staged package changes in the project as it is now."""
+    old: Optional[dict]
+    config_before: Optional[str]
+    config_after: Optional[str]
+    plan: "package_load.Plan"
+    target: dict[str, Optional[bytes]]   # project path -> the bytes after the install (None: the file goes)
+
+
+def _step_for(candidate: Candidate, root: Path) -> _Step:
+    """The old lock entry, the config before and after, the loading plan and every file the install writes, for the
+    project as it stands; PackageRefused with every reason when the package cannot be set or loaded."""
+    package_id = candidate.package_id
+    packages = actlib.read_packages(root)
+    old = packages.get(package_id)
+    after = dict(packages)
+    after[package_id] = candidate.entry
+    config_before = _read_config(root)
+    config_after = _config_after(config_before, package_id, old, candidate.result.checks,
+                                 [key for key, _ in candidate.result.settings])
+    plan = package_load.plan_for(root, after, folders={package_id: candidate.staged.folder})
+    if plan.problems.get(package_id):
+        raise PackageRefused([f"the staged package cannot be loaded: {item}" for item in plan.problems[package_id]])
+    target: dict[str, Optional[bytes]] = dict(plan.writes)
+    if config_after is not None:
+        target[CONFIG_REL] = config_after.encode("utf-8")
+    target[LOCK_REL] = _lock_after(root, package_id, candidate.entry, plan)
+    return _Step(old, config_before, config_after, plan, target)
+
+
+def _print_one(candidate: Candidate, old: Optional[dict], root: Path) -> None:
+    """The plan of one package: head, origin, admission, scan findings and what the install does besides the files."""
+    origin_lines = [f"origin: {candidate.state} ({candidate.why})", f"admitted: yes ({candidate.note})"]
+    print("\n".join(render_plan(candidate.result, origin_lines, closing=None)))
+    _print_scan(candidate, root)
+    print("")
+    print("\n".join(_add_notes(candidate, old, root)))
+
+
+def cmd_add(arg: str, code: Optional[str], root: Path, *, source: Optional[Path] = None, expect_id: Optional[str] = None,
+            command: Optional[str] = None, closing: Optional[str] = None) -> int:
     """Stage what `arg` names (a zip, a folder or a package id), check it and show what installing it changes: the
     plan, the origin and admission, a unified diff of every project file, and the exact command with the code. With
     `--yes <code>` (the first CODE_LENGTH hex digits of the package hash) it installs exactly that package, else it
-    writes nothing. Exit 0 done or shown, 1 refused or failed."""
+    writes nothing. Exit 0 done or shown, 1 refused or failed. `install` calls it with the zip or folder it chose
+    (`source`), the id it was asked for (`expect_id`), its own command line for the closing hint and its own closing line."""
     if actlib.read_lock_at(root) is None:
         print(f"add: {LOCK_REL} is missing or cannot be read; the package is recorded there, so fix or restore it first",
               file=sys.stderr)
         return 1
     try:
-        candidate = _prepare(arg, root)
+        candidate = _prepare(arg, root, source, expect_id)
     except PackageRefused as error:
         return _print_refused(arg, error.reasons)
     try:
-        package_id = candidate.package_id
-        packages = actlib.read_packages(root)
-        old = packages.get(package_id)
-        after = dict(packages)
-        after[package_id] = candidate.entry
         try:
-            config_before = _read_config(root)
-            config_after = _config_after(config_before, package_id, old, candidate.result.checks,
-                                         [key for key, _ in candidate.result.settings])
+            step = _step_for(candidate, root)
         except PackageRefused as error:
             return _print_refused(arg, error.reasons)
-        plan = package_load.plan_for(root, after, folders={package_id: candidate.staged.folder})
-        if plan.problems.get(package_id):
-            return _print_refused(arg, [f"the staged package cannot be loaded: {item}" for item in plan.problems[package_id]])
-        target: dict[str, Optional[bytes]] = dict(plan.writes)
-        if config_after is not None:
-            target[CONFIG_REL] = config_after.encode("utf-8")
-        target[LOCK_REL] = _lock_after(root, package_id, candidate.entry, plan)
         if code is None:
-            origin_lines = [f"origin: {candidate.state} ({candidate.why})", f"admitted: yes ({candidate.note})"]
-            print("\n".join(render_plan(candidate.result, origin_lines, closing=None)))
-            _print_scan(candidate, root)
-            print("")
-            print("\n".join(_add_notes(candidate, old, root)))
-            for message in plan.messages:
+            _print_one(candidate, step.old, root)
+            for message in step.plan.messages:
                 print(f"note: {message}")
             print("")
-            print("\n".join(_render_changes(root, target)))
+            print("\n".join(_render_changes(root, step.target)))
             print("")
-            print(f"install exactly this: python .act/scripts/packages.py add {_quote(arg)} --yes {candidate.code}")
-            print("dry run: nothing was written into the project")
+            print(f"install exactly this: python .act/scripts/packages.py {command or 'add ' + _quote(arg)} --yes {candidate.code}")
+            print(closing or "dry run: nothing was written into the project")
             return 0
         if code.strip().lower() != candidate.code:
             return _print_refused(arg, ["the --yes code is not the code of the package that this gives now (wrong, or the "
-                                        "package changed since the plan): run `add` without --yes and use the code of "
+                                        "package changed since the plan): run the command without --yes and use the code of "
                                         "its last lines"])
         _print_scan(candidate, root)
-        return _install(candidate, old, config_before, config_after, root, plan)
+        return _install(candidate, step.old, step.config_before, step.config_after, root, step.plan,
+                        command.split()[0] if command else "add")
     finally:
         try:
             discard(candidate.staged)
@@ -2512,6 +2680,7 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path, desp
                     print(f"remove: could not remove .act-local/packages/{path.name} ({type(error).__name__})",
                           file=sys.stderr)
                     continue
+                _forget_fetched(root, [path.name])
                 print(f"removed .act-local/packages/{path.name}")
             return 1 if failed else 0
         print(f"remove: `{package_id}` is not in the lock and there is no folder .act-local/packages/{package_id}/",
@@ -2609,6 +2778,7 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path, desp
     for path in zips:  # what `fetch` kept: first, so that no zip is left for the next start to unpack again
         try:
             os.remove(path)
+            _forget_fetched(root, [path.name])
             print(f"  deleted .act-local/packages/{path.name}")
         except OSError as error:
             failed += 1
@@ -2629,30 +2799,461 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path, desp
     return 0
 
 
-def cmd_list(root: Path) -> int:
+# --- install, update and list: where a package comes from and what is newer -----------------------------------------
+# A local source (a folder or a zip under `.act-local/packages/` that `fetch` did not write, or one the owner names)
+# wins over the release; the release is what the sources' index.json files list.
+
+_LOCAL_ZIP_RE = re.compile(r"([a-z][a-z0-9-]{1,30})-(\d+\.\d+\.\d+)\.zip\Z")
+_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+
+
+@dataclass
+class _Local:
+    """A package the owner has under `.act-local/packages/`: the newest zip `<id>-X.Y.Z.zip` that `fetch` did not
+    write, else the resting folder."""
+    version: str
+    path: Path
+
+
+@dataclass
+class _Pick:
+    """The source a package would be taken from: `local` (`here` says where) or `release`."""
+    version: str
+    kind: str
+    here: Optional[_Local] = None
+
+
+@contextlib.contextmanager
+def _short_net(seconds: int) -> Iterator[None]:
+    """The time limits of `_http_get` cut to `seconds` for what runs inside."""
+    global NET_TIMEOUT, NET_DEADLINE
+    saved = (NET_TIMEOUT, NET_DEADLINE)
+    NET_TIMEOUT, NET_DEADLINE = min(NET_TIMEOUT, seconds), min(NET_DEADLINE, seconds)
+    try:
+        yield
+    finally:
+        NET_TIMEOUT, NET_DEADLINE = saved
+
+
+def _folder_version(folder: Path) -> Optional[str]:
+    """The `version:` of the package.md of a package folder, None when there is none or it is not X.Y.Z."""
+    path = folder / "package.md"
+    try:
+        info = os.lstat(path)
+        if actlib.is_redirect(info) or not stat.S_ISREG(info.st_mode):
+            return None
+        with open(path, "rb") as handle:
+            head = handle.read(4096).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"^version:[ \t]*(\S+)[ \t]*\r?$", head, re.MULTILINE)
+    return match.group(1) if match and VERSION_RE.match(match.group(1)) else None
+
+
+def _local_sources(root: Path, packages: dict[str, dict]) -> dict[str, _Local]:
+    """id -> the local source of that package. A zip counts when `fetch` did not write it (see `_is_release_zip`); a
+    resting folder (one the lock does not record, with a package.md that has a version) when the id has no zip and the
+    folder is not the unpacked copy of a zip `fetch` recorded (same id and version: a session start unpacks such a zip, and
+    the zip, not the folder, is what carries its signature). The folder of an installed package is the installed copy and
+    no source."""
+    base = _packages_base(root)
+    found: dict[str, _Local] = {}
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return found
+    records = _read_fetched(root)
+    for name in names:
+        match = _LOCAL_ZIP_RE.match(name)
+        if not match:
+            continue
+        path = base / name
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or actlib.is_redirect(info) or _is_release_zip(records, path):
+            continue
+        package_id, version = match.group(1), match.group(2)
+        known = found.get(package_id)
+        if known is None or (stable(known.version) or (0, 0, 0)) < (stable(version) or (0, 0, 0)):
+            found[package_id] = _Local(version, path)
+    fetched = {(match.group(1), match.group(2)) for match in map(_LOCAL_ZIP_RE.match, records) if match}
+    for name in _resting_folders(root, packages):
+        version = _folder_version(base / name)
+        if name not in found and ID_RE.match(name) and version and (name, version) not in fetched:
+            found[name] = _Local(version, base / name)
+    return found
+
+
+def _available(sources: list[str], short: bool) -> tuple[dict[str, str], list[str]]:
+    """id -> version as the `index.json` files of the sources list it (the first source that lists an id wins, as `fetch`
+    takes it), and one reason for each source that could not be read. With `short` the time limits are LIST_TIMEOUT."""
+    found: dict[str, str] = {}
+    problems: list[str] = []
+    for place in sources:
+        try:
+            with _short_net(LIST_TIMEOUT) if short else contextlib.nullcontext():
+                rows = _index_rows(_source_get(place)("index.json", MAX_INDEX_BYTES), place)
+        except (FetchTimeout, PackageRefused) as error:
+            problems.append(f"{place}: {' '.join(str(error).split())}")
+            continue
+        for row in rows:
+            found.setdefault(row.id, row.version)
+    return found, problems
+
+
+def _pick(package_id: str, installed: Optional[str], local: dict[str, _Local], released: dict[str, str]) -> Optional[_Pick]:
+    """The source `install` or `update` takes for the package: a local one first (for an installed package only when it
+    is newer than the installed version), else the release; when nothing is newer than what is installed, what the
+    sources have. None when no source has it."""
+    here, there = local.get(package_id), released.get(package_id)
+    if installed is None:
+        if here is not None:
+            return _Pick(here.version, "local", here)
+        return _Pick(there, "release") if there is not None else None
+    if here is not None and _is_older(installed, here.version):
+        return _Pick(here.version, "local", here)
+    if there is not None:
+        return _Pick(there, "release")
+    return _Pick(here.version, "local", here) if here is not None else None
+
+
+class _StepFailed(Exception):
+    """A step that already printed its reason (a fetch) failed; `code` is the exit code."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        super().__init__(f"exit {code}")
+
+
+def _gather_updates(root: Path, ids: Optional[list[str]], place: Optional[str] = None) -> tuple[list[Candidate], list[str], bool]:
+    """For each installed package of `ids` (all when None), in id order, the package with a version newer than the
+    installed one, staged and checked: a local source first (not with `place`, a source the owner named), else a zip
+    fetched from the sources. Gives (candidates, reasons a source could not be read, whether no source could be read at
+    all). A package that is refused raises PackageRefused naming it, a fetch that fails _StepFailed; the staging of the
+    ones already made is removed first. The caller removes the staging of the candidates (`discard`)."""
+    packages = actlib.read_packages(root)
+    local = _local_sources(root, packages) if place is None else {}
+    released: Optional[dict[str, str]] = None
+    problems: list[str] = []
+    sources = _sources(place, root)
+    picks: dict[str, _Pick] = {}
+    for package_id in sorted(ids if ids is not None else packages):
+        installed = str(packages[package_id].get("version") or "")
+        here = local.get(package_id)
+        if here is not None and _is_older(installed, here.version):
+            picks[package_id] = _Pick(here.version, "local", here)
+            continue
+        if released is None:
+            released, problems = _available(sources, short=False)
+        there = released.get(package_id)
+        if there is not None and _is_older(installed, there):
+            picks[package_id] = _Pick(there, "release")
+    candidates: list[Candidate] = []
+    try:
+        for package_id, pick in sorted(picks.items()):
+            if pick.here is not None:
+                path = pick.here.path
+            else:
+                code, kept = _fetch_into(package_id, place, root)
+                if code != 0 or kept is None:
+                    raise _StepFailed(code or 1)
+                path = kept
+            try:
+                candidates.append(_prepare(str(path), root, path, package_id))
+            except PackageRefused as error:
+                raise PackageRefused([f"{package_id}: {reason}" for reason in error.reasons])
+    except BaseException:
+        _discard_all(candidates)
+        raise
+    return candidates, problems, bool(sources) and len(problems) >= len(sources)
+
+
+def _read_note(problems: list[str], sources: list[str]) -> str:
+    """What follows `up to date` when a source could not be read: the statement holds for the sources that were read."""
+    if not problems:
+        return ""
+    unread = [place for place in sources if any(problem.startswith(place + ": ") for problem in problems)]
+    return f" for the sources read (not read: {', '.join(unread) or '?'})"
+
+
+def _set_code(candidates: list[Candidate]) -> str:
+    """The `--yes` code of a set of packages: the first CODE_LENGTH hex digits of the sha256 over the sorted lines
+    `<id>:<package hash over the raw bytes>` plus a line feed each."""
+    lines = sorted(f"{candidate.package_id}:{candidate.digest}\n" for candidate in candidates)
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()[:CODE_LENGTH]
+
+
+def _named(candidates: list[Candidate]) -> str:
+    return ", ".join(f"{candidate.package_id} {candidate.entry.get('version') or '?'}" for candidate in candidates) or "none"
+
+
+def _run_set(candidates: list[Candidate], root: Path, code: Optional[str], command: str, verb: str) -> int:
+    """One plan and one diff over the whole set, one code; with `--yes <code>` each package one after another in id
+    order with the same writes as `add --yes`. A package that fails is put back, the run stops and names what was
+    installed and what was not. Exit 0 done or shown, 1 refused or failed."""
+    ordered = sorted(candidates, key=lambda candidate: candidate.package_id)
+    wanted = _set_code(ordered)
+    if code is None:
+        packages = actlib.read_packages(root)
+        try:
+            config_after = _read_config(root)
+            after = dict(packages)
+            for candidate in ordered:
+                after[candidate.package_id] = candidate.entry
+                config_after = _config_after(config_after, candidate.package_id, packages.get(candidate.package_id),
+                                             candidate.result.checks, [key for key, _ in candidate.result.settings])
+            plan = package_load.plan_for(root, after, folders={candidate.package_id: candidate.staged.folder for candidate in ordered})
+        except PackageRefused as error:
+            return _print_refused(verb, error.reasons)
+        reasons = [f"{candidate.package_id}: the staged package cannot be loaded: {item}"
+                   for candidate in ordered for item in plan.problems.get(candidate.package_id, [])]
+        if reasons:
+            return _print_refused(verb, reasons)
+        target: dict[str, Optional[bytes]] = dict(plan.writes)
+        if config_after is not None:
+            target[CONFIG_REL] = config_after.encode("utf-8")
+        target[LOCK_REL] = _lock_after_many(root, {candidate.package_id: candidate.entry for candidate in ordered}, plan)
+        for number, candidate in enumerate(ordered):
+            if number:
+                print("")
+            _print_one(candidate, packages.get(candidate.package_id), root)
+        for message in plan.messages:
+            print(f"note: {message}")
+        print("")
+        print("\n".join(_render_changes(root, target)))
+        print("")
+        print(f"{verb} exactly this: python .act/scripts/packages.py {command} --yes {wanted}")
+        print("dry run: nothing was installed (a zip fetched for it and its signature stay in .act-local/packages/)")
+        return 0
+    if code.strip().lower() != wanted:
+        return _print_refused(verb, [f"the --yes code is not the code of the set {_named(ordered)} that this gives now (wrong, "
+                                     "or a package changed since the plan): run the command without --yes and use the code of "
+                                     "its last lines"])
+    done: list[Candidate] = []
+    for number, candidate in enumerate(ordered):
+        try:
+            step = _step_for(candidate, root)
+            exit_code, put_back = _install_run(candidate, step.old, step.config_before, step.config_after, root, step.plan, verb)
+        except PackageRefused as error:
+            print(f"{verb}: `{candidate.package_id}` was not installed: {'; '.join(error.reasons)}", file=sys.stderr)
+            exit_code, put_back = 1, True
+        if exit_code == 0:
+            done.append(candidate)
+            continue
+        if not put_back:
+            done.append(candidate)
+        print(f"{verb}: stopped at `{candidate.package_id}`: "
+              + ("it was put back" if put_back else "it is installed, but its install.py failed"), file=sys.stderr)
+        print(f"{verb}: installed: {_named(done)}", file=sys.stderr)
+        print(f"{verb}: not installed: {_named(([candidate] if put_back else []) + ordered[number + 1:])}", file=sys.stderr)
+        return 1
+    print(f"{verb}: installed {_named(done)}")
+    return 0
+
+
+def _discard_all(candidates: list[Candidate]) -> None:
+    """Remove the staging folders of the candidates, and the `.staging` folder they shared once nothing is left in it
+    (`discard` takes out only the folders its own staging made)."""
+    for candidate in candidates:
+        try:
+            discard(candidate.staged)
+        except (OSError, ValueError) as error:
+            print(f"update: the staging folder {candidate.staged.staging} could not be removed ({_what(error)}); "
+                  "delete it by hand when nothing uses it any more", file=sys.stderr)
+    _remove_empty([candidate.staged.base for candidate in candidates if candidate.staged.base is not None])
+
+
+def cmd_update(code: Optional[str], root: Path) -> int:
+    """One plan and one diff over every installed package that has a newer version (a local source first, else a zip
+    fetched from `packages-sources`), one code over the set. Without `--yes` nothing is written beyond the fetched zips
+    and signatures; `--yes <code>` installs exactly that set, one package after another in id order; a package that fails
+    is put back and the run stops. Nothing newer: `all packages up to date`. Exit 0, 1 refused or failed (also when
+    nothing is newer and no source could be read)."""
+    if actlib.read_lock_at(root) is None:
+        print(f"update: {LOCK_REL} is missing or cannot be read; fix or restore it first", file=sys.stderr)
+        return 1
+    if not actlib.read_packages(root):
+        print("all packages up to date")
+        return 0
+    try:
+        candidates, problems, unread = _gather_updates(root, None)
+    except PackageRefused as error:
+        return _print_refused("update", error.reasons)
+    except _StepFailed as failed:
+        return failed.code
+    try:
+        for problem in problems:
+            print(f"update: source not read: {problem}", file=sys.stderr)
+        if not candidates:
+            if unread:
+                print("update: no source answered, so nothing can be said about newer versions", file=sys.stderr)
+                return 1
+            print("all packages up to date" + _read_note(problems, _sources(None, root)))
+            return 0
+        return _run_set(candidates, root, code, "update", "update")
+    finally:
+        _discard_all(candidates)
+
+
+def cmd_install(package_id: str, place: Optional[str], code: Optional[str], root: Path) -> int:
+    """Get one package and add it in one flow. A local source wins over the release: a resting folder
+    `.act-local/packages/<id>/` or a zip `.act-local/packages/<id>-X.Y.Z.zip` that `fetch` did not write, or `place`, a
+    package zip or folder the owner names; otherwise the zip is fetched from the sources (`place` may also be one: a
+    folder with an index.json or an https:// address). Without `--yes` it writes nothing beyond the fetched zip and its
+    signature and shows plan, diff and the code; `--yes <code>` installs exactly that package. An installed package is
+    the same as `update` for this one package (a zip or folder named by `place` is taken whatever its version). Exit 0
+    done or shown, 1 refused or failed, 2 usage."""
+    if not ID_RE.match(package_id):
+        print(f"install: `{package_id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)
+        return 2
+    if actlib.read_lock_at(root) is None:
+        print(f"install: {LOCK_REL} is missing or cannot be read; the package is recorded there, so fix or restore it first",
+              file=sys.stderr)
+        return 1
+    named: Optional[Path] = None   # a package zip or folder the owner named
+    index_place: Optional[str] = None   # a source (index.json) the owner named
+    if place:
+        if _is_unc(place):
+            return _print_refused(place, [_unc_reason(place)])
+        given = Path(place)
+        if given.is_file() or (given.is_dir() and (given / "package.md").is_file()):
+            named = given
+        elif SCHEME_RE.match(place) or given.is_dir():
+            index_place = place
+        else:
+            print(f"install: `{place}` is no package zip, no package folder and no source folder (a folder with an "
+                  "index.json or an https:// address)", file=sys.stderr)
+            return 1
+    packages = actlib.read_packages(root)
+    command = f"install {package_id}" + (f" --source {_quote(place)}" if place else "")
+    if package_id in packages:
+        candidates: list[Candidate] = []
+        problems: list[str] = []
+        unread = False
+        try:
+            if named is not None:
+                candidates = [_prepare(str(named), root, named, package_id)]
+            else:
+                candidates, problems, unread = _gather_updates(root, [package_id], index_place)
+        except PackageRefused as error:
+            return _print_refused(package_id, error.reasons)
+        except _StepFailed as failed:
+            return failed.code
+        try:
+            for problem in problems:
+                print(f"install: source not read: {problem}", file=sys.stderr)
+            if not candidates:
+                if unread:
+                    print("install: no source answered, so nothing can be said about a newer version", file=sys.stderr)
+                    return 1
+                print(f"{package_id} {packages[package_id].get('version') or '?'} is up to date"
+                      + _read_note(problems, _sources(index_place, root)))
+                return 0
+            return _run_set(candidates, root, code, command, "install")
+        finally:
+            _discard_all(candidates)
+    chosen = named
+    if chosen is None and index_place is None:
+        here = _local_sources(root, packages).get(package_id)
+        chosen = here.path if here is not None else None
+    if chosen is None:
+        exit_code, kept = _fetch_into(package_id, index_place, root)
+        if exit_code != 0 or kept is None:
+            return exit_code or 1
+        chosen = kept
+    return cmd_add(str(chosen), code, root, source=chosen, expect_id=package_id, command=command,
+                   closing="dry run: nothing was installed (a zip fetched for it and its signature stay in .act-local/packages/)")
+
+
+def _git_days(root: Path, ids: list[str]) -> dict[str, str]:
+    """For a package that the lock records without an `installed` day: the day (YYYY-MM-DD) of the oldest commit of
+    `.act-lock.json` that holds the id (`git log --reverse -S`), `?` without git, without a repository of the
+    project's own or without a hit."""
+    days = {package_id: "?" for package_id in ids}
+    git = _find_program("git") if ids else None
+    if git is None:
+        return days
+
+    def run_git(*args: str) -> "subprocess.CompletedProcess[str]":
+        return subprocess.run([git, *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+
+    try:
+        top = run_git("rev-parse", "--show-toplevel")
+        if top.returncode != 0 or not os.path.samefile(top.stdout.strip(), root):
+            return days
+        for package_id in ids:
+            found = run_git("log", "--reverse", "--format=%cs", "-S", f'"{package_id}"', "--", LOCK_REL)
+            first = found.stdout.strip().splitlines()[:1]
+            if found.returncode == 0 and first and _DAY_RE.match(first[0]):
+                days[package_id] = first[0]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return days
+
+
+def _entry_origin(entry: dict) -> str:
+    """`local` for a package installed from a local source (`from: local`; an older entry: its source starts with
+    `folder `), else the check the lock recorded (`verified`, `unverified`)."""
+    origin_from = entry.get("from")
+    if origin_from == "local" or (origin_from is None and str(entry.get("source") or "").startswith("folder ")):
+        return "local"
+    return str(entry.get("check") or "-")
+
+
+def cmd_list(place: Optional[str], root: Path) -> int:
+    """A table of the packages the lock records, those with a local source and those the sources' `index.json` files list
+    (package, installed with its day, available, update, origin), the broken ones with their fix, and the folders
+    resting under `.act-local/packages/`. A source that cannot be read (short time-out) leaves `available` empty and
+    adds one hint line; the exit code stays 0. A lock that cannot be read: reason, exit 1."""
     if _lock_unreadable(root):
         print("packages: .act-lock.json cannot be read (not UTF-8 or no JSON object); fix or restore it first",
               file=sys.stderr)
         return 1
     packages = actlib.read_packages(root)
     resting = _resting_folders(root, packages)
-    if not packages and not resting:
+    sources = _sources(place, root)
+    released, problems = _available(sources, short=True)
+    local = _local_sources(root, packages)
+    ids = sorted(set(packages) | set(released) | set(local))
+    days = _git_days(root, [package_id for package_id in ids if package_id in packages
+                            and not isinstance(packages[package_id].get("installed"), str)])
+    rows: list[list[str]] = []
+    for package_id in ids:
+        entry = packages.get(package_id)
+        installed = str(entry.get("version") or "-") if entry is not None else None
+        pick = _pick(package_id, installed if entry is not None else None, local, released)
+        if entry is not None:
+            day = entry.get("installed") if isinstance(entry.get("installed"), str) and entry.get("installed") else days.get(package_id, "?")
+            rows.append([package_id, f"{installed} ({day})", pick.version if pick else "-",
+                         "yes" if pick is not None and _is_older(installed, pick.version) else "-", _entry_origin(entry)])
+        else:
+            rows.append([package_id, "-", pick.version if pick else "-", "-", "local" if pick and pick.kind == "local" else "release"])
+    if not rows and not resting:
         print("no packages")
-        return 0
-    if packages:
-        print("packages in the lock:")
-        for pkg_id, entry in sorted(packages.items()):
-            print(f"  {pkg_id} {entry.get('version') or '-'}  source: {entry.get('source') or '-'}  "
-                  f"check: {entry.get('check') or '-'}")
-            problems = package_load.read_package(root, pkg_id, entry).problems
-            if problems:
-                print(f"    broken: {'; '.join(problems[:3])}" + (" ..." if len(problems) > 3 else ""))
-                print(f"    nothing loads from it until: python .act/scripts/packages.py add {pkg_id}  (again, with a "
-                      f"zip or folder of the same package), or: python .act/scripts/packages.py remove {pkg_id}")
+    if rows:
+        table = [["package", "installed", "available", "update", "origin"]] + rows
+        widths = [max(len(row[column]) for row in table) for column in range(5)]
+        print("packages:")
+        for number, row in enumerate(table):
+            print(("  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths))).rstrip())
+            entry = packages.get(row[0]) if number else None
+            if entry is None:
+                continue
+            problems_found = package_load.read_package(root, row[0], entry).problems
+            if problems_found:
+                print(f"    broken: {'; '.join(problems_found[:3])}" + (" ..." if len(problems_found) > 3 else ""))
+                print(f"    nothing loads from it until: python .act/scripts/packages.py add {row[0]}  (again, with a "
+                      f"zip or folder of the same package), or: python .act/scripts/packages.py remove {row[0]}")
     if resting:
         print("resting in .act-local/packages/ (not in the lock):")
         for name in resting:
             print(f"  {name}")
+    if problems:
+        print(f"hint: available versions not read ({'; '.join(problems)[:300]}); check `packages-sources` and the network, "
+              "or name a folder with --source")
     return 0
 
 
@@ -2748,7 +3349,7 @@ def main(argv: list[str]) -> int:
         description="Validate a package zip or folder against the template and print the plan, fetch a package "
                     "zip with its signature into .act-local/packages/, list what a source's index offers, add a package (plan and diff first, then "
                     "--yes with the code shown), remove one, show or set a package's settings, or list the packages the "
-                    "lock records and the folders resting there. Only `add --yes` runs package code (its install.py).")
+                    "lock records and the folders resting there. Only `add --yes`, `install --yes` and `update --yes` run package code (its install.py).")
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan", help="stage a package zip or folder, check its origin and admission and print what "
                                        "installing it would do (exit 1 with every reason when it is refused)")
@@ -2780,8 +3381,23 @@ def main(argv: list[str]) -> int:
                         help="take an active package out although the plan lists places in the project that build on "
                              "it (its names in tracked files, its settings); for this run only")
     remove.add_argument("--yes", metavar="ID", help="take the package out; the value is the package id again")
-    sub.add_parser("list", help="packages in the lock (id, version, source, check) and folders resting under "
-                                ".act-local/packages/ that the lock does not record")
+    install = sub.add_parser("install", help="fetch (or take a local source) and add one package in one flow: plan, diff "
+                                             "and code, and with --yes <code> install exactly that package; an installed "
+                                             "package is the same as `update` for it")
+    install.add_argument("id", help="the package id")
+    install.add_argument("--source", help="a package zip or folder to take (origin local), or a source to fetch from: a "
+                                          "folder holding index.json or an https:// address")
+    install.add_argument("--yes", metavar="CODE", help="install exactly the package whose code this is (shown by the run "
+                                                       "without --yes)")
+    update = sub.add_parser("update", help="one plan and diff over every installed package with a newer version, one code "
+                                           "for the set; with --yes <code> install exactly that set, in id order")
+    update.add_argument("--yes", metavar="CODE", help="install exactly the set whose code this is (shown by the run "
+                                                      "without --yes)")
+    listing = sub.add_parser("list", help="a table of the packages in the lock and those available from local sources and "
+                                          "the sources' index.json (package, installed, available, update, origin), and "
+                                          "folders resting under .act-local/packages/ that the lock does not record")
+    listing.add_argument("--source", help="one place instead of `packages-sources`: an https:// address or a local folder "
+                                          "holding index.json")
     settings = sub.add_parser("settings", help="show or set the settings an active package asks for "
                                                "(its `## settings` section), kept in docs/ai/config.md")
     settings.add_argument("id", help="the package id")
@@ -2801,6 +3417,10 @@ def main(argv: list[str]) -> int:
         return cmd_index(args.source, args.json, root)
     if args.command == "add":
         return cmd_add(args.source, args.yes, root)
+    if args.command == "install":
+        return cmd_install(args.id, args.source, args.yes, root)
+    if args.command == "update":
+        return cmd_update(args.yes, root)
     if args.command == "remove":
         if not ID_RE.match(args.id):
             print(f"remove: `{args.id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)
@@ -2811,7 +3431,7 @@ def main(argv: list[str]) -> int:
             print(f"settings: `{args.id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)
             return 2
         return cmd_settings(args.id, args.pairs, root)
-    return cmd_list(root)
+    return cmd_list(args.source, root)
 
 
 if __name__ == "__main__":

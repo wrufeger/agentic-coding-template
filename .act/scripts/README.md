@@ -39,7 +39,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `move_doc.py` | Moves a document (a file, or a folder with everything in it) below docs/ to a new place and pulls the references along, so a reorganisation… | skill `act-audit-docs` |
 | `package_load.py` | Loading of the active packages (the lock's `packages` record, folders under .act-local/packages/): what a package brings takes effect in… | library |
 | `package_scan.py` | The static scan of a package folder: what in it can act on the project beyond text. It only reads the folder - it never imports, runs or… | direct (reads the folder only, runs nothing in it) |
-| `packages.py` | Gets a package, reads it and makes it active or inactive: validates a package folder or zip against the template and prints what installing… | direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip` and `.zip.sig` only; `add --yes` also runs the package's `install.py`) |
+| `packages.py` | Gets a package, reads it and makes it active or inactive: validates a package folder or zip against the template and prints what installing… | direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip`, `.zip.sig` and the provenance record `fetched.json` only; `install` and `update` without `--yes` fetch the same files, nothing else; `add --yes`, `install --yes` and `update --yes` also run the package's `install.py`) |
 | `recurring.py` | Recurring tasks with a due date. The project keeps them in one versioned file, docs/ai/recurring.md: a Markdown table with the task, its… | direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`) |
 | `rules.py` | Read the *effective* rules — the template's rule sets after the project's own checkboxes, replacements and additions are applied. One… | direct |
 | `script_docs.py` | Generate .act/scripts/README.md — a reference for every script under .act/scripts/, built from each script's own `--help` output plus a… | direct |
@@ -982,19 +982,19 @@ usage: package_scan.py <package folder>
 
 ## `packages.py`
 
-Call: direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip` and `.zip.sig` only; `add --yes` also runs the package's `install.py`)
+Call: direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip`, `.zip.sig` and the provenance record `fetched.json` only; `install` and `update` without `--yes` fetch the same files, nothing else; `add --yes`, `install --yes` and `update --yes` also run the package's `install.py`)
 
 ```text
-usage: packages.py [-h] {plan,fetch,index,add,remove,list,settings} ...
+usage: packages.py [-h] {plan,fetch,index,add,remove,install,update,list,settings} ...
 
 Validate a package zip or folder against the template and print the plan, fetch a package zip with
 its signature into .act-local/packages/, list what a source's index offers, add a package (plan
 and diff first, then --yes with the code shown), remove one, show or set a package's settings, or
-list the packages the lock records and the folders resting there. Only `add --yes` runs package
-code (its install.py).
+list the packages the lock records and the folders resting there. Only `add --yes`, `install
+--yes` and `update --yes` run package code (its install.py).
 
 positional arguments:
-  {plan,fetch,index,add,remove,list,settings}
+  {plan,fetch,index,add,remove,install,update,list,settings}
     plan                stage a package zip or folder, check its origin and admission and print
                         what installing it would do (exit 1 with every reason when it is refused)
     fetch               download a package zip and its signature into .act-local/packages/ (never
@@ -1006,8 +1006,15 @@ positional arguments:
                         project file) and with --yes <code> install it; the same id again is an
                         update
     remove              show what taking a package out changes and with --yes <id> do it
-    list                packages in the lock (id, version, source, check) and folders resting
-                        under .act-local/packages/ that the lock does not record
+    install             fetch (or take a local source) and add one package in one flow: plan, diff
+                        and code, and with --yes <code> install exactly that package; an installed
+                        package is the same as `update` for it
+    update              one plan and diff over every installed package with a newer version, one
+                        code for the set; with --yes <code> install exactly that set, in id order
+    list                a table of the packages in the lock and those available from local sources
+                        and the sources' index.json (package, installed, available, update,
+                        origin), and folders resting under .act-local/packages/ that the lock does
+                        not record
     settings            show or set the settings an active package asks for (its `## settings`
                         section), kept in docs/ai/config.md
 
@@ -1086,13 +1093,40 @@ options:
   --yes ID        take the package out; the value is the package id again
 ```
 
-### `packages.py list`
+### `packages.py install`
 
 ```text
-usage: packages.py list [-h]
+usage: packages.py install [-h] [--source SOURCE] [--yes CODE] id
+
+positional arguments:
+  id               the package id
+
+options:
+  -h, --help       show this help message and exit
+  --source SOURCE  a package zip or folder to take (origin local), or a source to fetch from: a
+                   folder holding index.json or an https:// address
+  --yes CODE       install exactly the package whose code this is (shown by the run without --yes)
+```
+
+### `packages.py update`
+
+```text
+usage: packages.py update [-h] [--yes CODE]
 
 options:
   -h, --help  show this help message and exit
+  --yes CODE  install exactly the set whose code this is (shown by the run without --yes)
+```
+
+### `packages.py list`
+
+```text
+usage: packages.py list [-h] [--source SOURCE]
+
+options:
+  -h, --help       show this help message and exit
+  --source SOURCE  one place instead of `packages-sources`: an https:// address or a local folder
+                   holding index.json
 ```
 
 ### `packages.py settings`

@@ -88,7 +88,7 @@ SCRIPT_INFO: dict[str, dict[str, str]] = {
     "manifest.py": {"kind": "direct"},
     "package_load.py": {"kind": "library"},
     "package_scan.py": {"kind": "direct", "note": "reads the folder only, runs nothing in it"},
-    "packages.py": {"kind": "direct", "note": "`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip` and `.zip.sig` only; `add --yes` also runs the package's `install.py`"},
+    "packages.py": {"kind": "direct", "note": "`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip`, `.zip.sig` and the provenance record `fetched.json` only; `install` and `update` without `--yes` fetch the same files, nothing else; `add --yes`, `install --yes` and `update --yes` also run the package's `install.py`"},
     "recurring.py": {"kind": "direct", "note": "reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`"},
     "rules.py": {"kind": "direct"},
     "script_docs.py": {"kind": "direct"},

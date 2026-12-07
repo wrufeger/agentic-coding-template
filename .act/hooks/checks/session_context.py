@@ -815,7 +815,7 @@ def _package_notes(root: Path, config: dict[str, str], write: bool) -> tuple[lis
             have = _parse_version(str(active[package_id].get("version", "")))
             if ask and have is not None and version > have:
                 printed.append(f"[act] package {package_id}: newer version {_version_text(version)} ready (have "
-                               f"{_version_text(have)}): `/act-packages add {package_id}` shows the plan and the diff")
+                               f"{_version_text(have)}): `/act-packages update` shows the plan and the diff")
             continue
         if os.path.lexists(root / ".act-local" / "packages" / package_id):
             continue  # resting, never installed: nothing is "had"; the `rests in` line below names it once per version

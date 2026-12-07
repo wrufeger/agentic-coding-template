@@ -175,7 +175,9 @@ counts as `block`.
 ```
 
 File names are plain names without a path part. Fetch writes `.act-local/packages/<id>-<version>.zip` and its `.sig`,
-prints the origin, and never unpacks or activates anything.
+prints the origin, and never unpacks or activates anything. It also records, per zip name, the source, the sha256 of the
+zip and the day in `.act-local/packages/fetched.json`: a zip or folder that is not listed there with the same sha256 is
+**local**, a listed one a **release** file.
 
 An entry may also carry optional fields that only inform a reader and are never used to fetch: `contents` (the text
 of the package's `## Contents` section), `tools` and `stack` (a comma list or a list of strings; `tools` as in the
@@ -236,9 +238,30 @@ check modules or setting keys; its settings set in `docs/ai/config.md` are named
 place stands, or while that search could not run, unless `--despite-uses` is given; the package format has no
 `requires` field, so a dependency written in other words is not found. For an id with neither a lock entry nor a folder, `remove <id>` names the files
 `fetch` kept for it (`<id>-X.Y.Z.zip` and `.zip.sig` in `.act-local/packages/`) and `--yes <id>` deletes them.
-`add` followed by `remove` leaves the project byte for byte as it was. `packages.py list`
-shows the lock's packages and the resting folders and names a broken package (its folder is missing or a file differs
-from the lock) with the fix: `add <id>` again, or `remove <id>`.
+`add` followed by `remove` leaves the project byte for byte as it was. `packages.py list [--source <place>]`
+prints a table with one row per package: package, installed (version and day), available, update (`yes` when the
+available version is newer) and origin. Installed comes from the lock (an older entry without `installed` takes the
+day of the oldest commit of `.act-lock.json` that names the id, `?` without git or a hit); available from the
+sources' `index.json` (a short time-out: a source that does not answer leaves it empty and adds one hint line, the
+exit stays 0) and from local sources, and a package that is available but not installed is listed too. Origin: an
+installed package is `local` when it came from a local source, else the lock's check; one not installed `local` or
+`release`. A broken package (its folder is missing or a file differs from the lock) gets the fix under its row: `add
+<id>` again, or `remove <id>`; the folders resting in `.act-local/packages/` are listed after the table.
+
+`packages.py install <id> [--source <place>]` is fetch and add in one flow. A local source wins over the release: the
+resting folder `.act-local/packages/<id>/` or the newest zip `<id>-X.Y.Z.zip` there that `fetch` did not write, or
+`--source`, a package zip or folder the owner names (a folder with an `index.json` or an `https://` address is a source
+to fetch from instead). Otherwise the zip is fetched from `packages-sources`. Without `--yes` it writes nothing beyond the
+fetched zip and its signature and prints the plan of `add` with the line `install exactly this: ... install <id> --yes
+<code>`; `--yes <code>` installs exactly that package. For an installed package it is the same as `update` for this one
+package.
+
+`packages.py update` makes one plan and one diff over every installed package that has a newer version, a local zip first,
+else one fetched from the sources, and one code over the set: the first 12 hex digits of the sha256 over the sorted lines
+`<id>:<package hash over the raw bytes>`, each ended by a line feed. Without `--yes` nothing is written beyond the fetched
+zips and signatures. `--yes <code>` installs exactly that set, one package after another in id order with the writes of
+`add --yes`; a package that fails is put back, the run stops, the message names the packages installed and not installed,
+and the exit is 1. Nothing newer: `all packages up to date`, exit 0. A package that is refused refuses the whole set.
 
 ## Settings
 
@@ -269,9 +292,22 @@ The lock (`.act-lock.json`) records installed packages under `packages`, per id:
 
 ```json
 {"<id>": {"version": "1.0.0", "source": "...", "sha256": "...", "check": "verified",
+          "installed": "2026-12-07", "from": "release",
           "files": {"<path in the package>": "<sha256>"}, "units": ["skill:<id>-x", "rule:R-<id>-y"],
           "extends": ["role:reviewer"], "config": ["<check>: <value>"]}}
 ```
+
+The fields:
+
+- `version`: the installed version (`X.Y.Z`).
+- `source`: the zip file name or `folder <name>` it came from.
+- `sha256`: the package hash, below.
+- `check`: the origin at install time (`verified` or `unverified`).
+- `installed`: the day of the add (`YYYY-MM-DD`); an entry written before this field existed has none.
+- `from`: `release` for a zip that `fetch` wrote, `local` for any other zip or folder (also one the owner named); an
+  older entry has none and counts as local when its `source` starts with `folder `.
+- `files`: the hash of every file of the package, `units` and `extends`: the names it brings, `config`: the check lines
+  it sets.
 
 `source` names the zip file or folder it came from, `check` the origin at install time. `sha256` is the SHA-256 over the
 sorted lines `<path>`, a NUL byte, `<file sha256>`, a newline, one per file of the package (the file hash is the one the

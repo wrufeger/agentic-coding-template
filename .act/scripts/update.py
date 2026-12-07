@@ -3655,7 +3655,7 @@ def step_packages(root: Path, act_dir: Path, notes: Optional[list[str]] = None) 
             have = packages.stable(version)
             if zip_version is not None and have is not None and zip_version > have:
                 parts.append(f"newer zip {'.'.join(str(n) for n in zip_version)} in .act-local/packages/: "
-                             f"`/act-packages add {package_id}` shows the diff")
+                             "`/act-packages update` shows one plan and diff for every package with a newer version")
         lines.append(f"  {package_id} {version}: " + "; ".join(parts))
     return lines
 

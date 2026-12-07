@@ -44,10 +44,10 @@ already past the newest release keeps its state.
    hit, quoting both texts (cut to the matching lines), options drop · keep (name the difference) · adapt.
    Nothing is deleted or switched off (`R-work-override`). No such rule or skill in the plan: skip the step.
 7. Packages. With `packages-update` (`docs/ai/config.md` § Packages) `ask` and active packages
-   (`python .act/scripts/packages.py list`): run `python .act/scripts/packages.py fetch <id>` for each of them; a source
-   that cannot deliver is named in one line and skipped. For each package whose fetched version is newer, do
-   `/act-packages update <id>` (skill `act-packages`): its plan and diff, the human's yes to that plan, only then `--yes`
-   — one yes per package, never one for all. Nothing newer: one line saying so. `off`, or no active package: skip.
+   (`python .act/scripts/packages.py list`): run `/act-packages update` (skill `act-packages`): one plan and diff over every
+   package with a newer version (a local source first, else fetched from the sources; a source that cannot deliver is named
+   in one line and skipped), the human's yes to that plan, only then `--yes` — one yes for the whole set. Nothing newer: one
+   line saying so. `off`, or no active package: skip.
    `update.py`'s own package lines (a `requires-template` the new template no longer meets, a newer zip already there)
    come first and fetch nothing; show them with the rest.
 8. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's todo (slug `config-scaffold`)
