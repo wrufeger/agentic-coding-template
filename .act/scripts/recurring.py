@@ -250,6 +250,12 @@ def _positive_days(text: str) -> int:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    # Messages name dates and paths; on Windows stdout/stderr otherwise use the console's legacy code page.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         prog="recurring.py",
         description=f"Recurring tasks with a due date, kept in {FILE}.",
