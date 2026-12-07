@@ -151,7 +151,8 @@ def _note_hit(row: str, reason: str, target: str = "-", acts: bool = True) -> No
 
 # The class of the refusal a check is about to return 2 for, from this fixed set (the dispatcher counts it next to the
 # refusal, see usage.record_refusal). A word of the set, never a path, a command or a message.
-REFUSAL_CLASSES = frozenset({"protected-path", "outside-scope", "inline-code", "read-only-scope", "scope-unbound"})
+REFUSAL_CLASSES = frozenset({"protected-path", "outside-scope", "inline-code", "read-only-scope", "scope-unbound",
+                             "system-temp"})
 REFUSAL_CLASS: dict[str, str] = {}
 
 

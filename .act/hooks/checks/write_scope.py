@@ -8,7 +8,8 @@
 # "/" as the separator; a bullet prefix and backticks around a pattern are both tolerated, see
 # _parse_write_scope), or the literal `none` for a read-only assignment. Missing the line at all
 # means "unrestricted" (no scope beyond the template's own .act/ write-guard, check 1) — a
-# project that never writes the line never sees this check do anything beyond bookkeeping.
+# project that never writes the line never sees this check do anything beyond bookkeeping. Exception: a start of
+# a type that can only read counts as `none` (_implied_read_only).
 #
 # Binding a worker's tool call back to the scope its assignment named runs through the harness's
 # own bookkeeping (2026-09-23 live-probe, see the comment above _WORKER_TOOL_NAMES in
@@ -392,10 +393,188 @@ def _parse_tests_scope(prompt: str, root: Optional[Path] = None) -> list[str]:
     return patterns
 
 
-def _assignment_scope(prompt: str, root: Optional[Path] = None) -> dict:
+# Agent types that can only read: `web-fetch` and `claude-code-guide` (the tool's own types, which hold WebFetch and
+# WebSearch and read files at most) and a project type whose file lists nothing but these tools.
+_READER_TYPES = frozenset({"web-fetch", "claude-code-guide"})
+_READER_TOOLS = frozenset({"Read", "Grep", "Glob", "WebFetch", "WebSearch"})
+_AGENT_TYPE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")  # a type becomes a file name: nothing else passes
+_AGENT_FILE_LIMIT = 65536  # bytes of an agent file read; a larger one is not read (no loosening)
+_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t](.*))?$")  # `tools:Read` (no space) is no key
+# The front matter keys of an agent file that cannot widen what it may do: any other key (`mcpServers`,
+# `disallowedTools`, `hooks`, `permissionMode` ...) keeps the project type at "everything".
+_AGENT_KEYS = frozenset({"name", "description", "tools", "model", "effort", "color", "omitClaudeMd"})
+_AGENT_SCAN_LIMIT = 500  # entries looked at below the agent folders; more (or a link loop) is not read (no loosening)
+_ODD_CHARS_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029]")  # line breaks a YAML reader sees
+
+
+def _front_matter(path: Path) -> Optional[dict[str, tuple[str, bool]]]:
+    """The top-level keys of the front matter of an agent file as {key: (value, has continuation lines)}, else None:
+    unreadable, over 64 KiB, not UTF-8, odd control characters, no front matter or one never closed, a line that is
+    no `key: value` (also `tools:Read`), a key twice, an indented line before the first key."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(_AGENT_FILE_LIMIT + 1)
+        if len(data) > _AGENT_FILE_LIMIT:
+            return None
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    if _ODD_CHARS_RE.search(text) or "\r" in text:
+        return None
+    lines = text.split("\n")
+    if not lines or lines[0].rstrip() != "---":
+        return None
+    keys: dict[str, tuple[str, bool]] = {}
+    last: Optional[str] = None
+    for line in lines[1:]:
+        stripped = line.rstrip()
+        if stripped == "---":
+            return keys
+        if not stripped.strip() or stripped.startswith("#"):
+            continue
+        if line[0] in " \t":
+            if last is None:
+                return None
+            keys[last] = (keys[last][0], True)  # a continuation line: the value is not read from its first line
+            continue
+        found = _FRONTMATTER_KEY_RE.match(stripped)
+        if not found or found.group(1) in keys:
+            return None
+        last = found.group(1)
+        keys[last] = ((found.group(2) or "").strip(), False)
+    return None  # the front matter is never closed
+
+
+def _plain_name(value: str) -> str:
+    """A `name:` value without a trailing comment and quotes."""
+    return re.sub(r"\s+#.*$", "", value).strip().strip("'\"").strip()
+
+
+def _agent_file_tools(path: Path, agent_type: str) -> Optional[list[str]]:
+    """The entries of the one `tools:` line (a comma list, with or without `[ ]` and quotes) of the project agent file
+    for `agent_type`, else None (nothing is loosened): no such file, an unreadable or unparsable one (_front_matter),
+    a key outside _AGENT_KEYS, a `name:` that differs from the type (or is empty or continued), no `tools:` line, a
+    `tools:` value that is empty or continued over further lines, an empty entry (an agent without a list holds every
+    tool)."""
+    front = _front_matter(path)
+    if front is None or any(key not in _AGENT_KEYS for key in front):
+        return None
+    if "name" in front:
+        name, continued = front["name"]
+        if continued or _plain_name(name) != agent_type:
+            return None
+    if "tools" not in front:
+        return None
+    value, continued = front["tools"]
+    if continued or not value:
+        return None
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    entries = [entry.strip().strip("'\"").strip() for entry in value.split(",")]
+    return entries if all(entries) else None
+
+
+def _is_absent(path: Path) -> bool:
+    """True only when the file system says the path does not exist; any other answer (a permission error, an
+    odd name) counts as "exists"."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _agent_files(root: Path) -> Optional[list[str]]:
+    """Every `*.md` below (subfolders included, links followed) the project's `.claude/agents/`, the user's
+    `~/.claude/agents/` and `$CLAUDE_CONFIG_DIR/agents/` when that variable is set; a folder that does not exist adds
+    nothing. A name ending in `.md` that is a folder counts too (it cannot be read: no loosening). None when a folder
+    cannot be listed, the home folder is unknown or more than _AGENT_SCAN_LIMIT entries are met."""
+    home = os.path.expanduser("~")
+    if not home or home == "~":
+        return None
+    folders = [root / ".claude" / "agents", Path(home) / ".claude" / "agents"]
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config:
+        folders.append(Path(config) / "agents")
+    found: list[str] = []
+    seen = 0
+    for folder in folders:
+        if _is_absent(folder):
+            continue
+        try:
+            for here, subfolders, names in os.walk(folder, followlinks=True, onerror=_raise_walk_error):
+                seen += len(subfolders) + len(names)
+                if seen > _AGENT_SCAN_LIMIT:
+                    return None
+                found.extend(os.path.join(here, name) for name in subfolders + names if name.lower().endswith(".md"))
+        except OSError:
+            return None
+    return found
+
+
+def _claims_type(path: str, agent_type: str) -> bool:
+    """True unless the agent file at `path` surely does not name `agent_type`: its file name (without `.md`) or its
+    front matter `name:` equals the type (case folded), or it cannot be read or parsed, or its `name:` is empty or
+    continued. A file without a `name:` and another file name does not claim the type."""
+    wanted = agent_type.casefold()
+    if os.path.basename(path)[:-3].casefold() == wanted:
+        return True
+    front = _front_matter(Path(path))
+    if front is None:
+        return True
+    if "name" not in front:
+        return False
+    name, continued = front["name"]
+    return continued or not _plain_name(name) or _plain_name(name).casefold() == wanted
+
+
+def _same_file(first: str, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def _implied_read_only(prompt: str, root: Optional[Path], subagent_type: object) -> bool:
+    """True when a start without a `Write scope:` line counts as `Write scope: none`: only if ALL hold -- (1) the
+    assignment has neither a `Write scope:` nor a `Tests:` line; (2) its `subagent_type` is `web-fetch` or
+    `claude-code-guide`, or the project's `.claude/agents/<type>.md` is a parsable agent file (_agent_file_tools) with
+    one `tools:` line whose every entry is one of _READER_TOOLS; (3) no agent file claims the type besides: for
+    `web-fetch` and `claude-code-guide` no `*.md` file below the agent folders (_agent_files) is named `<type>.md` or has
+    `name: <type>` (one of them would replace the tool's own type); for a project type no OTHER file does. Every other
+    start (a missing or odd type, a type without a project file, a list with any other tool, a read that fails)
+    stays "everything"."""
+    if root is None or _SCOPE_LINE_RE.search(prompt) or _TESTS_LINE_RE.search(prompt):
+        return False
+    if not isinstance(subagent_type, str) or not _AGENT_TYPE_RE.match(subagent_type):
+        return False
+    project_file = root / ".claude" / "agents" / f"{subagent_type}.md"
+    if subagent_type not in _READER_TYPES:
+        tools = _agent_file_tools(project_file, subagent_type)
+        if tools is None or not all(tool in _READER_TOOLS for tool in tools):
+            return False
+    files = _agent_files(root)
+    if files is None:
+        return False
+    return not any(_claims_type(path, subagent_type) for path in files if not _same_file(path, project_file)
+                   or subagent_type in _READER_TYPES)
+
+
+def _assignment_scope(prompt: str, root: Optional[Path] = None, subagent_type: object = None) -> dict:
     """What an Agent/Task start records for its worker: the `Write scope:` scope (unrestricted without
-    the line) and, when the assignment has a `Tests:` line, its patterns under "tests"."""
-    scope = _parse_write_scope(prompt, root) or {"mode": "unrestricted"}
+    the line, except for a start _implied_read_only reads as `none`: marked "implied") and, when the
+    assignment has a `Tests:` line, its patterns under "tests"."""
+    scope = _parse_write_scope(prompt, root)
+    if scope is None:
+        scope = {"mode": "none", "implied": True} if _implied_read_only(prompt, root, subagent_type) else {
+            "mode": "unrestricted"}
     tests = _parse_tests_scope(prompt, root)
     if tests:
         scope = dict(scope, tests=tests)
@@ -668,8 +847,12 @@ def _unrecordable_scope_message(root: Path, tool_use_id: str, scope: dict) -> Op
     problem = actlib.local_write_problem(root, path)
     if not problem:
         return None
+    if scope.get("implied"):
+        what = "this start counts as `Write scope: none` (a read-only agent type, no `Write scope:` or `Tests:` line)"
+    else:
+        what = "this assignment names a `Write scope:` or `Tests:` line"
     return (
-        "[act] this assignment names a `Write scope:` or `Tests:` line, but worker scopes cannot be recorded "
+        f"[act] {what}, but worker scopes cannot be recorded "
         f"({problem}), so the scope would not be enforced: make `.act-local` a plain folder inside the project, "
         "or switch the row off for one run (`worker-write-scope`, `worker-scope-overlap` in docs/ai/config.md "
         "§ Checks)."
@@ -709,6 +892,8 @@ def _recent_restricted_scope_registered(root: Path) -> bool:
         entry = _read_json_object(path)
         if entry is None or entry.get("mode") not in ("none", "patterns") or _entry_has_ended(entry):
             continue  # an ended worker's entry counts for nothing, as when it was removed at the stop
+        if entry.get("implied"):
+            continue  # a start read as `none` (_implied_read_only) named no restriction: as before, it is no sign of scoping
         if _entry_is_fresh(entry):
             return True
     return False
@@ -1111,6 +1296,15 @@ def _throwaway_way_out(scope: dict, in_throwaway_place: bool) -> str:
     return ""
 
 
+def _refusal_class(scope: dict, in_throwaway_place: bool, kind: str) -> str:
+    """The class a refusal is counted under (never a verdict): `read-only-scope` for a read-only assignment,
+    `system-temp` for a target in the system temp directory or the worker's scratchpad (the refusals whose message
+    points to `.act-local/tmp/`), else `kind` (`outside-scope` for a shell target, `inline-code` for inline code)."""
+    if scope.get("mode") == "none":
+        return "read-only-scope"
+    return "system-temp" if in_throwaway_place else kind
+
+
 # A target that starts with a temp-directory variable (`$TEMP`, `${TMPDIR}`, `$env:TMP`, `%TEMP%`); read by
 # throwaway_place.py.
 _TEMP_VARIABLE_RE = re.compile(r"""^["']?(?:\$\{?(?:env:)?(?:TEMP|TMP|TMPDIR)\}?(?![A-Za-z0-9_])|%(?:TEMP|TMP)%)""", re.IGNORECASE)
@@ -1331,7 +1525,7 @@ def check_worker_write_scope(payload: dict) -> int:
                         print(bare_folder, file=sys.stderr)
                         return 2
                     print(bare_folder)
-                scope = _assignment_scope(prompt, root)
+                scope = _assignment_scope(prompt, root, tool_input.get("subagent_type"))
                 session = payload.get("session_id")
                 if isinstance(session, str) and _SAFE_ID_RE.match(session):
                     scope = dict(scope, session=session)  # as worker_scope_overlap records it
@@ -1477,18 +1671,16 @@ def check_worker_write_scope(payload: dict) -> int:
             ):
                 continue
             offending = judged
+        in_throwaway_place = _names_throwaway_place(offending, base, root, scratchpad_dir, literal_brace)
         message = _write_scope_message(
             offending,
             scope,
-            _offending_hint(
-                offending, checked_targets, scope, literal_brace,
-                _names_throwaway_place(offending, base, root, scratchpad_dir, literal_brace),
-            ),
+            _offending_hint(offending, checked_targets, scope, literal_brace, in_throwaway_place),
         )
         if mode == "warn":
             print(message)
             return 0
-        _note_refusal_class("read-only-scope" if scope.get("mode") == "none" else "outside-scope")
+        _note_refusal_class(_refusal_class(scope, in_throwaway_place, "outside-scope"))
         print(_block_text(message, tool_name, scope), file=sys.stderr)
         return 2
     for raw_path, base, language in inline_targets:
@@ -1501,7 +1693,7 @@ def check_worker_write_scope(payload: dict) -> int:
         if mode == "warn":
             print(message)
             return 0
-        _note_refusal_class("read-only-scope" if scope.get("mode") == "none" else "inline-code")
+        _note_refusal_class(_refusal_class(scope, in_throwaway_place, "inline-code"))
         print(_block_text(message, tool_name, scope), file=sys.stderr)
         return 2
     return 0

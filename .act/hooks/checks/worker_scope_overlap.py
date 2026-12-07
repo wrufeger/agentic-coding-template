@@ -20,7 +20,12 @@
 # Rules: `Write scope: none` never overlaps anything (read-only), a `Tests:` line included. A start without
 # the line counts as "everything" — it overlaps every scope except none; against a `Tests:` line it overlaps
 # that line too (it may write anywhere), and a running worker without the line likewise overlaps a starting
-# `Tests:` line. Two pattern lists overlap when one pair of
+# `Tests:` line. One kind of start without the line counts as `Write scope: none` (write_scope._implied_read_only,
+# recorded with "implied": true): an assignment with neither a `Write scope:` nor a `Tests:` line whose
+# `subagent_type` is `web-fetch` or `claude-code-guide` and has no agent file of that name in the project's
+# `.claude/agents/` or the user's `~/.claude/agents/`, or whose project agent file names a `tools:` list of
+# `Read`, `Grep`, `Glob`, `WebFetch` and `WebSearch` only; every other start without the line stays "everything".
+# Two pattern lists overlap when one pair of
 # patterns may match the same path. An exact path is compared with the other pattern by matching it
 # (write_scope._matches_scope). Two glob patterns are compared as the matching reads them — `*` any run
 # of characters, `/` included, `?` any one character, every other character (a `[` too) itself — and
@@ -359,7 +364,7 @@ def check_worker_scope_overlap(payload: dict) -> int:
     except RuntimeError:
         return 0
 
-    new = _assignment_scope(prompt, root)
+    new = _assignment_scope(prompt, root, tool_input.get("subagent_type"))
     session = payload.get("session_id")
     if isinstance(session, str) and _SAFE_ID_RE.match(session):
         new = dict(new, session=session)  # kept in the entry: a later session tells a dead worker from a live one
@@ -437,7 +442,9 @@ def check_worker_scope_overlap(payload: dict) -> int:
             free += (
                 " An assignment without a `Write scope:` line counts as everything until its worker demonstrably "
                 "ends or the time limit passes; a reading worker with `Write scope: none` and no "
-                "`Tests:` line never blocks (every assignment carries that head, also for the tool-owned worker types)."
+                "`Tests:` line never blocks (every assignment carries that head, also for the tool-owned worker types; "
+                "only a `web-fetch` or `claude-code-guide` start, or one whose project agent file lists nothing but "
+                "reading tools, counts as `Write scope: none` without the line, see .act/rules/topics/checks.md)."
             )
         clash = _scopes_overlap(new, entry)
         reads = _tests_overlap(new, entry)

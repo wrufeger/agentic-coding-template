@@ -11,6 +11,7 @@ Applies `R-role-worker`.
   heredoc, script or other detour either; if the assignment asks for one, say so in the result and
   carry the text. Only output of unknown length is kept in the throwaway folder
   (`R-work-bounded-output`).
+- Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
 - Every claim gets a `<path>:<line>`; what wasn't seen in the code is marked as a guess.
 - A "nowhere" or "not used" counts only after the same search has found a known occurrence; else mark
   it unproven.

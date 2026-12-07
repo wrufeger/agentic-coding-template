@@ -27,6 +27,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ### Changed
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
 - `testing.md` holds principles, commands, test server, test data, coverage and the latest result only, and `act-audit-docs` writes no run log there; `test-writer`: one behavior per test, the steps of one end-to-end flow in one test.
+- `write_scope` counts a refusal of a target in the system temp directory or the scratchpad under the new class `system-temp`, with its own sentence in the doctor question; the verdict is unchanged. The reading roles carry the read-only sentence.
+- `throwaway-place` also notes a worker's file written directly at the top level of `.act-local/tmp/` (never a refusal); a subfolder of `.act-local/tmp/` stays silent for a worker.
+- `worker-scope-overlap`: a start with neither `Write scope:` nor `Tests:` counts as `Write scope: none` for `web-fetch`, `claude-code-guide` and a plain project agent that lists only reading tools; any doubt keeps everything.
 
 ### Fixed
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.

@@ -721,7 +721,7 @@ _PRE_TOOL_USE_CHECKS = (
     ("danger_scan", "check_danger_scan"),                 # dangerous patterns in the diff before commit (security-check)
     ("deps_scan", "check_deps_scan"),                     # dependency vulnerabilities in a touched lock file (security-check)
     ("encoding_hint", "check_encoding_hint"),             # non-UTF-8 target, note only (R-code-encoding)
-    ("throwaway_place", "check_throwaway_place"),         # main session: temp directory or a file directly under .act-local/ as a target, note only (R-work-throwaway)
+    ("throwaway_place", "check_throwaway_place"),         # temp directory or a file directly under .act-local/ (main session), a file at the top of .act-local/tmp/ (worker), note only
     ("commit_hashes", "check_commit_hashes"),             # git commit naming a commit hash no repository knows, note only (R-work-evidence)
     ("worker_scope_overlap", "check_worker_scope_overlap"),  # a worker start whose Write scope overlaps a running worker's (R-cost-delegate) —
                                                           # after every check that could still refuse the start: it records the start's

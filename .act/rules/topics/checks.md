@@ -47,7 +47,7 @@ after a delivery, the same events come again.
 per day and role, `main` for the main session; the check's module name and the role name only, never a command or a
 path; days older than 30 are dropped). Next to it a class per refusal is counted (`checks.<check>.classes`, per day): a
 word of a fixed set the check names itself (`protected-path`, `outside-scope`, `inline-code`, `read-only-scope`,
-`scope-unbound`; a check that names none is counted without one), never text of the call. Counting never changes a check's verdict, also when it fails. `doctor.py --inbox`
+`scope-unbound`, `system-temp`; a check that names none is counted without one), never text of the call. Counting never changes a check's verdict, also when it fails. `doctor.py --inbox`
 files one question when the same check refused workers at least 3 times within 7 days, not again while one is open and
 not within 7 days of the last one. Its proposal never loosens the check: it proposes one sentence for the body of the
 role's bridge (`.claude/agents/<role>.md`, which an update never replaces; a `<role>-high.md` the role's row no longer
@@ -65,8 +65,9 @@ The sentences are these:
 - `cd_git`: Git in another folder runs only as `git -C <folder written out> <command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run, and never from a script or interpreter with `cwd=` set to that folder.
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.
 - `write_scope` (`inline-code`): Write a file with the Write or Edit tool inside your `Write scope:`, not through inline interpreter code; name any other file and the change it needs in your result.
-- `write_scope` (`read-only-scope`): Your assignment is read-only (`Write scope: none`): write no file, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
+- `write_scope` (`read-only-scope`): Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
 - `write_scope` (`scope-unbound`): If a write is refused because no write scope is bound to you, do not retry another way; say so in your result and name the file and the change it needs.
+- `write_scope` (`system-temp`): Throwaway output goes under `.act-local/tmp/<task>/`, written out; never `/tmp`, `$TEMP` or the system temp directory.
 - `git_metadata_guard`: Never write `.git/hooks`, `.git/config` or a git config key that starts a program, nor Claude settings, agents, skills or commands, Copilot roles under `.github/agents/`, `.vscode/tasks.json`, `.devcontainer`, `.envrc` or `.mcp.json`; name the change you need in your result.
 - `write_scope`: Write only inside the `Write scope:` of your assignment, also through a script, an interpreter or a redirect; name any other file and the change it needs in your result.
 - `worker_docs_ai`: Never write under `docs/ai/`; the orchestrator records it, return your result instead.
@@ -662,7 +663,11 @@ place: a shell redirection or write target, or the path of a Write/Edit call, in
 (`/tmp`, `$TEMP`, `$TMP`, `$TMPDIR`, `%TEMP%`, `$env:TEMP`, the directory `tempfile.gettempdir()` names) or a file
 directly under `.act-local/` (not one the template creates there itself). The note names
 `.act-local/tmp/<task-id>-<slug>/` or `.act-local/tmp/<YYYYMMDD>-<slug>/` and reaches the model with the call's
-result. A worker's call is not looked at (with a restricted `Write scope:`, `worker-write-scope` refuses it). Limits: only targets the write-scope
+result. A worker's call is looked at for one place only: a file directly at the top level of `.act-local/tmp/` (not
+in a subfolder) gets the same note, never a refusal; a Write/Edit path there counts, a shell target there counts when
+its name holds a dot (`x.log`; a name without one may be the folder a `mkdir` makes). A subfolder of `.act-local/tmp/`
+and every other place stay silent for a worker (with a restricted `Write scope:`, `worker-write-scope` refuses the
+system temp directory). Limits: only targets the write-scope
 reader sees; `mktemp`, `tempfile` in inline code and a script file's own writes stay unseen.
 
 ## `R-work-evidence` — Done only with evidence
@@ -780,7 +785,8 @@ free). A worker with any `Write scope:` line writes only what that scope allows;
 scratchpad are no exception. Every target under `.act-local/tmp/` of the project root is free for every worker,
 whatever its scope says (`R-work-throwaway`: throwaway material goes under `.act-local/tmp/<task-id>-<slug>/`);
 a `..` that leaves it is judged as the path it reaches, and the refusal of a write into the system temp
-directory or the scratchpad names that place. Limit:
+directory or the scratchpad names that place and is counted under the class `system-temp` (a read-only
+assignment stays `read-only-scope`); the verdict does not depend on the class. Limit:
 `mktemp` (also `-d`, `-p`), PowerShell `New-TemporaryFile` and `tempfile` in inline code create a file in
 the system temp directory without a path in the command, so the check does not see it; a later write
 through the variable that holds the name is refused. Leaving the `Write scope:` line out means no restriction beyond the
@@ -992,6 +998,25 @@ worker still running: `none` overlaps nothing, a missing `Write scope:` line cou
 and two patterns overlap when some path can match both, compared as the matching reads them (`*`
 crosses `/`, `?` is one character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and
 `src/lib/beta*` do not overlap, `src/lib/**` and `src/lib/beta*` do.
+
+One kind of start without a `Write scope:` line counts as `Write scope: none` (its entry is `none`, marked
+`implied`), only if all of these hold: (1) the assignment has neither a `Write scope:` nor a `Tests:` line (a line
+that names nothing usable is still a line); (2) its `subagent_type` is `web-fetch` or `claude-code-guide`, or the
+project's `.claude/agents/<type>.md` is a parsable agent file whose front matter has only the keys `name`,
+`description`, `tools`, `model`, `effort`, `color`, `omitClaudeMd`, a `name:` equal to the type (or none), and
+exactly one `tools:` line, on one line, a comma list (also in `[ ]`, entries with or without quotes) whose every entry
+is exactly one of `Read`, `Grep`, `Glob`, `WebFetch`, `WebSearch`; (3) no other agent file claims the type: for
+`web-fetch` and `claude-code-guide` no `*.md` file (subfolders included) in the project's `.claude/agents/`, the user's
+`~/.claude/agents/` or `$CLAUDE_CONFIG_DIR/agents/` is named `<type>.md` or has `name: <type>`; for a project type no
+file there but its own does. The type is read as a plain name (letters, digits, `-`, `_`; a path form or
+`plugin:name` form matches nothing). Everything else keeps the verdict of a start without the line, "everything":
+another type, a type without a project file, no `subagent_type`, a list with any other entry (`Bash`, `Write`,
+`WebFetch(domain:...)`, an MCP tool), no or an empty `tools:` line (that agent holds every tool), a YAML block list,
+a `tools:` value continued on further lines, `tools:Read` without a space, two `tools:` lines, any other front
+matter key (`mcpServers`, `disallowedTools`, `hooks`, `permissionMode` ...), and any file that is unreadable, over
+64 KiB or has no parsable, closed front matter, or more than 500 entries below the agent folders. Such an entry does
+not count as a registered restriction for the fail-closed fallback of `worker-write-scope`. Limit: agents a plugin,
+a managed setting or a command-line option defines are not looked at.
 
 A finished worker, a worker the orchestrator stops with `TaskStop`, a failed start and a start that auto mode
 refused (hook event `PermissionDenied`) free their scope at once; a worker that crashed without any stop does so

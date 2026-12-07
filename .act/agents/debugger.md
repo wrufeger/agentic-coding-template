@@ -31,8 +31,10 @@ is a separate assignment (`builder`). Applies `R-role-worker`.
   heredoc, script or other detour either; if the assignment asks for one, say so in the result and
   carry the text. Throwaway probe material under `.act-local/tmp/` stays as `R-work-throwaway`
   allows.
-- **No leftover changes "to try something."** Trial log output, breakpoints, or test code come
-  back out before the report; the working tree ends unchanged or clean.
+- Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
+- **No changes "to try something."** Temporary instrumentation (trial log output, breakpoints, test
+  code) is described as text in your result, never written into the project; the working tree stays
+  unchanged.
 - Two rounds without a proven cause: report that openly — what was ruled out, what hypotheses
   remain — instead of adding an unannounced third round (`R-role-escalate`).
 

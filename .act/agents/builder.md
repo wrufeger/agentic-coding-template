@@ -19,6 +19,7 @@ Implements a bounded assignment: code, migration, tests, configuration. Applies 
 - A write a check refused is not made another way: not through a script file (even one in your
   throwaway folder), a heredoc, an interpreter or any other detour, even inside your `Write scope:`;
   the refusal goes into your report.
+- Throwaway output goes under `.act-local/tmp/<task>/`, written out; never `/tmp`, `$TEMP` or the system temp directory.
 - Only the assignment, nothing "improved along the way." A deviation from the existing style
   needs a real reason — state it in the report instead of doing it quietly.
 - Build what the assignment describes or what was chosen. An idea of your own (an extra visible text, a restriction or
