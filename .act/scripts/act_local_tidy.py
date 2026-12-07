@@ -108,6 +108,7 @@ KNOWN_ENTRIES: tuple[str, ...] = (
     "tips.json", "usage.json", "context-hint.json",            # hooks/checks/tips.py, usage.py, context_hint.py
     "whiteboard-seen.json", "ideas-seen.json",                 # whiteboard.py (ideas-seen.json: its former name)
     "tier-proposals.json",                                     # doctor.py
+    "config-scaffold.json",                                    # doctor.py: scaffold state whose missing settings were filed
     "refusal-proposals.json",   # doctor.py: the day a question about a refusing check was last filed
     "outside-root-note.json",   # hooks/checks/session.py
     "session-start.txt",        # hooks/checks/session.py: the whole session-start output

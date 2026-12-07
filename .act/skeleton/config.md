@@ -170,6 +170,7 @@ only what is needed — no interim status, one answer per question; `verbose` wr
 the question as understood, reasons, notes on code it wrote and what to watch out for.
 
 ## Chat shortcuts
+<!-- act:chat-shortcuts -->
 
 | Key | Value |
 | :--- | :--- |

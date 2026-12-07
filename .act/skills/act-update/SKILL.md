@@ -50,7 +50,12 @@ already past the newest release keeps its state.
    — one yes per package, never one for all. Nothing newer: one line saying so. `off`, or no active package: skip.
    `update.py`'s own package lines (a `requires-template` the new template no longer meets, a newer zip already there)
    come first and fetch nothing; show them with the rest.
-8. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
+8. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's todo (slug `config-scaffold`)
+   names scaffold sections or keys, add them at once in `language-docs`: rows into the matching section, a missing
+   section with heading and explanation translated, marks (`<!-- act:... -->`) unchanged. Show the diff, archive the
+   todo (`entries.py archive`) and commit the config.md change as its own commit right after the update's commit, its
+   message naming the update. A gap that is only a missing mark gets only the mark under the existing heading.
+9. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
 
 ## `.act/` pulled in some other way
 

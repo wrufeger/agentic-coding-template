@@ -3295,6 +3295,30 @@ def _migration_purpose(path: Path) -> str:
     return purpose
 
 
+def _plan_config_scaffold_line(root: Path, act_dir: Path) -> Optional[str]:
+    """The extra plan line after the migrations line: what the scaffold `<act_dir>/skeleton/config.md`
+    has and the project's docs/ai/config.md lacks (sections and keys, by key, never by heading
+    words), or None when nothing is missing. Reads text only: nothing from `act_dir` is imported
+    or run, and nothing is written."""
+    try:
+        gaps = actlib.config_scaffold_gaps_for(act_dir / "skeleton" / "config.md", root)
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not gaps:
+        return None
+    items = []
+    for gap in gaps:
+        if gap.mark_only:
+            items.append(f"`<!-- act:{gap.mark} -->` (## {gap.heading}; only the mark if the section exists)")
+        elif gap.whole:
+            keys = ", ".join(f"`{key}`" for key, _ in gap.keys)
+            items.append(f"## {gap.heading}" + (f" ({keys})" if keys else ""))
+        else:
+            items.extend(f"`{key}` (## {gap.heading})" for key, _ in gap.keys)
+    return ("[act]   [8/10] config.md lacks scaffold settings: " + "; ".join(items)
+            + " -- the assistant adds them in language-docs after the update")
+
+
 def _plan_migrations_summary(new_act_dir: Path) -> str:
     """`--plan` preview of step 8: which migrations the fetched checkout would apply, each with the
     `# Purpose:` sentence from its comment header, so the human sees the effect before consenting, not
@@ -3628,11 +3652,25 @@ def step_packages(root: Path, act_dir: Path, notes: Optional[list[str]] = None) 
     return lines
 
 
+def _is_todo_file(path: Path) -> bool:
+    """True when the file's front matter has `kind: todo` (the file name says nothing)."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if not text.startswith("---"):
+        return False
+    head = text.split("\n---", 1)[0]
+    return re.search(r"(?m)^kind:\s*todo\s*$", head) is not None
+
+
 def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     """Returns (summary, inbox_paths, touched). doctor.py's own exit codes: 0 = no findings, 1 =
     findings (not an error — it already wrote docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md and, per new
     tier proposal, a numbers report plus one question, each announced by a `doctor.py: wrote <path>` line), 2 = a real
-    failure. `inbox_paths` holds every file doctor.py wrote, report and questions. `touched` carries
+    failure. `inbox_paths` holds every file doctor.py wrote: report, questions and todos (a todo is a
+    written file whose front matter has `kind: todo`; the summary names it as todo(s), never as question(s); the
+    finding count part appears only with a report, or when nothing else was written). `touched` carries
     the bridge files _refresh_generated_bridges rewrote, so the caller can add them to the commit
     alongside the inbox files."""
     bridge_summary, bridge_touched = _refresh_generated_bridges(root, plan)
@@ -3665,17 +3703,21 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     # A tier proposal's numbers report belongs to its question; it is not a doctor report with findings.
     numbers = [rel for rel in all_reports if "-tier-numbers-" in Path(rel).name]
     reports = [rel for rel in all_reports if rel not in numbers]
-    questions = [rel for rel in wrote if rel not in all_reports]
+    others = [rel for rel in wrote if rel not in all_reports]
+    todos = [rel for rel in others if _is_todo_file(root / rel)]
+    questions = [rel for rel in others if rel not in todos]
     # doctor.py's closing count includes the tier proposals (one numbers report and one question each),
     # which went into questions, not the report. Its other questions (refusals, choices) are not
     # findings of that count: a choice question stands for findings the count holds anyway.
     count_match = re.match(r"(\d+) finding", lines[-1].strip()) if lines else None
     count = str(max(int(count_match.group(1)) - len(numbers), 0)) if count_match else "some"
     parts = []
-    if reports or not questions:
+    if reports or not (questions or todos):
         parts.append(f"{count} finding(s) -> {', '.join(reports) if reports else 'docs/ai/inbox/'}")
     if questions:
         parts.append(f"{len(questions)} question(s) -> {', '.join(questions)}")
+    if todos:
+        parts.append(f"{len(todos)} todo(s) -> {', '.join(todos)}")
     if numbers:
         parts.append(f"{len(numbers)} numbers report(s) for the question(s) -> {', '.join(numbers)}")
     return f"{bridge_summary}; " + "; ".join(parts), inbox_paths, bridge_touched
@@ -4176,6 +4218,9 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
         print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True)[0])
         _print_plan_held_notes(root, act_dir)
         print("[act]   [8/10] " + _plan_migrations_summary(act_dir))
+        scaffold_line = _plan_config_scaffold_line(root, act_dir)
+        if scaffold_line:
+            print(scaffold_line)
         print("[act]   [9/10] " + step_doctor(root, True)[0])
         for package_line in step_packages(root, act_dir):
             print(f"[act]   {package_line}")
@@ -4443,6 +4488,9 @@ def main(argv: list[str]) -> int:
             print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True)[0])
             _print_plan_held_notes(root, new_act_dir)
             print("[act]   [8/10] " + _plan_migrations_summary(new_act_dir))
+            scaffold_line = _plan_config_scaffold_line(root, new_act_dir)
+            if scaffold_line:
+                print(scaffold_line)
             print("[act]   [9/10] " + step_doctor(root, True)[0])
             for package_line in step_packages(root, new_act_dir):
                 print(f"[act]   {package_line}")

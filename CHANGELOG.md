@@ -10,6 +10,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+### Added
+- `update.py --plan` names sections and keys of the scaffold `config.md` that the project's `docs/ai/config.md` lacks (new line under `[8/10]`), found by key and mark, not by heading words; `act-update` has the assistant add them.
+- `act-doctor` check `config-scaffold`: with `--inbox` one todo per scaffold state lists the settings `docs/ai/config.md` lacks, with default values; `## Chat shortcuts` in the scaffold now has the mark `<!-- act:chat-shortcuts -->`.
+
 ## [2.8.0] - 2026-12-05
 
 Security checks close the bypasses through git options, further git commands, `wsl`, `$(…)` and PowerShell; the teaching skills move into the package `teach`; the status line, worker refusals and `update.py --plan` get quieter and truer.

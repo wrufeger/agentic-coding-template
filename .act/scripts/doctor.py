@@ -134,6 +134,13 @@
 #               included) or has `status: done`; or it is a `kind: report` older than `inbox-stale` days
 #               (docs/ai/config.md § Inbox, default 14, `off` or `0` skips both parts), counted from
 #               its `updated:` field when it has one, else `created:`. A hint only, never a block.
+#          31. settings the installed scaffold `.act/skeleton/config.md` has and docs/ai/config.md lacks
+#               (config-scaffold): a whole section or single rows, found by key and by the section's
+#               `<!-- act:<name> -->` mark, never by heading words (a translated config.md has no gap).
+#               Reported once per scaffold state: `.act-local/config-scaffold.json` holds the sha256 of
+#               the scaffold text; while it matches, no finding. With --inbox one todo lists the gaps
+#               with their default values, then the marker is written; a plain run writes nothing. The gaps
+#               are not part of the report file. Nothing without docs/ai/config.md or the scaffold.
 #          Finding 6's `act:ref` scan skips fenced code blocks and inline code spans (D2) — those
 #          markers are illustration, not a live reference, and used to be reported as broken.
 #          The content-based half of the reconcile skill (contradictions, near-duplicate rules,
@@ -284,6 +291,7 @@ KIND_LABELS: dict[str, str] = {
     "package-version": "Packages that need a newer template than the installed one",
     "package-unit-twice": "Units (skill, role, rule ...) that more than one package brings",
     "package-copy": "Package copies that differ from what loading the packages gives",
+    "config-scaffold": "Settings of the scaffold config.md that docs/ai/config.md lacks",
 }
 KIND_ORDER = list(KIND_LABELS)
 
@@ -342,6 +350,7 @@ KIND_LABELS_DE: dict[str, str] = {
     "package-version": "Pakete, die eine neuere Vorlage brauchen als die installierte",
     "package-unit-twice": "Einheiten (Skill, Rolle, Regel ...), die mehr als ein Paket mitbringt",
     "package-copy": "Paketkopien, die von dem abweichen, was das Laden der Pakete ergibt",
+    "config-scaffold": "Einstellungen aus dem Gerüst von config.md, die docs/ai/config.md fehlen",
 }
 
 
@@ -3504,6 +3513,120 @@ def _git_out(root: Path, *args: str) -> Optional[str]:
     return result.stdout if result.returncode == 0 else None
 
 
+_CONFIG_SCAFFOLD_MARKER = Path(".act-local") / "config-scaffold.json"
+_CONFIG_SCAFFOLD_KIND = "config-scaffold"
+
+
+def _scaffold_sha256(root: Path) -> str:
+    """sha256 hex of the installed scaffold file's bytes, "" when it cannot be read."""
+    try:
+        return hashlib.sha256((root / ".act" / "skeleton" / "config.md").read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _config_scaffold_gaps(root: Path) -> list[actlib.ConfigGap]:
+    return actlib.config_scaffold_gaps_for(root / ".act" / "skeleton" / "config.md", root)
+
+
+def _config_scaffold_marker_matches(root: Path, digest: str) -> bool:
+    try:
+        data = json.loads((root / _CONFIG_SCAFFOLD_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and bool(digest) and data.get("scaffold_sha256") == digest
+
+
+def check_config_scaffold(root: Path) -> list[Finding]:
+    """One finding per whole section or single row of the installed scaffold config.md that
+    docs/ai/config.md lacks (actlib.config_scaffold_gaps). While `.act-local/config-scaffold.json`
+    holds the sha256 of the installed scaffold the gaps were already filed: no finding. Nothing
+    without docs/ai/config.md or the scaffold (the template's own checkout has neither)."""
+    gaps = _config_scaffold_gaps(root)
+    if not gaps or _config_scaffold_marker_matches(root, _scaffold_sha256(root)):
+        return []
+    findings: list[Finding] = []
+    for gap in gaps:
+        if gap.mark_only:
+            texts = [f"the mark `<!-- act:{gap.mark} -->` is missing in docs/ai/config.md (scaffold section "
+                     f"## {gap.heading}); if the section exists under any heading, English or translated, "
+                     "only the mark is missing"]
+        elif gap.whole:
+            keys = ", ".join(f"`{key}`" for key, _ in gap.keys)
+            texts = [f"## {gap.heading} is missing ({keys})"]
+        else:
+            texts = [f"`{key}` is missing (scaffold section ## {gap.heading})" for key, _ in gap.keys]
+        findings += [Finding("docs/ai/config.md", None, _CONFIG_SCAFFOLD_KIND, text) for text in texts]
+    return findings
+
+
+_PLACEHOLDER_RE = re.compile(r"<[A-Za-z][A-Za-z0-9-]*>")
+
+
+def _todo_row(key: str, value: str, language: str) -> str:
+    """`key` [default]; a default that holds a `<name>` placeholder is no value to copy, so the todo
+    says there is no fixed default instead of showing it."""
+    if _PLACEHOLDER_RE.search(value):
+        value = actlib.localized(
+            language,
+            "no fixed default: the value that applies while the key is missing (see the scaffold's explanation)",
+            "kein fester Standard: der Wert, der gilt, solange der Schlüssel fehlt (siehe Erklärung im Gerüst)")
+    return f"`{key}` [{value}]"
+
+
+def file_config_scaffold_todo(root: Path) -> list[Path]:
+    """With --inbox: one todo listing the gaps of check_config_scaffold with the scaffold's default
+    values, then the marker with the scaffold's sha256, so the same scaffold state is not filed
+    again. Returns the todo written, none without a gap or while the marker matches. Best effort: a
+    todo that cannot be written is skipped with a warning and no marker, so the next run tries again."""
+    digest = _scaffold_sha256(root)
+    gaps = _config_scaffold_gaps(root)
+    if not gaps or _config_scaffold_marker_matches(root, digest):
+        return []
+    language = actlib.docs_language(root)
+    lines = [actlib.localized(
+        language,
+        "The scaffold `.act/skeleton/config.md` has settings that `docs/ai/config.md` lacks (default values in brackets):",
+        "Das Gerüst `.act/skeleton/config.md` hat Einstellungen, die `docs/ai/config.md` fehlen (Standardwerte in Klammern):")]
+    lines.append("")
+    for gap in gaps:
+        if gap.mark_only:
+            lines.append(f"- ## {gap.heading}: " + actlib.localized(
+                language,
+                f"the mark `<!-- act:{gap.mark} -->` is missing; if the section exists under any heading, English or "
+                "translated, only the mark is missing",
+                f"die Marke `<!-- act:{gap.mark} -->` fehlt; gibt es den Abschnitt unter irgendeiner Überschrift, "
+                "englisch oder übersetzt, fehlt nur die Marke"))
+        elif gap.whole:
+            rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
+            lines.append(f"- ## {gap.heading} " + actlib.localized(language, "(whole section)", "(ganzer Abschnitt)")
+                         + ": " + rows)
+        else:
+            rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
+            lines.append(f"- ## {gap.heading}: {rows}")
+    lines += ["", "## " + actlib.localized(language, "Open", "Offen"), "", actlib.localized(
+        language,
+        "The assistant adds them in `language-docs`: rows into the matching section, a missing section with its "
+        "heading and explanation translated, marks (`<!-- act:... -->`) unchanged. It shows the diff and archives "
+        "this todo.",
+        "Der Assistent trägt sie in `language-docs` ein: Zeilen in den passenden Abschnitt, ein fehlender Abschnitt "
+        "mit übersetzter Überschrift und Erklärung, Marken (`<!-- act:... -->`) unverändert. Er zeigt den Diff und "
+        "archiviert dieses Todo.") + " " + actlib.localized(
+            language,
+            "Where only a mark is missing, the mark goes on the line after the existing heading and nothing else is added.",
+            "Fehlt nur eine Marke, kommt sie in die Zeile nach der vorhandenen Überschrift, sonst wird nichts ergänzt."), ""]
+    title = actlib.localized(language, "Add missing settings to docs/ai/config.md",
+                             "Fehlende Einstellungen in docs/ai/config.md ergänzen")
+    try:
+        path, _ = entries.create_todo(root, title, "\n".join(lines), slug="config-scaffold")
+        actlib.write_text_atomic(root / _CONFIG_SCAFFOLD_MARKER,
+                                 json.dumps({"scaffold_sha256": digest}, indent=2) + "\n")
+    except (OSError, ValueError) as exc:
+        print(f"doctor.py: config.md settings todo not filed: {exc}", file=sys.stderr)
+        return []
+    return [path]
+
+
 def check_template_remote(root: Path) -> list[Finding]:
     """A remote that points at the template repository while the current branch has no upstream:
     a bare `git push`/`git pull` (also from an IDE) then falls back to that remote. Only a derived
@@ -4183,6 +4306,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_inbox_stale(root)
     findings += check_tier_proposal(root)
     findings += check_template_remote(root)
+    findings += check_config_scaffold(root)
 
     return findings, effective
 
@@ -4275,6 +4399,13 @@ def main(argv: list[str]) -> int:
         # doctor report carries the other findings and is skipped when there are none.
         for question in file_tier_questions(root) + file_refusal_questions(root):
             print(f"doctor.py: wrote {_rel(question, root)}")
+        # The settings todo holds the config-scaffold gaps: once it is filed they are neither in the report nor
+        # in the count and exit code below; if it was not filed they stay findings like any other.
+        filed = file_config_scaffold_todo(root)
+        for todo in filed:
+            print(f"doctor.py: wrote {_rel(todo, root)}")
+        if filed:
+            findings = [f for f in findings if f.kind != _CONFIG_SCAFFOLD_KIND]
         # A finding with a choice is a decision too: one question per group, and the report names it instead of
         # listing those findings (none for a group whose question is not filed now and not open: its findings
         # stay in the report).

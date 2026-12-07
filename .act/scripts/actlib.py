@@ -1160,14 +1160,21 @@ def read_config(root: Optional[Path] = None) -> dict[str, str]:
     project elsewhere, a probe doing the same).
     """
     path = (root or repo_root()) / "docs" / "ai" / "config.md"
-    config: dict[str, str] = {}
     if not path.is_file():
-        return config
+        return {}
     try:
-        lines = _read_config_text(path).splitlines()
+        text = _read_config_text(path)
     except OSError:
-        return config
+        return {}
+    return config_from_text(text)
 
+
+def config_from_text(text: str) -> dict[str, str]:
+    """The key/value rows of a config.md text, read as read_config() reads the file: only a
+    table row of two or more cells counts; a header row (followed by a separator row) and the
+    separator row itself never do."""
+    config: dict[str, str] = {}
+    lines = text.splitlines()
     for index, line in enumerate(lines):
         stripped = line.strip()
         if not stripped.startswith("|") or not stripped.endswith("|"):
@@ -1185,6 +1192,79 @@ def read_config(root: Optional[Path] = None) -> dict[str, str]:
             continue
         config[key] = value
     return config
+
+
+class ConfigGap(NamedTuple):
+    """One part of the scaffold config.md that a project's docs/ai/config.md lacks: a whole section
+    (`whole`, with every key it has) or only some rows of it (`keys`: key and the scaffold's default).
+    `mark_only` is a section without keys whose mark (`<!-- act:<mark> -->`) is missing from the
+    project: under a translated heading only the mark is missing, not the section."""
+    heading: str
+    keys: list[tuple[str, str]]
+    whole: bool = False
+    mark_only: bool = False
+    mark: str = ""
+
+
+_CONFIG_MARK_RE = re.compile(r"<!--\s*act:([a-z0-9-]+)\s*-->")
+
+
+def _scaffold_sections(text: str) -> list[tuple[str, list[tuple[str, str]], list[str]]]:
+    """(heading, [(key, default)], [marks]) per `## ` section of a config.md text, in file order.
+    Keys come from config_from_text() on the section's own lines, marks are the
+    `<!-- act:<name> -->` lines in it. Text before the first `## ` heading belongs to no section."""
+    sections: list[tuple[str, list[str]]] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            sections.append((line[3:].strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+    result = []
+    for heading, body in sections:
+        keys = list(config_from_text("\n".join(body)).items())
+        marks = [found.group(1) for line in body for found in [_CONFIG_MARK_RE.search(line)] if found]
+        result.append((heading, keys, marks))
+    return result
+
+
+def config_scaffold_gaps(scaffold_text: str, project_text: str) -> list[ConfigGap]:
+    """What the scaffold config.md has and the project's config.md lacks, by key and mark, never by
+    heading words (the project's headings may be translated): the scaffold's keys minus the
+    project's, grouped by the scaffold section with their default values; every key of a section
+    missing makes it a whole missing section. A key only the project has never counts. A section
+    without keys counts as present when its mark is in the project text (the chat shortcuts also
+    when a `chat:<x>` key exists); one without keys and without a mark is not compared."""
+    project_keys = config_from_text(project_text)
+    project_marks = set(_CONFIG_MARK_RE.findall(project_text))
+    gaps: list[ConfigGap] = []
+    for heading, keys, marks in _scaffold_sections(scaffold_text):
+        if keys:
+            missing = [(key, value) for key, value in keys if key not in project_keys]
+            if missing:
+                gaps.append(ConfigGap(heading, missing, whole=len(missing) == len(keys)))
+        elif marks:
+            mark = marks[0]
+            if mark in project_marks:
+                continue
+            if mark == "chat-shortcuts" and any(key.startswith("chat:") for key in project_keys):
+                continue
+            gaps.append(ConfigGap(heading, [], whole=True, mark_only=True, mark=mark))
+    return gaps
+
+
+def config_scaffold_gaps_for(scaffold: Path, root: Optional[Path] = None) -> list[ConfigGap]:
+    """config_scaffold_gaps() of the scaffold file `scaffold` against `<root>/docs/ai/config.md`.
+    No scaffold file, no project config.md or an unreadable one: no gaps, no error."""
+    project = (root or repo_root()) / "docs" / "ai" / "config.md"
+    if not scaffold.is_file() or not project.is_file():
+        return []
+    try:
+        return config_scaffold_gaps(_read_config_text(scaffold), _read_config_text(project))
+    except OSError:
+        return []
 
 
 _UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
