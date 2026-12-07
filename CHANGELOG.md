@@ -13,7 +13,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ### Added
 - `act-doctor` check `entry-waits-done`: an open task or backlog item whose Open section (`## Open` or `## Offen`, after the last `---`) names an entry that is archived or `status: done`; ids in the history are not read. A note only.
 - `act-doctor` check `decision-no-question`: a task, or with `inbox-decisions: immediate` a backlog item, with `decision: open` whose Open section names no open inbox question (`Q<n>` with `status: open`). A note only.
-- `act-update` files one todo with the scaffold diff for each docs scaffold file the template changed whose project copy lost its `<!-- act:default -->` mark (a translation); an untranslated copy is left as before.
+- `act-update` files one todo with the scaffold diff for each docs scaffold file the template changed whose project copy lost its `<!-- act:default -->` mark (a translation) or carries it but was changed.
 - `watch_run.py` follows a test or probe log (file or stdin) and prints the first red line at once; the exit code follows the runner's summary, a log ending without one exits 2. Built-in patterns for Playwright, Vitest and pytest.
 - Rule `R-cost-wait`: a test or probe run expected to take over about five minutes is watched with `watch_run.py`, and the first red attempt is reported at once, retries pending.
 - Coding sets `nuxt`, `python`, `ci`: rerun the last failed tests first, keep dependent groups from dropping silently, stop-after-N only on purpose, `interruptible` branch pipelines.
@@ -38,6 +38,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-doctor` notes `memory-dead-ref` (a memory entry naming a file, script or rule the project lacks) and `memory-size` (over 50 entries) for `~/.claude/projects/<project>/memory`; read only when `outside-root-allow` covers it, never written.
 
 ### Changed
+- `act-update` replaces a docs scaffold file the template changed when the project copy still carries `<!-- act:default -->` and equals the installed template file; `--plan` names it. A changed or translated copy gets a todo.
 - A learning note under `docs/project/learnings/` carries `origin:` (task or bug id, or what happened) and `date:` in its head (`act-bug`, `act-commit`, `docs-order.md`); a statement that no longer holds is changed, not contradicted.
 - `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.

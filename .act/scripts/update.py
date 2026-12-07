@@ -20,10 +20,12 @@
 #          package over the network and never runs package code.
 #
 #          Scaffold docs (docs/ai/ files made from `.act/skeleton/`, docs/README.md, docs/project/README.md and
-#          docs/project/glossary.md) are written once by init.py and never replaced by an update. When the template
-#          changed one of them and the project's copy has lost its `<!-- act:default -->` mark on line 1 (it was
-#          translated), this script files one todo with the scaffold diff (see "Scaffold docs of a translated
-#          project" below); an untranslated copy is left as it is, and docs/ai/config.md has its own scaffold check.
+#          docs/project/glossary.md): when the template changed one of them, a project copy that still carries the
+#          `<!-- act:default -->` mark on line 1 and equals the installed template file (line endings aside) is
+#          replaced by the new template file in the same update; any other copy (translated, or marked but changed
+#          by the project) is left as it is and gets one todo with the scaffold diff (see "Scaffold docs of a
+#          project" below). docs/ai/config.md has its own scaffold check. The first update from a version
+#          without this replacement (whose script relaunches this one) replaces nothing and files the todos only.
 #
 #          There is no "template" git remote to update from — the template's address lives
 #          only in .act-lock.json's `template.source`, set by init.py. A project .act/ that got
@@ -4001,6 +4003,7 @@ def _relaunch_after_replace(
     root: Path, args, source: str,
     fetched_commit: Optional[str], rescue_active: bool, notes: list[str], ref: Optional[str] = None,
     scaffold_changes: Optional[list[dict[str, str]]] = None,
+    scaffold_replace: Optional[list[dict[str, str]]] = None,
 ) -> int:
     """--catch-up, not a plain re-run: the fetch/diff this process already did (steps 1-3) must
     not happen twice, and step 4's consent already covers this continuation, not a second
@@ -4038,8 +4041,10 @@ def _relaunch_after_replace(
         env[_SELF_RELAUNCH_REF_ENV] = ref
     if notes:
         env[_SELF_RELAUNCH_NOTES_ENV] = json.dumps(notes)
-    if scaffold_changes:
-        env[_SELF_RELAUNCH_SCAFFOLD_ENV] = json.dumps(scaffold_changes)
+    if scaffold_changes or scaffold_replace:
+        # todos: what to file; replace: only relative paths and the SHA-256 of each copy, never content
+        env[_SELF_RELAUNCH_SCAFFOLD_ENV] = json.dumps({"todos": scaffold_changes or [],
+                                                       "replace": scaffold_replace or []})
     # The child's own output must appear after everything this process has already printed, not
     # interleaved ahead of it -- both share the same inherited stdout/stderr.
     sys.stdout.flush()
@@ -4054,16 +4059,18 @@ def _relaunch_after_replace(
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
-# Scaffold docs of a translated project -- a changed scaffold file no update carries into the project
+# Scaffold docs of a project -- a changed scaffold file reaches the project's copy
 #
-# What an update does with the scaffold docs today: nothing. The files under docs/ai/ (made from `.act/skeleton/`) and
-# docs/README.md, docs/project/README.md and docs/project/glossary.md (made from three files under `.act/bridges/`) are
-# written once by init.py and never again; `.act/` is replaced, but a project's copy of a scaffold file stays as it
-# is, whether or not it still carries the `<!-- act:default -->` mark (a file with the mark is no more replaced than
-# one without). Only docs/ai/config.md has its own path (the scaffold gap check). So a scaffold file the template
-# changed reaches a project only through a migration, and a translated one never learns of it. Left as it is: an
-# untranslated file keeps its old text. New: for a changed scaffold file whose project file has lost the mark, one
-# `todo` with the scaffold diff asks for the translation to be brought up to date.
+# The files under docs/ai/ (made from `.act/skeleton/`) and docs/README.md, docs/project/README.md and
+# docs/project/glossary.md (made from three files under `.act/bridges/`) are written by init.py. When the template
+# changes one of them, an update handles the project's copy by what it finds: a copy that still carries the
+# `<!-- act:default -->` mark on line 1 and equals the installed template file (compared with LF line endings; a
+# filled placeholder counts as a difference) was never touched by the project and is replaced by the new template
+# file, written with the copy's own line endings; a copy that is translated (mark gone) or marked but changed gets one
+# `todo` with the scaffold diff and stays as it is. The decision is taken before `.act/` is replaced and handed to
+# the relaunched process as relative paths with the SHA-256 of the copy at that time; that process replaces a file
+# only if it is still a candidate of the new `.act/`, still marked and unchanged, and takes the content from the new
+# `.act/` only. Only docs/ai/config.md has its own path (the scaffold gap check).
 # ---------------------------------------------------------------------------
 
 # The files under `.act/bridges/` that init.py writes as docs index files (init.BRIDGES, kind "docs-index") and where.
@@ -4090,21 +4097,35 @@ def _scaffold_candidates(old_act: Path, new_act: Path) -> list[tuple[str, str, P
     return found
 
 
-def _changed_scaffold_docs(root: Path, new_act: Path) -> list[dict[str, str]]:
-    """The scaffold files that differ between the installed `.act/` and the fetched one while the project's file has
-    lost the `<!-- act:default -->` mark: [{"project", "scaffold", "diff"}], the diff in unified form, cut at
-    _SCAFFOLD_DIFF_MAX_LINES. Reads only. A file missing on either side (added or removed by the template), an
-    untranslated project file and one that is not there are no case."""
-    found: list[dict[str, str]] = []
+_BOM = b"\xef\xbb\xbf"
+
+
+def _lf(data: bytes) -> bytes:
+    """The bytes with LF line endings and without a UTF-8 BOM: what two scaffold texts are compared by."""
+    if data.startswith(_BOM):
+        data = data[len(_BOM):]
+    return data.replace(b"\r\n", b"\n")
+
+
+def _classify_scaffold_docs(root: Path, new_act: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """(todos, replacements) for the scaffold files that differ between the installed `.act/` and the fetched one.
+    A todo: {"project", "scaffold", "diff"} (unified diff, cut at _SCAFFOLD_DIFF_MAX_LINES) for a copy that lost the
+    `<!-- act:default -->` mark or carries it but differs from the installed template file. A replacement:
+    {"project", "scaffold", "diff", "sha256"} for a marked copy equal to the installed file after normalising line
+    endings to LF (`sha256` is the hash of the copy's bytes now). Reads only. A file missing on either side (added or
+    removed by the template) and a project file that is not there are no case."""
+    todos: list[dict[str, str]] = []
+    replacements: list[dict[str, str]] = []
     for dest, scaffold, old_path, new_path in _scaffold_candidates(root / ".act", new_act):
         project = root / dest
         if not (old_path.is_file() and new_path.is_file() and not new_path.is_symlink() and project.is_file()):
             continue
-        if actlib.has_default_mark(project):
-            continue
         try:
-            old_lines = old_path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
-            new_lines = new_path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+            old_bytes = _lf(old_path.read_bytes())
+            new_bytes = _lf(new_path.read_bytes())
+            project_raw = project.read_bytes()
+            old_lines = old_bytes.decode("utf-8").split("\n")
+            new_lines = new_bytes.decode("utf-8").split("\n")
         except (OSError, UnicodeDecodeError):
             continue
         if old_lines == new_lines:
@@ -4113,15 +4134,96 @@ def _changed_scaffold_docs(root: Path, new_act: Path) -> list[dict[str, str]]:
                                          f".act/{scaffold} (new)", lineterm="", n=2))
         if len(diff) > _SCAFFOLD_DIFF_MAX_LINES:
             diff = diff[:_SCAFFOLD_DIFF_MAX_LINES] + [f"... ({len(diff) - _SCAFFOLD_DIFF_MAX_LINES} more lines)"]
-        found.append({"project": dest, "scaffold": f".act/{scaffold}", "diff": "\n".join(diff)})
-    return found
+        entry = {"project": dest, "scaffold": f".act/{scaffold}", "diff": "\n".join(diff)}
+        if (actlib.has_default_mark(project) and not project.is_symlink() and _lf(project_raw) == old_bytes):
+            replacements.append({**entry, "sha256": hashlib.sha256(project_raw).hexdigest()})
+        else:
+            todos.append({**entry, "marked": "1" if actlib.has_default_mark(project) else ""})
+    return todos, replacements
+
+
+def _changed_scaffold_docs(root: Path, new_act: Path) -> list[dict[str, str]]:
+    """The scaffold files that get a todo (see _classify_scaffold_docs)."""
+    return _classify_scaffold_docs(root, new_act)[0]
 
 
 def _plan_scaffold_docs_line(changes: list[dict[str, str]]) -> Optional[str]:
     if not changes:
         return None
-    return ("[act]   [8/10] docs scaffold changed for translated files: " + ", ".join(c["project"] for c in changes)
-            + " -- the update leaves them as they are and files one todo each (bring the translation up to date)")
+    return ("[act]   [8/10] docs scaffold changed for translated or changed files: "
+            + ", ".join(c["project"] for c in changes)
+            + " -- the update leaves them as they are and files one todo each (bring the copy up to date)")
+
+
+def _plan_scaffold_replace_line(replacements: list[dict[str, str]]) -> Optional[str]:
+    if not replacements:
+        return None
+    return ("[act]   [8/10] docs scaffold to be replaced (untranslated, unchanged): "
+            + ", ".join(c["project"] for c in replacements))
+
+
+def _print_scaffold_replacements(replacements: list[dict[str, str]]) -> None:
+    """The content diff of each scaffold file the update is about to replace, shown with the diff before the yes."""
+    if not replacements:
+        return
+    print("[act]   docs scaffold files to be replaced (untranslated, unchanged):")
+    for item in replacements:
+        print(f"[act]     replace: {item['project']}")
+        for line in item["diff"].splitlines()[:20]:
+            print(f"[act]       {line}")
+        extra = len(item["diff"].splitlines()) - 20
+        if extra > 0:
+            print(f"[act]       ... {extra} more lines")
+
+
+def _scaffold_handover(replacements: list[dict[str, str]]) -> list[dict[str, str]]:
+    """What crosses to the relaunched process per file to replace: the path and the hash, never content."""
+    return [{"project": item["project"], "sha256": item["sha256"]} for item in replacements]
+
+
+def _apply_scaffold_replacements(root: Path, requested: list[dict[str, str]], notes: list[str]) -> list[Path]:
+    """Replace the scaffold files named in `requested` ({"project", "sha256"}) by the file of the new `.act/` (already
+    in place). A file is written only if its path is a scaffold candidate of `.act/`, it still carries the
+    `<!-- act:default -->` mark and its SHA-256 is the one named; the content comes from `.act/` alone, with the line
+    endings of the project's copy. Anything else is skipped (a changed copy with a note). Returns the paths written."""
+    act = root / ".act"
+    candidates = {dest: new_path for dest, _scaffold, _old, new_path in _scaffold_candidates(act, act)}
+    written: list[Path] = []
+    for item in requested:
+        dest, digest = item.get("project"), item.get("sha256")
+        if not isinstance(dest, str) or not isinstance(digest, str) or dest not in candidates:
+            continue
+        new_path, project = candidates[dest], root / dest
+        if new_path.is_symlink() or not new_path.is_file() or project.is_symlink() or not project.is_file():
+            continue
+        try:
+            current = project.read_bytes()
+            content = _lf(new_path.read_bytes())
+            content.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        try:
+            inside = project.resolve().is_relative_to(root.resolve())
+        except (OSError, RuntimeError):
+            inside = False
+        if not inside:
+            notes.append(f"docs scaffold: {dest} resolves outside the project (a link in a parent folder) -- "
+                         "not replaced")
+            continue
+        if not actlib.has_default_mark(project) or hashlib.sha256(current).hexdigest() != digest:
+            notes.append(f"docs scaffold: {dest} changed since the update was planned -- not replaced")
+            continue
+        if b"\r\n" in current:
+            content = content.replace(b"\n", b"\r\n")
+        if current.startswith(_BOM):
+            content = _BOM + content
+        try:
+            project.write_bytes(content)
+        except OSError as error:
+            notes.append(f"docs scaffold: {dest} not replaced ({error.__class__.__name__}: {error})")
+            continue
+        written.append(project)
+    return written
 
 
 def _scaffold_todo_text(language: str, change: dict[str, str]) -> tuple[str, str]:
@@ -4131,14 +4233,24 @@ def _scaffold_todo_text(language: str, change: dict[str, str]) -> tuple[str, str
     fence = "`" * max(3, longest + 1)
     title = actlib.localized(language, f"Bring the translation of {dest} up to date",
                              f"Übersetzung von {dest} nachziehen")
-    body = actlib.localized(
-        language,
-        f"The template changed its scaffold file `{scaffold}`. `{dest}` of this project has been translated or taken "
-        "over (its first line is no longer `<!-- act:default -->`), so the update left it as it is. The change of "
-        "the scaffold:",
-        f"Die Vorlage hat ihre Gerüstdatei `{scaffold}` geändert. `{dest}` dieses Projekts ist übersetzt oder "
-        "übernommen (die erste Zeile ist nicht mehr `<!-- act:default -->`), darum hat das Update die Datei nicht "
-        "angefasst. Die Änderung des Gerüsts:")
+    if change.get("marked"):
+        body = actlib.localized(
+            language,
+            f"The template changed its scaffold file `{scaffold}`. `{dest}` of this project still carries "
+            "`<!-- act:default -->` but differs from the template file it came from, so the update left it as it is. "
+            "The change of the scaffold:",
+            f"Die Vorlage hat ihre Gerüstdatei `{scaffold}` geändert. `{dest}` dieses Projekts trägt noch "
+            "`<!-- act:default -->`, weicht aber von der Vorlagendatei ab, aus der sie entstand, darum hat das Update "
+            "die Datei nicht angefasst. Die Änderung des Gerüsts:")
+    else:
+        body = actlib.localized(
+            language,
+            f"The template changed its scaffold file `{scaffold}`. `{dest}` of this project has been translated or "
+            "taken over (its first line is no longer `<!-- act:default -->`), so the update left it as it is. The "
+            "change of the scaffold:",
+            f"Die Vorlage hat ihre Gerüstdatei `{scaffold}` geändert. `{dest}` dieses Projekts ist übersetzt oder "
+            "übernommen (die erste Zeile ist nicht mehr `<!-- act:default -->`), darum hat das Update die Datei nicht "
+            "angefasst. Die Änderung des Gerüsts:")
     body += f"\n\n{fence}diff\n{diff}\n{fence}\n\n## " + actlib.localized(language, "Open", "Offen") + "\n\n"
     body += actlib.localized(
         language,
@@ -4186,6 +4298,7 @@ def _finish_update(
     root: Path, no_commit: bool, source: str, notes: list[str],
     fetched_commit: Optional[str], rescue_active: bool, keep_commit: bool = False,
     ref: Optional[str] = None, scaffold_changes: Optional[list[dict[str, str]]] = None,
+    scaffold_replace: Optional[list[dict[str, str]]] = None,
 ) -> int:
     # before any step below writes: what the owner has not committed in the coding rules is theirs
     coding_unsaved = _has_unsaved_changes(root, rules.AREAS["coding"].project_file)
@@ -4239,9 +4352,13 @@ def _finish_update(
     _print_step(9, doctor_summary)
     for package_line in step_packages(root, root / ".act", notes):
         print(f"[act]   {package_line}")
+    scaffold_replaced = _apply_scaffold_replacements(root, scaffold_replace or [], notes)
+    if scaffold_replaced:
+        print(f"[act]   docs scaffold: {len(scaffold_replaced)} untranslated, unchanged file(s) replaced -> "
+              + ", ".join(path.relative_to(root).as_posix() for path in scaffold_replaced))
     scaffold_todos = _file_scaffold_todos(root, scaffold_changes or [], notes)
     if scaffold_todos:
-        print(f"[act]   docs scaffold: {len(scaffold_todos)} todo(s) for changed scaffold files of translated docs -> "
+        print(f"[act]   docs scaffold: {len(scaffold_todos)} todo(s) for changed scaffold files of translated or changed docs -> "
               + ", ".join(path.relative_to(root).as_posix() for path in scaffold_todos))
 
     _print_step(10, step_lock(root, False, source, new_copies, fetched_commit, keep_commit, ref))
@@ -4259,6 +4376,7 @@ def _finish_update(
     commit_paths.extend(doctor_touched)
     commit_paths.extend(doctor_inbox_paths)
     commit_paths.extend(scaffold_todos)
+    commit_paths.extend(scaffold_replaced)
     if held_unsaved:
         # a file with the owner's uncommitted changes is written into but not committed here
         held_paths = {root / rel for rel in held_unsaved}
@@ -4330,6 +4448,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
     inherited_rescue = restarted and os.environ.get(_SELF_RELAUNCH_RESCUE_ENV) == "1"
     inherited_ref = os.environ.get(_SELF_RELAUNCH_REF_ENV) if restarted else None
     inherited_scaffold: list[dict[str, str]] = []
+    inherited_replace: list[dict[str, str]] = []
     if restarted:
         raw_notes = os.environ.get(_SELF_RELAUNCH_NOTES_ENV)
         if raw_notes:
@@ -4338,12 +4457,19 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
             except (json.JSONDecodeError, TypeError):
                 pass
         try:
-            loaded = json.loads(os.environ.get(_SELF_RELAUNCH_SCAFFOLD_ENV) or "[]")
+            loaded = json.loads(os.environ.get(_SELF_RELAUNCH_SCAFFOLD_ENV) or "{}")
         except (json.JSONDecodeError, TypeError):
-            loaded = []
-        inherited_scaffold = [item for item in loaded if isinstance(item, dict)
-                              and all(isinstance(item.get(key), str) for key in ("project", "scaffold", "diff"))] \
-            if isinstance(loaded, list) else []
+            loaded = {}
+        if isinstance(loaded, list):  # an installed older script hands over the todos alone, as a plain list
+            loaded = {"todos": loaded}
+        if isinstance(loaded, dict):  # any other shape is malformed: nothing is filed, nothing is replaced
+            todo_items, replace_items = loaded.get("todos"), loaded.get("replace")
+            if isinstance(todo_items, list):
+                inherited_scaffold = [item for item in todo_items if isinstance(item, dict)
+                                      and all(isinstance(item.get(key), str) for key in ("project", "scaffold", "diff"))]
+            if isinstance(replace_items, list):
+                inherited_replace = [item for item in replace_items if isinstance(item, dict)
+                                     and all(isinstance(item.get(key), str) for key in ("project", "sha256"))]
 
     print("[act] catch-up: .act/ already matches a clean template state -- only .act-lock.json/copies/roles/migrations are behind")
 
@@ -4382,7 +4508,8 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
         return 1
 
     return _finish_update(root, args.no_commit, source, notes, inherited_fetched_commit, inherited_rescue,
-                          keep_commit=not restarted, ref=inherited_ref, scaffold_changes=inherited_scaffold)
+                          keep_commit=not restarted, ref=inherited_ref, scaffold_changes=inherited_scaffold,
+                          scaffold_replace=inherited_replace)
 
 
 # ---------------------------------------------------------------------------
@@ -4609,6 +4736,7 @@ def main(argv: list[str]) -> int:
 
         diff_summary, has_changes = step_show_diff(root, new_act_dir)
         _print_step(3, diff_summary)
+        _print_scaffold_replacements(_classify_scaffold_docs(root, new_act_dir)[1])
 
         if plan:
             if fetched_commit:
@@ -4631,9 +4759,11 @@ def main(argv: list[str]) -> int:
             scaffold_line = _plan_config_scaffold_line(root, new_act_dir)
             if scaffold_line:
                 print(scaffold_line)
-            scaffold_docs_line = _plan_scaffold_docs_line(_changed_scaffold_docs(root, new_act_dir))
-            if scaffold_docs_line:
-                print(scaffold_docs_line)
+            plan_todos, plan_replacements = _classify_scaffold_docs(root, new_act_dir)
+            for scaffold_docs_line in (_plan_scaffold_replace_line(plan_replacements),
+                                       _plan_scaffold_docs_line(plan_todos)):
+                if scaffold_docs_line:
+                    print(scaffold_docs_line)
             print("[act]   [9/10] " + step_doctor(root, True)[0])
             for package_line in step_packages(root, new_act_dir):
                 print(f"[act]   {package_line}")
@@ -4681,7 +4811,9 @@ def main(argv: list[str]) -> int:
                         f"{dest.relative_to(root).as_posix()}"
                     )
 
-        scaffold_changes = _changed_scaffold_docs(root, new_act_dir)  # before .act/ is replaced: needs the old files
+        # before .act/ is replaced: needs the old files
+        scaffold_changes, scaffold_replacements = _classify_scaffold_docs(root, new_act_dir)
+        scaffold_replace = _scaffold_handover(scaffold_replacements)
         old_fingerprint = _scripts_fingerprint(root)
         _print_step(5, step_replace(root, new_act_dir, False))
 
@@ -4690,10 +4822,10 @@ def main(argv: list[str]) -> int:
             and _scripts_fingerprint(root) != old_fingerprint
         ):
             return _relaunch_after_replace(root, args, source, fetched_commit, decision == "rescue", notes, lock_ref,
-                                           scaffold_changes)
+                                           scaffold_changes, scaffold_replace)
 
         return _finish_update(root, args.no_commit, source, notes, fetched_commit, decision == "rescue", ref=lock_ref,
-                              scaffold_changes=scaffold_changes)
+                              scaffold_changes=scaffold_changes, scaffold_replace=scaffold_replace)
     finally:
         try:
             _rmtree_robust(tmp_root)
