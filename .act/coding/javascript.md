@@ -48,4 +48,9 @@ summary: Node version pinned, ESLint 9+ flat config, Prettier, node:test or Vite
 - Commit the package manager's lockfile and install in CI from it, frozen: `npm ci`, `pnpm install
   --frozen-lockfile` or `yarn install --immutable`, never a plain install. With pnpm, `pnpm update` and
   `pnpm why <package>` replace `npm update` / `npm ls`; script arguments go without `--` (`pnpm run test -t name`).
+- Own script options never take the name of a Node option (`--env-file`, `--env-file-if-exists`, `--require`,
+  `--import`). An env file whose content must not change the process environment is read by the script itself with
+  `util.parseEnv` (the content parsed into an object, not `process.loadEnvFile`, which writes into `process.env`);
+  Node also applies `NODE_OPTIONS` from a file given by `--env-file`. `util.parseEnv` needs Node v20.12.0 or
+  v21.7.0 or later; check the installed version (`R-code-version`).
 - A failing lint or test is fixed in the code, not silenced with `eslint-disable` (`R-code-checks-intact`).

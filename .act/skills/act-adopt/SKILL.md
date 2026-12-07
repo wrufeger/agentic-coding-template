@@ -133,7 +133,10 @@ own agents worth carrying over as roles. Limit: the Copilot cloud agent on GitHu
 
 While reading each old source, harvest what would help someone who never sees this project, cut (never retype) each
 body, and write open items, board approvals and rule prose as one batch per worker for `adopt_entries.py`
-(`--plan` first, one call at a time). Entries, titles, batches, harvest, ids: `references/content-entries.md`; passages
+(`--plan` first, one call at a time). An idea taken from another project's or package's texts (not this project's own old sources, which stay
+verbatim) is noted only as a bullet (what it does and
+what for), never as a finished sentence; the build rewrites it without opening the source, and the review compares a
+sample of the new sentences with the source. Entries, titles, batches, harvest, ids: `references/content-entries.md`; passages
 into `coding_rules.md` and `docs/README.md`, rules as overrides, moved docs, own skills and agents, recording `target`
 and `"done": true`: its second half.
 

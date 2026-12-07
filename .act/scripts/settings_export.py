@@ -294,13 +294,12 @@ def build_agents_area(root: Path) -> tuple[Optional[sf.SettingsArea], dict[str, 
             print(f"settings_export.py: skipped symlink {path.name} under docs/ai/local/agents/", file=sys.stderr)
             continue
         if (template_agents_dir / path.name).is_file():
-            # A docs/ai/local/agents/<name>.md whose name matches a template role is that role's
-            # override text (actlib.resolve()), not an own role of its own — exporting it as one
-            # would hand the next project a "[+] <name>.md" own-agent entry that silently starts
-            # overriding the very same template role there too (settings_load.py's plan_units()
-            # now refuses exactly that on import; not shipping it in the first place is the other
-            # half of the same fix).
-            print(f"settings_export.py: skipped override {path.stem} (template role) — not exported as an own role", file=sys.stderr)
+            # A docs/ai/local/agents/<name>.md whose name matches a template role is skipped and never
+            # read (additions to a template role go into the body of its bridge .claude/agents/<name>.md).
+            # Exporting it would hand the next project an own-agent entry with a template role's name,
+            # which settings_load.py's plan_units() refuses on import; not shipping it in the first
+            # place is the other half of the same fix.
+            print(f"settings_export.py: skipped {path.stem} (name of a template role, never read) — not exported as an own role", file=sys.stderr)
             continue
         try:
             text = path.read_text(encoding="utf-8")

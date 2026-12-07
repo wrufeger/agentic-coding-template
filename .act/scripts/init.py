@@ -1736,9 +1736,9 @@ def agent_bridge_targets(root: Path, tools: list[str], apply_cut: bool = True) -
     target here too, straight from that file: unlike a template role it has no separate rules file
     to reference, so the docs/ai/local/ file itself doubles as its own bridge source (already
     frontmatter + body, see write_agent_bridge_file()). A name that matches a template role instead
-    is that role's docs/ai/local/ override (a different file shape — plain rules text, no
-    frontmatter) and is not a bridge source in its own right — and neither is a name matching a
-    template role's generated "-high" variant (agent_bridge_variant_targets() below), reserved the
+    is skipped and never read (additions to a template role go into the body of its bridge
+    .claude/agents/<role>.md, and <role>-high.md) and is not a bridge source in its own right —
+    and neither is a name matching a template role's generated "-high" variant (agent_bridge_variant_targets() below), reserved the
     same way and compared case-insensitively, so an own role can never alias what should be a
     template variant's bridge target.
 
@@ -2192,8 +2192,8 @@ CARRY_CATEGORIES = ("skills", "rules", "exceptions", "overrides", "topics", "age
 #               docs/ai/local/ (rule, script and checklist overrides or own ones, and an override of
 #               a template skill) except own skills, rules/topics/ and agents/
 #   topics      docs/ai/local/rules/topics/ (own topic rules and overrides of template topics)
-#   agents      everything under docs/ai/local/agents/ (own roles and overrides of template roles) and the
-#               source's own lines in its role bridges (.claude/agents/<role>.md and <role>-high.md: the
+#   agents      everything under docs/ai/local/agents/ (own roles; a file named like a template role is
+#               skipped, never read) and the source's own lines in its role bridges (.claude/agents/<role>.md and <role>-high.md: the
 #               body after the bridge line), appended to the same bridge of the new project
 #   packages    the source's active packages, carried RESTING (step_packages, after the lock is written): the folder
 #               under .act-local/packages/<id>/ (when intact there) and the zip `<id>-<version>.zip` with its `.sig`

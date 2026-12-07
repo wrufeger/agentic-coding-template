@@ -44,6 +44,8 @@ summary: versioned naming, idempotent, reversible, one tool
 - Write migrations idempotently (`IF NOT EXISTS` or an existence check) — running an already-migrated
   state again must not fail.
 - Ship a down-migration with every migration where the migration tool supports it.
+- A migration that has run anywhere outside your own development database is never edited; a fix is a new
+  migration.
 - Use one migration tool consistently (e.g. Flyway, Prisma Migrate, Alembic); don't mix.
 
 ## `CR-sql-mariadb` — MySQL and MariaDB (InnoDB) pitfalls

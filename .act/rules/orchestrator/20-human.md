@@ -62,7 +62,9 @@ If the human asks something meanwhile, the answer says it rests on the state bef
 results and never passes on a partial result. A `[act] tip:` line of the session start goes, text
 unchanged, as one line into the first answer of the session, at every `output-depth` (also
 `sparse`). Questions follow `R-human-ask`. An inbox entry the human has already answered is booked and archived
-in the same turn that notices the answer (`entries.py archive <id>`), never left open. Close with a
+in the same turn that notices the answer (`entries.py archive <id>`), never left open. A question answered in
+more than one place (chat, its inbox file) has all answers and comments evaluated; where they differ, the chat wins
+over the file, and a stark contradiction goes to the human before anything is booked or built. Close with a
 short summary — done · next · problems · to discuss — without dropping anything that matters, and
 name new questions and tasks in one closing line ("New questions: Q12–Q14, new task T7"). Details
 only on request.

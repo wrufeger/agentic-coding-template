@@ -16,6 +16,13 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Coding sets `nuxt`, `python`, `ci`: rerun the last failed tests first, keep dependent groups from dropping silently, stop-after-N only on purpose, `interruptible` branch pipelines.
 - `update.py --plan` names sections and keys of the scaffold `config.md` that the project's `docs/ai/config.md` lacks (new line under `[8/10]`), found by key and mark, not by heading words; `act-update` has the assistant add them.
 - `act-doctor` check `config-scaffold`: with `--inbox` one todo per scaffold state lists the settings `docs/ai/config.md` lacks, with default values; `## Chat shortcuts` in the scaffold now has the mark `<!-- act:chat-shortcuts -->`.
+- Rule `R-human-chat`: a question answered in several places has all answers evaluated; the chat wins over the inbox file, a stark contradiction goes to the human first.
+- `act-idea` checks the way back of a schema migration on the migrator itself; `act-deps` prefers a framework's own update command; `act-adopt` and `act-packages` note foreign ideas as bullets, never as sentences.
+- `CR-javascript-toolchain`: own script options never take Node option names; an env file that must not change the environment is read with `util.parseEnv`.
+- `CR-sql-migrations`: a migration that has run outside one's own development database is never edited; a fix is a new migration.
+
+### Fixed
+- A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
 
 ### Fixed
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.

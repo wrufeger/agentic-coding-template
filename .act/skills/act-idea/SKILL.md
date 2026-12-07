@@ -21,7 +21,9 @@ nothing**: ends with a backlog item and, if picked up now, a task; building happ
    will use the result, and how it would show that nobody does — then **options** (description,
    pros, cons, effort each as in step 5), **recommendation** with its **failure modes** (how it could break, what it
    could leak or expose, which assumption carries it) and its **way back** (revert, migration
-   down, switch off). "Do nothing" is a real option, with its consequences. Where the requirement
+   down, switch off); for a schema migration, check on the migrator itself how it treats a migration that already ran
+   but is missing from the old build; where going back to the old build is not enough, the way back is a backup taken
+   before the deploy and its restore. "Do nothing" is a real option, with its consequences. Where the requirement
    is still unclear, a throwaway prototype is an option of its own: time-boxed, in the throwaway
    folder (`.act-local/tmp/<YYYYMMDD>-<slug>/`, `R-work-throwaway`), discarded afterwards, its findings go into the concept. An option that brings a new
    dependency or a paid service is set against building it in the project, and the other way

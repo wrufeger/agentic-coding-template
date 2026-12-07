@@ -206,9 +206,11 @@ def ensure_own_unit_copies(
             for role_path in roles:
                 lowered = role_path.stem.lower()
                 if lowered in template_roles or (lowered.endswith("-high") and lowered[:-5] in template_roles):
+                    base = role_path.stem[:-5] if lowered.endswith("-high") and lowered[:-5] in template_roles else role_path.stem
                     messages.append(
                         f"role '{role_path.stem}' in docs/ai/local/agents/ has the name of a template role "
-                        "(or its -high variant) — treated as its override, no own bridge made")
+                        "(or its -high variant) — skipped and never read, no own bridge made; additions to a "
+                        f"template role go into the body of its bridge .claude/agents/{base}.md (and {base}-high.md)")
                     continue
                 if _escapes(role_path, own_dir):
                     messages.append(f"docs/ai/local/agents/{role_path.name}: symlink or outside its folder — skipped")

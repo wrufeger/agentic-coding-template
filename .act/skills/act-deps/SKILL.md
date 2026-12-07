@@ -23,7 +23,8 @@ entry differently if it should not count as covering the whole check.
 
 1. Inventory age and gap: how far behind each dependency is, known advisories, whether an
    automated tool (Renovate/Dependabot) already proposes part of it — don't duplicate a running
-   proposal.
+   proposal. Per package also look for the framework's own update command (for example `nuxi upgrade`,
+   `ng update`) and note it.
 2. Split: patch/minor bundle into one step; every major is its own step with its own commit, never
    combined.
 3. **Propose before applying.** File the split from step 2 as an inbox entry — the patch/minor
@@ -31,7 +32,8 @@ entry differently if it should not count as covering the whole check.
    prepared, not applied, until then.
 4. Before a major, read its changelog for breaking changes (`R-code-version`) instead of guessing;
    search affected call sites first (`explorer` role) when there's more than one.
-5. Apply the step (`builder` role): bump the version, update the lockfile. A code change the
+5. Apply the step (`builder` role): bump the version, update the lockfile — with the framework's own update
+   command from step 1 where there is one, before the plain package manager. A code change the
    update forces (e.g. a changed API) comes first as its own commit, on the old version, where the old version
    already accepts it. Otherwise it follows the bump in its own commit, unless the bump alone turns a check red:
    since no red commit is made (`R-code-checks-intact`), the bump and the change it forces then go into one
