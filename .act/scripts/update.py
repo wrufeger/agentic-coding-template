@@ -19,6 +19,12 @@
 #          `packages-update: ask`, whether `.act-local/packages/` holds a newer zip. This script never fetches a
 #          package over the network and never runs package code.
 #
+#          Scaffold docs (docs/ai/ files made from `.act/skeleton/`, docs/README.md, docs/project/README.md and
+#          docs/project/glossary.md) are written once by init.py and never replaced by an update. When the template
+#          changed one of them and the project's copy has lost its `<!-- act:default -->` mark on line 1 (it was
+#          translated), this script files one todo with the scaffold diff (see "Scaffold docs of a translated
+#          project" below); an untranslated copy is left as it is, and docs/ai/config.md has its own scaffold check.
+#
 #          There is no "template" git remote to update from — the template's address lives
 #          only in .act-lock.json's `template.source`, set by init.py. A project .act/ that got
 #          replaced by something *other* than this script (e.g. a plain `git pull` of the shared
@@ -3994,6 +4000,7 @@ def _scripts_fingerprint(root: Path) -> dict[str, str]:
 def _relaunch_after_replace(
     root: Path, args, source: str,
     fetched_commit: Optional[str], rescue_active: bool, notes: list[str], ref: Optional[str] = None,
+    scaffold_changes: Optional[list[dict[str, str]]] = None,
 ) -> int:
     """--catch-up, not a plain re-run: the fetch/diff this process already did (steps 1-3) must
     not happen twice, and step 4's consent already covers this continuation, not a second
@@ -4018,6 +4025,11 @@ def _relaunch_after_replace(
         child_argv.append("--non-interactive")
     env = dict(os.environ)
     env[_SELF_RELAUNCH_GUARD_ENV] = "1"
+    # A value of these variables in this process's own environment is never the child's: each is removed first and set
+    # only from what this run holds.
+    for stale in (_SELF_RELAUNCH_RESCUE_ENV, _SELF_RELAUNCH_REF_ENV, _SELF_RELAUNCH_NOTES_ENV,
+                  _SELF_RELAUNCH_SCAFFOLD_ENV, _SELF_RELAUNCH_FETCHED_COMMIT_ENV):
+        env.pop(stale, None)
     if fetched_commit:
         env[_SELF_RELAUNCH_FETCHED_COMMIT_ENV] = fetched_commit
     if rescue_active:
@@ -4026,6 +4038,8 @@ def _relaunch_after_replace(
         env[_SELF_RELAUNCH_REF_ENV] = ref
     if notes:
         env[_SELF_RELAUNCH_NOTES_ENV] = json.dumps(notes)
+    if scaffold_changes:
+        env[_SELF_RELAUNCH_SCAFFOLD_ENV] = json.dumps(scaffold_changes)
     # The child's own output must appear after everything this process has already printed, not
     # interleaved ahead of it -- both share the same inherited stdout/stderr.
     sys.stdout.flush()
@@ -4038,6 +4052,119 @@ def _relaunch_after_replace(
 # Steps 6-10 + commit — shared by the normal flow (after step 5 replaces .act/) and --catch-up
 # (which skips fetch/diff/replace because .act/ is already a clean, fetched-equivalent state)
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Scaffold docs of a translated project -- a changed scaffold file no update carries into the project
+#
+# What an update does with the scaffold docs today: nothing. The files under docs/ai/ (made from `.act/skeleton/`) and
+# docs/README.md, docs/project/README.md and docs/project/glossary.md (made from three files under `.act/bridges/`) are
+# written once by init.py and never again; `.act/` is replaced, but a project's copy of a scaffold file stays as it
+# is, whether or not it still carries the `<!-- act:default -->` mark (a file with the mark is no more replaced than
+# one without). Only docs/ai/config.md has its own path (the scaffold gap check). So a scaffold file the template
+# changed reaches a project only through a migration, and a translated one never learns of it. Left as it is: an
+# untranslated file keeps its old text. New: for a changed scaffold file whose project file has lost the mark, one
+# `todo` with the scaffold diff asks for the translation to be brought up to date.
+# ---------------------------------------------------------------------------
+
+# The files under `.act/bridges/` that init.py writes as docs index files (init.BRIDGES, kind "docs-index") and where.
+_DOCS_INDEX_BRIDGES = {
+    "docs-readme.md": "docs/README.md",
+    "glossary.md": "docs/project/glossary.md",
+    "docs-project-readme.md": "docs/project/README.md",
+}
+_SCAFFOLD_DIFF_MAX_LINES = 150
+_SELF_RELAUNCH_SCAFFOLD_ENV = "ACT_UPDATE_SCAFFOLD"
+
+
+def _scaffold_candidates(old_act: Path, new_act: Path) -> list[tuple[str, str, Path, Path]]:
+    """(project file, scaffold file relative to `.act/`, installed copy, fetched copy) for each scaffold file the
+    project got once from the template. docs/ai/config.md is not among them: the scaffold gap check covers it."""
+    found: list[tuple[str, str, Path, Path]] = []
+    skeleton = new_act / "skeleton"
+    for path in sorted(skeleton.rglob("*")) if skeleton.is_dir() else []:
+        rel = path.relative_to(skeleton).as_posix()
+        if rel != "config.md" and path.is_file() and not path.is_symlink():
+            found.append((f"docs/ai/{rel}", f"skeleton/{rel}", old_act / "skeleton" / rel, path))
+    for name, dest in _DOCS_INDEX_BRIDGES.items():
+        found.append((dest, f"bridges/{name}", old_act / "bridges" / name, new_act / "bridges" / name))
+    return found
+
+
+def _changed_scaffold_docs(root: Path, new_act: Path) -> list[dict[str, str]]:
+    """The scaffold files that differ between the installed `.act/` and the fetched one while the project's file has
+    lost the `<!-- act:default -->` mark: [{"project", "scaffold", "diff"}], the diff in unified form, cut at
+    _SCAFFOLD_DIFF_MAX_LINES. Reads only. A file missing on either side (added or removed by the template), an
+    untranslated project file and one that is not there are no case."""
+    found: list[dict[str, str]] = []
+    for dest, scaffold, old_path, new_path in _scaffold_candidates(root / ".act", new_act):
+        project = root / dest
+        if not (old_path.is_file() and new_path.is_file() and not new_path.is_symlink() and project.is_file()):
+            continue
+        if actlib.has_default_mark(project):
+            continue
+        try:
+            old_lines = old_path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+            new_lines = new_path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if old_lines == new_lines:
+            continue
+        diff = list(difflib.unified_diff(old_lines, new_lines, f".act/{scaffold} (installed)",
+                                         f".act/{scaffold} (new)", lineterm="", n=2))
+        if len(diff) > _SCAFFOLD_DIFF_MAX_LINES:
+            diff = diff[:_SCAFFOLD_DIFF_MAX_LINES] + [f"... ({len(diff) - _SCAFFOLD_DIFF_MAX_LINES} more lines)"]
+        found.append({"project": dest, "scaffold": f".act/{scaffold}", "diff": "\n".join(diff)})
+    return found
+
+
+def _plan_scaffold_docs_line(changes: list[dict[str, str]]) -> Optional[str]:
+    if not changes:
+        return None
+    return ("[act]   [8/10] docs scaffold changed for translated files: " + ", ".join(c["project"] for c in changes)
+            + " -- the update leaves them as they are and files one todo each (bring the translation up to date)")
+
+
+def _scaffold_todo_text(language: str, change: dict[str, str]) -> tuple[str, str]:
+    """(title, body) of the todo for one changed scaffold file."""
+    dest, scaffold, diff = change["project"], change["scaffold"], change["diff"]
+    longest = max((len(run) for run in re.findall(r"`+", diff)), default=0)
+    fence = "`" * max(3, longest + 1)
+    title = actlib.localized(language, f"Bring the translation of {dest} up to date",
+                             f"Übersetzung von {dest} nachziehen")
+    body = actlib.localized(
+        language,
+        f"The template changed its scaffold file `{scaffold}`. `{dest}` of this project has been translated or taken "
+        "over (its first line is no longer `<!-- act:default -->`), so the update left it as it is. The change of "
+        "the scaffold:",
+        f"Die Vorlage hat ihre Gerüstdatei `{scaffold}` geändert. `{dest}` dieses Projekts ist übersetzt oder "
+        "übernommen (die erste Zeile ist nicht mehr `<!-- act:default -->`), darum hat das Update die Datei nicht "
+        "angefasst. Die Änderung des Gerüsts:")
+    body += f"\n\n{fence}diff\n{diff}\n{fence}\n\n## " + actlib.localized(language, "Open", "Offen") + "\n\n"
+    body += actlib.localized(
+        language,
+        f"- The assistant is to bring the translation up to date: it carries the change over into `{dest}` in the language "
+        "of the file, leaves the marks (`<!-- act:... -->`) as they are, shows the diff and archives this todo.",
+        f"- Der Assistent zieht die Übersetzung nach: er überträgt die Änderung in `{dest}` in der Sprache der Datei, "
+        "lässt die Marken (`<!-- act:... -->`) unverändert, zeigt den Diff und archiviert dieses Todo.")
+    return title, body + "\n"
+
+
+def _file_scaffold_todos(root: Path, changes: list[dict[str, str]], notes: list[str]) -> list[Path]:
+    """One `todo` in docs/ai/inbox/ (entries.create_todo) per changed scaffold file; the paths written. A todo that
+    cannot be written goes into `notes`; the update goes on."""
+    written: list[Path] = []
+    language = actlib.docs_language(root)
+    for change in changes:
+        title, body = _scaffold_todo_text(language, change)
+        slug = "scaffold-" + re.sub(r"[^a-z0-9]+", "-", change["project"].removesuffix(".md").lower()).strip("-")
+        try:
+            path, _entry_id = entries.create_todo(root, title, body, slug=slug)
+        except (OSError, ValueError) as error:
+            notes.append(f"docs scaffold: no todo for {change['project']} ({error.__class__.__name__}: {error})")
+            continue
+        written.append(path)
+    return written
+
 
 def _print_tidy_preview(root: Path, notes: list[str]) -> None:
     """One line on what the next session start's .act-local/ tidy would do (the updated
@@ -4058,7 +4185,7 @@ def _print_tidy_preview(root: Path, notes: list[str]) -> None:
 def _finish_update(
     root: Path, no_commit: bool, source: str, notes: list[str],
     fetched_commit: Optional[str], rescue_active: bool, keep_commit: bool = False,
-    ref: Optional[str] = None,
+    ref: Optional[str] = None, scaffold_changes: Optional[list[dict[str, str]]] = None,
 ) -> int:
     # before any step below writes: what the owner has not committed in the coding rules is theirs
     coding_unsaved = _has_unsaved_changes(root, rules.AREAS["coding"].project_file)
@@ -4112,6 +4239,10 @@ def _finish_update(
     _print_step(9, doctor_summary)
     for package_line in step_packages(root, root / ".act", notes):
         print(f"[act]   {package_line}")
+    scaffold_todos = _file_scaffold_todos(root, scaffold_changes or [], notes)
+    if scaffold_todos:
+        print(f"[act]   docs scaffold: {len(scaffold_todos)} todo(s) for changed scaffold files of translated docs -> "
+              + ", ".join(path.relative_to(root).as_posix() for path in scaffold_todos))
 
     _print_step(10, step_lock(root, False, source, new_copies, fetched_commit, keep_commit, ref))
 
@@ -4127,6 +4258,7 @@ def _finish_update(
     commit_paths.extend(hooks_gitfiles_touched)
     commit_paths.extend(doctor_touched)
     commit_paths.extend(doctor_inbox_paths)
+    commit_paths.extend(scaffold_todos)
     if held_unsaved:
         # a file with the owner's uncommitted changes is written into but not committed here
         held_paths = {root / rel for rel in held_unsaved}
@@ -4197,6 +4329,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
     inherited_fetched_commit = os.environ.get(_SELF_RELAUNCH_FETCHED_COMMIT_ENV) if restarted else None
     inherited_rescue = restarted and os.environ.get(_SELF_RELAUNCH_RESCUE_ENV) == "1"
     inherited_ref = os.environ.get(_SELF_RELAUNCH_REF_ENV) if restarted else None
+    inherited_scaffold: list[dict[str, str]] = []
     if restarted:
         raw_notes = os.environ.get(_SELF_RELAUNCH_NOTES_ENV)
         if raw_notes:
@@ -4204,6 +4337,13 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
                 notes.extend(json.loads(raw_notes))
             except (json.JSONDecodeError, TypeError):
                 pass
+        try:
+            loaded = json.loads(os.environ.get(_SELF_RELAUNCH_SCAFFOLD_ENV) or "[]")
+        except (json.JSONDecodeError, TypeError):
+            loaded = []
+        inherited_scaffold = [item for item in loaded if isinstance(item, dict)
+                              and all(isinstance(item.get(key), str) for key in ("project", "scaffold", "diff"))] \
+            if isinstance(loaded, list) else []
 
     print("[act] catch-up: .act/ already matches a clean template state -- only .act-lock.json/copies/roles/migrations are behind")
 
@@ -4242,7 +4382,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
         return 1
 
     return _finish_update(root, args.no_commit, source, notes, inherited_fetched_commit, inherited_rescue,
-                          keep_commit=not restarted, ref=inherited_ref)
+                          keep_commit=not restarted, ref=inherited_ref, scaffold_changes=inherited_scaffold)
 
 
 # ---------------------------------------------------------------------------
@@ -4491,6 +4631,9 @@ def main(argv: list[str]) -> int:
             scaffold_line = _plan_config_scaffold_line(root, new_act_dir)
             if scaffold_line:
                 print(scaffold_line)
+            scaffold_docs_line = _plan_scaffold_docs_line(_changed_scaffold_docs(root, new_act_dir))
+            if scaffold_docs_line:
+                print(scaffold_docs_line)
             print("[act]   [9/10] " + step_doctor(root, True)[0])
             for package_line in step_packages(root, new_act_dir):
                 print(f"[act]   {package_line}")
@@ -4538,6 +4681,7 @@ def main(argv: list[str]) -> int:
                         f"{dest.relative_to(root).as_posix()}"
                     )
 
+        scaffold_changes = _changed_scaffold_docs(root, new_act_dir)  # before .act/ is replaced: needs the old files
         old_fingerprint = _scripts_fingerprint(root)
         _print_step(5, step_replace(root, new_act_dir, False))
 
@@ -4545,9 +4689,11 @@ def main(argv: list[str]) -> int:
             os.environ.get(_SELF_RELAUNCH_GUARD_ENV) != "1"
             and _scripts_fingerprint(root) != old_fingerprint
         ):
-            return _relaunch_after_replace(root, args, source, fetched_commit, decision == "rescue", notes, lock_ref)
+            return _relaunch_after_replace(root, args, source, fetched_commit, decision == "rescue", notes, lock_ref,
+                                           scaffold_changes)
 
-        return _finish_update(root, args.no_commit, source, notes, fetched_commit, decision == "rescue", ref=lock_ref)
+        return _finish_update(root, args.no_commit, source, notes, fetched_commit, decision == "rescue", ref=lock_ref,
+                              scaffold_changes=scaffold_changes)
     finally:
         try:
             _rmtree_robust(tmp_root)

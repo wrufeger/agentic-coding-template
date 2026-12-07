@@ -11,6 +11,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `act-doctor` check `entry-waits-done`: an open task or backlog item whose Open section (`## Open` or `## Offen`, after the last `---`) names an entry that is archived or `status: done`; ids in the history are not read. A note only.
+- `act-doctor` check `decision-no-question`: a task, or with `inbox-decisions: immediate` a backlog item, with `decision: open` whose Open section names no open inbox question (`Q<n>` with `status: open`). A note only.
+- `act-update` files one todo with the scaffold diff for each docs scaffold file the template changed whose project copy lost its `<!-- act:default -->` mark (a translation); an untranslated copy is left as before.
 - `watch_run.py` follows a test or probe log (file or stdin) and prints the first red line at once; the exit code follows the runner's summary, a log ending without one exits 2. Built-in patterns for Playwright, Vitest and pytest.
 - Rule `R-cost-wait`: a test or probe run expected to take over about five minutes is watched with `watch_run.py`, and the first red attempt is reported at once, retries pending.
 - Coding sets `nuxt`, `python`, `ci`: rerun the last failed tests first, keep dependent groups from dropping silently, stop-after-N only on purpose, `interruptible` branch pipelines.
@@ -27,6 +30,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - MCP catalog: start form per package manager for stdio servers (`npx`, `pnpm --silent dlx`, `yarn dlx --quiet` only for Yarn 2+, `bunx --silent`); `act-integrations` picks it from `packageManager`, `devEngines` or the lock file.
 
 ### Changed
+- `docs-line-long` says "a file every worker reads first" only for `testing.md`; for the other fixed-path files it says "a file the template reads by its path".
 - `R-docs-order`: a file the template reads by its path (`testing.md`, `architecture.md`, `coding_rules.md` …) stays as the entry file when split, its parts in the folder of the same name; `docs-file-long` says so for it.
 - `testing.md` holds principles, commands, test server, test data, coverage and the latest result only, and `act-audit-docs` writes no run log there; `test-writer`: one behavior per test, the steps of one end-to-end flow in one test.
 - `write_scope` counts a refusal of a target in the system temp directory or the scratchpad under the new class `system-temp`, with its own sentence in the doctor question; the verdict is unchanged. The reading roles carry the read-only sentence.
@@ -37,6 +41,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
 
 ### Fixed
+- `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.
 - The session start no longer reports "newer version … (have …)" for a package that rests unused and was never installed; `packages.py remove` of such a package deletes its folder and its zips with their signatures in one run.

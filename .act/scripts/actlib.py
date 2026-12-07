@@ -1575,6 +1575,16 @@ def is_template_repo_url(url: str, lock_source: str = "") -> bool:
     return re.split(r"[/:\\]", cleaned)[-1] == TEMPLATE_REPO_NAME
 
 
+def has_default_mark(path: Path) -> bool:
+    """True when line 1 of the file at `path` is the `act:default` mark (scaffold text not yet translated or taken
+    over by the project). A file that is missing or cannot be read has no mark."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            return bool(_DEFAULT_MARK_RE.match(handle.readline()))
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def scaffold_default_files(root: Path) -> list[str]:
     """Every file under docs/ whose first line is the `act:default` mark — scaffold text as the
     template ships it, not yet translated or taken over by the project. Sorted, root-relative.

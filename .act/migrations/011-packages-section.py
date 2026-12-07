@@ -5,14 +5,18 @@
 #          it `packages.py settings <id> <key>=<value>` refuses with "no section `## Packages`", because the answers
 #          of a package live in a block of that section. What this does (docs/ai/config.md is read and written as
 #          bytes, so encoding, BOM and the file's line ending, LF or CRLF, stay as they were):
-#            - A heading that `config.py` takes for the section (`## Packages`, spaces around allowed) is there, or
-#              the file does not exist: nothing to do, and the description says so. The file is not touched.
-#            - Else the section of the skeleton (heading, table with `packages-unverified`, `packages-sources` and
-#              `packages-update` and their defaults, the three paragraphs that explain them) is inserted, a literal
-#              copy below, directly before the heading `## Archive` when the file has one outside a code fence (that
-#              is its place in the skeleton), else at the end of the file. Where text stands directly before it, one
-#              blank line is added; blank lines already there stay. Its lines end like the
-#              file's own (the first line ending found; LF in a file without any).
+#            - The section is there, or the file does not exist: nothing to do, and the description says so. The
+#              file is not touched. The section is found the way `config.py` finds it: by its mark
+#              `<!-- act:packages -->` (so a translated heading is found too), and in a file without the mark by the
+#              English heading `## Packages` (spaces around allowed). A mark or heading inside a code fence never
+#              counts.
+#            - Else the section of the skeleton (heading, its mark, table with `packages-unverified`,
+#              `packages-sources` and `packages-update` and their defaults, the three paragraphs that explain them)
+#              is inserted, a literal copy below, directly before the heading of the Archive section when the file has
+#              one outside a code fence (that is its place in the skeleton; found by the mark `<!-- act:archive -->`,
+#              and in a file without it by the English heading `## Archive`), else at the end of the file. Where text
+#              stands directly before the inserted heading, one blank line is added; blank lines already there stay.
+#              Its lines end like the file's own (the first line ending found; LF in a file without any).
 #          Everything else stays byte for byte; a second run finds the section and does nothing. No other file is
 #          touched. The file is replaced through a temporary file created exclusively next to it (a name of its own,
 #          gone on every path); when docs/ai/config.md, or a folder on its way, is a symbolic link or a Windows
@@ -46,14 +50,18 @@ _LINKS = _load_links()
 
 CONFIG = "docs/ai/config.md"
 BOM = b"\xef\xbb\xbf"
-# The same test as config.py PACKAGES_SECTION_RE, applied to a stripped line.
+# The same tests as config.py (PACKAGES_MARK_RE, PACKAGES_SECTION_RE), applied to a stripped line: the mark first, the
+# English heading as the fallback for a file without the mark.
+_PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:packages\s*-->$")
 _PACKAGES_RE = re.compile(r"^##\s+Packages\s*$")
+_ARCHIVE_MARK_RE = re.compile(r"^<!--\s*act:archive\s*-->$")
 _ARCHIVE_RE = re.compile(r"^##\s+Archive\s*$")
 _LINE_RE = re.compile(rb"[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+")
 _FENCE_RE = re.compile(rb"[ \t]*(`{3,}|~{3,})")
 
 # The skeleton's section, with LF; a blank line follows it so that the next heading stands apart.
 SECTION = r"""## Packages
+<!-- act:packages -->
 
 | Key | Value |
 | :--- | :--- |
@@ -90,34 +98,40 @@ def _body(line: bytes) -> bytes:
 
 
 def _headings(data: bytes) -> tuple[bool, int | None, int]:
-    """(has the Packages heading, byte offset of the Archive heading line outside a code fence or None, the
-    file's line ending as bytes)."""
+    """(has the Packages section, byte offset of the line where the Archive section starts or None, the file's line
+    ending as bytes). Both sections are found by their mark first (the Archive section starts at the heading line above
+    its mark, else at the mark's own line), else by the English heading; nothing inside a code fence counts."""
     has = False
-    archive: int | None = None
+    archive_word: int | None = None
+    archive_mark: int | None = None
     eol = b""
     fence: bytes | None = None
     offset = 0
+    above: tuple[int, str] | None = None  # the last line with text before this one: (offset, text)
     for index, line in enumerate(_LINE_RE.findall(data)):
         text = _body(line)[len(BOM):] if index == 0 and line.startswith(BOM) else _body(line)
         start = offset + (len(BOM) if index == 0 and line.startswith(BOM) else 0)
         offset += len(line)
         if not eol and line != text and line[len(_body(line)):]:
             eol = line[len(_body(line)):]
+        words = text.decode("utf-8", "replace").strip()
         marker = _FENCE_RE.match(text)
         if fence is not None:
             if marker and marker.group(1)[:1] == fence[:1] and len(marker.group(1)) >= len(fence) \
                     and not text[marker.end():].strip():
                 fence = None
-            continue
-        if marker:
+        elif marker:
             fence = marker.group(1)
-            continue
-        words = text.decode("utf-8", "replace").strip()
-        if _PACKAGES_RE.match(words):
-            has = True
-        elif archive is None and _ARCHIVE_RE.match(words):
-            archive = start
-    return has, archive, eol or b"\n"
+        else:
+            if _PACKAGES_MARK_RE.match(words) or _PACKAGES_RE.match(words):
+                has = True
+            elif archive_mark is None and _ARCHIVE_MARK_RE.match(words):
+                archive_mark = above[0] if above is not None and above[1].startswith("#") else start
+            elif archive_word is None and _ARCHIVE_RE.match(words):
+                archive_word = start
+        if words:
+            above = (start, words)
+    return has, archive_mark if archive_mark is not None else archive_word, eol or b"\n"
 
 
 def _spaced(head: bytes, eol: bytes) -> bytes:
@@ -146,7 +160,7 @@ def _describe(data: bytes | None) -> str:
     if data is None or _insert(data) is None:
         return NOTHING
     _has, archive, _eol = _headings(data)
-    where = "before `## Archive`" if archive is not None else "at the end"
+    where = "before the Archive section" if archive is not None else "at the end"
     return (f"would add the section `## Packages` to {CONFIG} ({where}): its table with `packages-unverified`, "
             "`packages-sources` and `packages-update` at their defaults, so `packages.py settings` can keep a package's "
             "answers there")

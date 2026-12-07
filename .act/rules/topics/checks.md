@@ -691,6 +691,19 @@ a lookup that runs past about 4 seconds gives the line `[act] commit-hashes inco
 A crash of the check (an exception, not a hash that is unknown) refuses a `git commit` of the main session, by the
 dispatcher, naming the check, the exception class, `commit-hashes: off` and `.act/scripts/doctor.py`.
 
+## `act-doctor` notes on open entries (no rule of its own)
+
+Two notes of `doctor.py` read the "Open" section of an open task or backlog item: the section `## Open` (`## Offen` in
+a German file) in the part after the last `---` line; an id in the history above it is not looked at. Neither blocks.
+
+- `entry-waits-done` — the section names an entry id (`T`, `B`, `Q` or `U` and a number) that is archived (any file
+  under `docs/ai/work/archive/`, monthly files included) or has `status: done`. The entry waits for something that is
+  finished: check whether it can go on, or reword what it waits for.
+- `decision-no-question` — the header says `decision: open` (a task always; a backlog item only with `inbox-decisions:
+  immediate`, the default) and the section names no inbox question (`Q<n>`) that exists in `docs/ai/inbox/` with
+  `status: open`. A decision that waits for the human is asked in the inbox (`R-human-ask`): file the question and name
+  its id in the section, or clear the header once it is decided.
+
 ## Packages — check modules, the source switch and the scan (no rule of its own)
 
 A package installed with `packages.py add` (an entry in `.act-lock.json` § packages, its folder

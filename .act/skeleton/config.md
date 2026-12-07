@@ -384,6 +384,7 @@ shows nothing. The lookup runs with the `update-check` background run, so `updat
 `python .act/scripts/advisory.py --help`.
 
 ## Packages
+<!-- act:packages -->
 
 | Key | Value |
 | :--- | :--- |
@@ -405,6 +406,7 @@ of it.
 installed package whose source has a newer version and asks; `off` leaves packages alone.
 
 ## Archive
+<!-- act:archive -->
 
 | Key | Value |
 | :--- | :--- |

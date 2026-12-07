@@ -554,7 +554,11 @@ def revert_package_checks(text: str, package_id: str) -> str:
 # The rows are read like every other row (actlib.read_config), shown here as settings of the package and never
 # checked against actlib.CONFIG_SCHEMA. A block is inserted with one blank line in front of it and dropped with that
 # blank line, so a package that is added and taken out again leaves the file as it was.
+# The section is found by its mark `<!-- act:packages -->` (the line after its heading in the scaffold, so a translated
+# heading is found too), and for a file without the mark by the English heading `## Packages`. A heading or mark in a
+# fenced code block never counts.
 PACKAGES_SECTION_RE = re.compile(r"^##\s+Packages\s*$")
+PACKAGES_MARK_RE = re.compile(r"^<!--\s*act:packages\s*-->$")
 
 
 class PackageSettingError(ValueError):
@@ -609,12 +613,25 @@ def package_settings(text: str, package_id: str) -> dict[str, str]:
     return out
 
 
+def _packages_heading(lines: list[str], fenced: set[int]) -> Optional[int]:
+    """The index of the line where § Packages starts: the heading line above the first mark `<!-- act:packages -->`
+    outside a code block (the mark's own line when no heading stands above it), else the first English heading
+    `## Packages` outside a code block; None when the file has neither."""
+    for index, line in enumerate(lines):
+        if index in fenced or not PACKAGES_MARK_RE.match(line.strip()):
+            continue
+        above = index - 1
+        while above >= 0 and not lines[above].strip():
+            above -= 1
+        return above if above >= 0 and above not in fenced and lines[above].lstrip().startswith("#") else index
+    return next((i for i, line in enumerate(lines) if i not in fenced and PACKAGES_SECTION_RE.match(line.strip())), None)
+
+
 def _insert_after(lines: list[str]) -> int:
     """The index after which a new settings block goes: the last line of the last block in § Packages, else of the
     section's first table. Raises PackageSettingError when there is no such section or no table in it."""
     fenced = _fenced(lines)
-    heading = next((i for i, line in enumerate(lines) if i not in fenced and PACKAGES_SECTION_RE.match(line.strip())),
-                   None)
+    heading = _packages_heading(lines, fenced)
     if heading is None:
         raise PackageSettingError("docs/ai/config.md has no section `## Packages` (see `.act/skeleton/config.md`)")
     end = next((i for i in range(heading + 1, len(lines))

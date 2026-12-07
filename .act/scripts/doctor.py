@@ -93,8 +93,9 @@
 #               the way "keep the file as the entry file, parts in the folder of the same name"); one of
 #               those files missing while the folder of the same name is there (docs-fixed-path-missing;
 #               not for decisions.md, a decisions/ folder alone is read too); a line of more than 2,000
-#               characters in one of them (docs-line-long); a docs/README.md index line pointing below a
-#               subfolder of docs/ (docs-index-deep). Nothing with the switch off.
+#               characters in one of them (docs-line-long; the message calls testing.md a file every worker reads
+#               first and every other one a file the template reads by its path); a docs/README.md index line
+#               pointing below a subfolder of docs/ (docs-index-deep). Nothing with the switch off.
 #          23. the size of the always-loaded own rules (the sections marked `act:own-rules` in
 #               docs/ai/local/rules.md and docs/project/coding_rules.md together, plus every file they
 #               import with `@` from there, nested too, each once, inside the project and outside
@@ -148,6 +149,13 @@
 #               the scaffold text; while it matches, no finding. With --inbox one todo lists the gaps
 #               with their default values, then the marker is written; a plain run writes nothing. The gaps
 #               are not part of the report file. Nothing without docs/ai/config.md or the scaffold.
+#          32. what the "Open" section (`## Open` / `## Offen`, in the part after the last `---`) of an open task or
+#               backlog item says, two notes and never a block: it names an entry id (T/B/Q/U + number) that is
+#               archived (any file under docs/ai/work/archive/, monthly files included) or has `status: done`
+#               (entry-waits-done; ids in the history above it are not looked at); or the header says
+#               `decision: open` (a task always, a backlog item only with `inbox-decisions: immediate`, the
+#               default) and the section names no inbox question that exists with `status: open`
+#               (decision-no-question).
 #          Finding 6's `act:ref` scan skips fenced code blocks and inline code spans (D2) — those
 #          markers are illustration, not a live reference, and used to be reported as broken.
 #          The content-based half of the reconcile skill (contradictions, near-duplicate rules,
@@ -295,6 +303,8 @@ KIND_LABELS: dict[str, str] = {
     "reasoning-none": "Project files that still carry the reasoning value `none` (read as `default`)",
     "answered-edited": "Answered questions whose text or answer changed since the last commit",
     "inbox-stale": "Open inbox entries that name a done or archived entry, and open reports past their age limit (inbox-stale)",
+    "entry-waits-done": "Open tasks and backlog items whose Open section names a done or archived entry",
+    "decision-no-question": "Open decisions (decision: open) whose Open section names no open inbox question",
     "package-settings": "Package settings blocks in docs/ai/config.md whose package has no entry in the lock",
     "package-broken": "Packages in the lock that do not load (folder missing or different from the lock)",
     "package-version": "Packages that need a newer template than the installed one",
@@ -356,6 +366,8 @@ KIND_LABELS_DE: dict[str, str] = {
     "reasoning-none": "Projektdateien, die noch den Reasoning-Wert `none` tragen (gelesen als `default`)",
     "answered-edited": "Beantwortete Fragen, deren Text oder Antwort sich seit dem letzten Commit geändert hat",
     "inbox-stale": "Offene Inbox-Einträge, die einen erledigten oder archivierten Eintrag nennen, und offene Berichte über der Altersgrenze (inbox-stale)",
+    "entry-waits-done": "Offene Aufgaben und Backlog-Einträge, deren Abschnitt Offen einen erledigten oder archivierten Eintrag nennt",
+    "decision-no-question": "Offene Entscheidungen (decision: open), deren Abschnitt Offen keine offene Inbox-Frage nennt",
     "package-settings": "Einstellungsblöcke eines Pakets in docs/ai/config.md, das keinen Lock-Eintrag hat",
     "package-broken": "Pakete im Lock, die nicht laden (Ordner fehlt oder weicht vom Lock ab)",
     "package-version": "Pakete, die eine neuere Vorlage brauchen als die installierte",
@@ -2210,11 +2222,11 @@ def _check_docs_fixed_paths(root: Path, project: Path, ignored: list[Path]) -> l
             text = _read_text(path)
             for number, line in enumerate(text.splitlines(), 1) if text is not None else ():
                 if len(line) > DOCS_LINE_LONG_CHARS:
+                    reader = "a file every worker reads first" if name == "testing.md" else "a file the template reads by its path"
                     findings.append(Finding(
                         path=_rel(path, root), line=number, kind="docs-line-long",
-                        message=(f"a line of {len(line)} characters (more than {DOCS_LINE_LONG_CHARS}) in a file every "
-                                 "worker reads first — break it up or move what it holds into the journal or a "
-                                 "part file (R-docs-order)"),
+                        message=(f"a line of {len(line)} characters (more than {DOCS_LINE_LONG_CHARS}) in {reader} "
+                                 "— break it up or move what it holds into the journal or a part file (R-docs-order)"),
                     ))
         elif folder.is_dir() and name not in DOCS_FIXED_PATH_FOLDER_ALONE and not _is_ignored(folder, ignored):
             findings.append(Finding(
@@ -3591,6 +3603,152 @@ def check_inbox_stale(root: Path) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Open tasks and backlog items -- what their "Open" section waits for. Two notes, never a block:
+# (a) it names an entry id (T/B/Q/U + number) that is archived or has `status: done`; (b) its header says
+# `decision: open` (a task always; a backlog item only with `inbox-decisions: immediate`, the default) and it names no
+# open inbox question. "Open" is the section `## Open` / `## Offen` in the part after the last `---` of the file; an
+# id in the history above it is not looked at.
+# ---------------------------------------------------------------------------
+
+_WAIT_ID_RE = re.compile(r"`([TBQU])0*(\d+)([a-z]?)`")  # only an id in backticks, like a question id elsewhere
+_OPEN_HEADING_RE = re.compile(r"^##[ \t]+(?:Open|Offen)[ \t]*$", re.IGNORECASE)
+_RULE_LINE_RE = re.compile(r"^---[ \t]*$")
+_FENCE_START_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+
+
+def _unfenced_lines(text: str) -> list[tuple[bool, str]]:
+    """(outside a fenced code block, line without its line break) per line; a fence line counts as inside."""
+    found: list[tuple[bool, str]] = []
+    fence: Optional[str] = None
+    for raw in text.split("\n"):
+        line = raw.rstrip("\r")
+        marker = _FENCE_START_RE.match(line)
+        if fence is not None:
+            found.append((False, line))
+            if marker and marker.group(1)[:1] == fence[:1] and len(marker.group(1)) >= len(fence) \
+                    and not line[marker.end():].strip():
+                fence = None
+        elif marker:
+            fence = marker.group(1)
+            found.append((False, line))
+        else:
+            found.append((True, line))
+    return found
+
+
+def _open_section(text: str) -> Optional[str]:
+    """The text of the `## Open` / `## Offen` section in the part after the last `---` line of an entry's body (up to
+    the next `## ` heading), or None when there is no such section. Fenced code blocks are not read as headings or
+    rules."""
+    lines = _unfenced_lines(actlib.split_header(text)[1])
+    start = 0
+    for index, (plain, line) in enumerate(lines):
+        if plain and _RULE_LINE_RE.match(line):
+            start = index + 1
+    tail = lines[start:]
+    heading = next((i for i, (plain, line) in enumerate(tail) if plain and _OPEN_HEADING_RE.match(line)), None)
+    if heading is None:
+        return None
+    section: list[str] = []
+    for plain, line in tail[heading + 1:]:
+        if plain and line.startswith("## "):
+            break
+        section.append(line)
+    return "\n".join(section)
+
+
+def _open_work_entries(root: Path) -> list[tuple[Path, str, str, str]]:
+    """(path, kind, header, text) of every open task and backlog item: not `status: done`, a task without a
+    `finished:` field; the folders' README.md and archive collections are no entries."""
+    found: list[tuple[Path, str, str, str]] = []
+    for kind in ("task", "backlog"):
+        base = root / entries.KIND_DIR[kind]
+        for path in sorted(base.glob("*.md")) if base.is_dir() else []:
+            text = _read_text(path)
+            if text is None or path.name.lower() == "readme.md" or actlib.is_collection(text):
+                continue
+            header = actlib.header_block(text)
+            if _header_field(header, "status").lower() == "done" or (kind == "task" and _header_field(header, "finished")):
+                continue
+            found.append((path, kind, header, text))
+    return found
+
+
+def _named_ids(section: str, letters: str = "TBQU") -> list[str]:
+    """The canonical entry ids a section names, in order of appearance, each once."""
+    named: list[str] = []
+    for match in _WAIT_ID_RE.finditer(section):
+        if match.group(1) in letters:
+            entry_id = actlib.canonical_id(match.group(1) + match.group(2) + match.group(3))
+            if entry_id not in named:
+                named.append(entry_id)
+    return named
+
+
+def check_entry_waits_done(root: Path) -> list[Finding]:
+    """An open task or backlog item whose Open section names an entry that is archived (a single file or a section of
+    a monthly file) or has `status: done`."""
+    findings: list[Finding] = []
+    gone: Optional[set[str]] = None
+    for path, _kind, header, text in _open_work_entries(root):
+        section = _open_section(text)
+        if section is None:
+            continue
+        own = set(actlib.entry_ids(text))
+        if _header_field(header, "formerly"):
+            own.add(actlib.canonical_id(_header_field(header, "formerly")))
+        named = [entry_id for entry_id in _named_ids(section) if entry_id not in own]
+        if not named:
+            continue
+        if gone is None:
+            gone = _archived_ids(root) | _done_ids(root)
+        done = [entry_id for entry_id in named if entry_id in gone]
+        if done:
+            findings.append(Finding(
+                path=_rel(path, root), line=None, kind="entry-waits-done",
+                message=(f"its Open section names {', '.join(done)}, which {'is' if len(done) == 1 else 'are'} "
+                         "done or archived — check whether the entry can go on, or reword what it waits for"),
+            ))
+    return findings
+
+
+def _open_question_ids(root: Path) -> set[str]:
+    """The ids of the inbox entries with an id of a question (Q<n>) whose header says `status: open`."""
+    found: set[str] = set()
+    inbox = root / actlib.INBOX_DIR
+    for path in sorted(inbox.glob("*.md")) if inbox.is_dir() else []:
+        text = _read_text(path)
+        if text is None or path.name.lower() == "readme.md":
+            continue
+        if _header_field(actlib.header_block(text), "status").lower() == "open":
+            found.update(entry_id for entry_id in actlib.entry_ids(text) if entry_id.startswith("Q"))
+    return found
+
+
+def check_decision_without_question(root: Path) -> list[Finding]:
+    """A task, or with `inbox-decisions: immediate` a backlog item, whose header says `decision: open` and whose Open
+    section names no open inbox question."""
+    immediate = actlib.read_config(root).get("inbox-decisions", "immediate").strip().strip("`").strip().lower() != "at-start"
+    findings: list[Finding] = []
+    open_questions: Optional[set[str]] = None
+    for path, kind, header, text in _open_work_entries(root):
+        if _header_field(header, "decision").lower() != "open" or (kind == "backlog" and not immediate):
+            continue
+        section = _open_section(text)
+        if open_questions is None:
+            open_questions = _open_question_ids(root)
+        if section is not None and any(entry_id in open_questions for entry_id in _named_ids(section, "Q")):
+            continue
+        findings.append(Finding(
+            path=_rel(path, root), line=None, kind="decision-no-question",
+            message=("the header says `decision: open`, but its Open section names no open inbox question (`Q<n>` in "
+                     "docs/ai/inbox/ with `status: open`) — file the question and name its id there, or clear the "
+                     "header once it is decided (R-human-ask)"),
+        ))
+    return findings
+
+
 def check_tier_proposal(root: Path) -> list[Finding]:
     """Reads .act-local/usage.json's per-role/tier outcome counts (usage.py --outcome, recorded by
     the orchestrator per R-role-outcome after every worker acceptance/rework/escalation) and
@@ -4405,6 +4563,8 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_reasoning_none(root)
     findings += check_answered_edits(root)
     findings += check_inbox_stale(root)
+    findings += check_entry_waits_done(root)
+    findings += check_decision_without_question(root)
     findings += check_tier_proposal(root)
     findings += check_template_remote(root)
     findings += check_config_scaffold(root)
