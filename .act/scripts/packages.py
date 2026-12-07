@@ -22,7 +22,7 @@
 #   python .act/scripts/packages.py fetch <id> [--source <place>]   # download zip and signature of a package
 #   python .act/scripts/packages.py index [--source <place>] [--json]   # what the first source's index.json lists
 #   python .act/scripts/packages.py add <zip|folder|id> [--yes <code>]   # show plan and diff; with --yes install
-#   python .act/scripts/packages.py remove <id> [--keep] [--yes <id>]    # show the diff; with --yes take it out
+#   python .act/scripts/packages.py remove <id> [--keep] [--despite-uses] [--yes <id>]   # show the diff; --yes takes it out
 #   python .act/scripts/packages.py list                    # packages in the lock and resting folders
 #   python .act/scripts/packages.py settings <id> [<key>=<value> ...]   # show or set a package's settings
 # Output format:
@@ -59,8 +59,22 @@
 #                  and `remove exactly this: ... remove <id> --yes <id>`; exit 0. With `--yes <id>`: the check rows
 #                  given back, the lock entry dropped, the package unloaded, then the folder deleted (never followed
 #                  into a link). Works when the folder is already missing; a folder resting in `.act-local/packages/`
-#                  with no lock entry is deleted the same way. An id with neither: the files `fetch` kept for it
-#                  (`<id>-X.Y.Z.zip`, `.zip.sig`) are listed, and deleted with `--yes <id>`; none: exit 1.
+#                  with no lock entry is deleted the same way, and so are the files `fetch` kept for the id
+#                  (`<id>-X.Y.Z.zip`, `.zip.sig`; not with `--keep`). An id with neither: those files are listed, and
+#                  deleted with `--yes <id>`; none: exit 1.
+#                  For an active package the plan also lists, before the `remove exactly this` line, what in the project
+#                  builds on it, each as `path:line  <what>`: its names (rule ids, skills, roles, coding sets, topics,
+#                  scripts, check modules, setting keys; from the lock entry and its package.md) in the files `git
+#                  ls-files` lists outside `.act/` and `.act-local/` and outside what the removal changes anyway, of
+#                  `docs/ai/` only in `docs/ai/local/` and `config.md` (inbox, board, whiteboards and work notes are
+#                  conversation), and in the folders `.act-local/packages/<other>/` of the other packages in the lock
+#                  (listed with `package <other>`); the rows of its settings block in docs/ai/config.md are named in
+#                  the same list but only as information. The package format has no field by which a package requires
+#                  another, so none is looked up. With a place that names the package, `--yes` is refused (exit 1,
+#                  nothing written) unless `--despite-uses` is given, which lifts that for this run only; set settings
+#                  alone never refuse. When git cannot list the files, one `uses: not searched (<reason>)` line says so
+#                  and refuses `--yes` the same way. Files kept by `fetch` are deleted before the folder: a zip that
+#                  cannot be deleted stops the run with the folder still in place.
 #   list:          one line per package in the lock (id, version, source, check; a broken one adds `broken:` lines and
 #                  the fix) and one per resting folder; `no packages` when both are empty. A lock that cannot be
 #                  read: reason, exit 1.
@@ -2256,10 +2270,220 @@ def _fetched_files(root: Path, package_id: str) -> list[Path]:
     return found
 
 
-def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path) -> int:
+USES_SKIP = (".act/", ".act-local/")  # never searched for what builds on a package (the packages' folders are, see find_uses)
+USES_DOCS_KEPT = ("docs/ai/local/", CONFIG_REL)  # of docs/ai/ only the project's own rules and settings; the rest is talk
+USES_FILE_LIMIT = 1_000_000  # bytes; a larger file is not read
+USES_SHOWN = 20
+_SETTINGS_OPEN_RE = re.compile(r"^<!--\s*act:package-settings\s+([a-z][a-z0-9-]*)\s*-->$")
+_SETTINGS_CLOSE_RE = re.compile(r"^<!--\s*/act:package-settings\s+([a-z][a-z0-9-]*)\s*-->$")
+
+
+@dataclass
+class Use:
+    """One place in the project that builds on a package: `path:line` and what it names. A place that only holds a
+    setting of the package (`blocks` False) is named in the plan but does not refuse `--yes`."""
+    path: str
+    line: int
+    what: str
+    blocks: bool = True
+
+
+def package_identifiers(package_id: str, entry: dict, settings: list[str]) -> dict[str, str]:
+    """{identifier: what it is} of a package: the names of the units it brings (rule ids, skills, roles, coding sets,
+    topics, scripts, check modules, from the lock entry's `units`) and the keys of its settings. A unit that only
+    extends or replaces a template unit carries the template's name, not the package's own, and is left out."""
+    units = entry.get("units")
+    extends = entry.get("extends")
+    extended = {item for item in extends if isinstance(item, str)} if isinstance(extends, list) else set()
+    found: dict[str, str] = {}
+    for key in units if isinstance(units, list) else []:
+        if not isinstance(key, str) or key in extended or ":" not in key:
+            continue
+        kind, _, name = key.partition(":")
+        module = package_id.replace("-", "_") + "_"
+        own = {"rule": f"R-{package_id}-", "script": module, "check": module}.get(kind, f"{package_id}-")
+        if name.startswith(own) or name in OUTSOURCED_UNITS:
+            found[name] = f"{label(kind)} `{name}`"
+    for key in settings:
+        found.setdefault(key, f"setting `{key}`")
+    return found
+
+
+def _tracked_files(root: Path) -> list[str]:
+    """The files `git ls-files` lists; raises OSError (no git, no repository, time-out) with the reason."""
+    try:
+        done = actlib.git_run(root, ["ls-files", "-z"], timeout=60, text=False)
+    except subprocess.TimeoutExpired as error:
+        raise OSError("git ls-files timed out") from error
+    if done.returncode != 0:
+        raise OSError("git ls-files failed: " + done.stderr.decode("utf-8", errors="replace").strip()[:200])
+    return [name for name in done.stdout.decode("utf-8", errors="replace").split("\0") if name]
+
+
+def _kept_lines(before: bytes, after: bytes) -> set[int]:
+    """The 1-based numbers of the lines of `before` that `after` still has (what a change leaves untouched)."""
+    old = before.decode("utf-8", errors="replace").splitlines()
+    new = after.decode("utf-8", errors="replace").splitlines()
+    kept: set[int] = set()
+    for tag, start, end, _a, _b in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == "equal":
+            kept.update(range(start + 1, end + 1))
+    return kept
+
+
+def _settings_rows(config_text: Optional[str], package_id: str) -> list[tuple[int, str]]:
+    """(line number, key) of each row of the package's settings block in the config text."""
+    rows: list[tuple[int, str]] = []
+    if config_text is None:
+        return rows
+    inside = False
+    seen = 0
+    for number, line in enumerate(config_text.split("\n"), 1):
+        stripped = line.strip()
+        opening = _SETTINGS_OPEN_RE.match(stripped)
+        if opening:
+            inside, seen = opening.group(1) == package_id, 0
+            continue
+        if _SETTINGS_CLOSE_RE.match(stripped):
+            inside = False
+            continue
+        if inside and stripped.startswith("|") and stripped.endswith("|"):
+            seen += 1
+            if seen > 2:
+                cells = actlib.split_table_row(stripped[1:-1])
+                if cells:
+                    rows.append((number, cells[0].strip("`").strip()))
+    return rows
+
+
+def _uses_skipped(rel: str) -> bool:
+    """True for a tracked file that is never searched: the template's and the packages' own files, and under
+    `docs/ai/` everything but the project's own rules (`docs/ai/local/`) and settings (`config.md`) - the inbox, the
+    board, whiteboards and work notes are conversation, not something that builds on a package."""
+    if rel.startswith(USES_SKIP):
+        return True
+    return rel.startswith("docs/ai/") and not rel.startswith(USES_DOCS_KEPT[0]) and rel != USES_DOCS_KEPT[1]
+
+
+def _read_searchable(path: Path) -> Optional[bytes]:
+    """The bytes of a plain text file that is not too large; None for a link, a non-file, a large or binary file or one
+    that cannot be read (a file is never followed through a link)."""
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or actlib.is_redirect(info) or info.st_size > USES_FILE_LIMIT:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return None if b"\0" in data[:8000] else data
+
+
+def _line_hits(data: bytes, pattern: "re.Pattern[str]", names: dict[str, str],
+               kept: Optional[set[int]] = None) -> list[tuple[int, str]]:
+    """(line number, what is named) for each line of `data` that has a name of `names`; of a changed file (`kept`)
+    only the lines the new content keeps."""
+    found: list[tuple[int, str]] = []
+    for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+        if kept is not None and number not in kept:
+            continue
+        hits = list(dict.fromkeys(match.group(0) for match in pattern.finditer(line)))
+        if hits:
+            found.append((number, ", ".join(names[hit] for hit in hits)))
+    return found
+
+
+def _package_files(folder: Path) -> list[Path]:
+    """The files below a package folder, sorted, without following a link (a linked folder is not entered)."""
+    found: list[Path] = []
+    for here, dirs, files in os.walk(folder):
+        keep: list[str] = []
+        for name in sorted(dirs):
+            try:
+                if not actlib.is_redirect(os.lstat(Path(here) / name)):
+                    keep.append(name)
+            except OSError:
+                continue
+        dirs[:] = keep
+        found += [Path(here) / name for name in sorted(files)]
+    return found
+
+
+def find_uses(root: Path, package_id: str, entry: dict, config_before: Optional[str],
+              target: dict[str, Optional[bytes]]) -> tuple[list[Use], Optional[str]]:
+    """What in the project builds on an active package, and a reason when the files `git ls-files` lists could not be
+    searched (the places found otherwise are still returned). (1) Its identifiers (`package_identifiers`) in the files
+    `git ls-files` lists, outside `.act/`, `.act-local/`, the conversation files of `docs/ai/` (`_uses_skipped`) and
+    outside what taking the package out changes anyway: of a file in `target` only the lines the new content keeps are
+    searched, a file that goes is not. (2) The same identifiers in the folders `.act-local/packages/<other>/` of the
+    other packages in the lock. (3) The rows of its settings block in `docs/ai/config.md`, named only (`blocks` False:
+    they go with the package). The package format has no field by which one package requires another, so none is
+    looked up for that."""
+    rows = _settings_rows(config_before, package_id)
+    package = package_load.read_package(root, package_id, entry)
+    declared = [key for key, _question in declared_settings(package.data.get("package.md"))] if package.intact else []
+    names = package_identifiers(package_id, entry, sorted({*declared, *(key for _n, key in rows)}))
+    uses = [Use(CONFIG_REL, number, f"setting `{key}` is set here and goes with the package (named only, no refusal)",
+                blocks=False) for number, key in rows]
+    if not names:
+        return uses, None
+    words = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?:" + words + r")(?![A-Za-z0-9_-])")
+    note: Optional[str] = None
+    try:
+        tracked = _tracked_files(root)
+    except OSError as error:
+        tracked, note = [], str(error)
+    for rel in sorted(tracked):
+        if _uses_skipped(rel) or (rel in target and target[rel] is None):
+            continue
+        data = _read_searchable(root / rel)
+        if data is None:
+            continue
+        kept = _kept_lines(data, target[rel]) if rel in target and target[rel] is not None else None
+        uses += [Use(rel, number, what) for number, what in _line_hits(data, pattern, names, kept)]
+    for other in sorted(actlib.read_packages(root)):  # the packages that are active beside it
+        if other == package_id or not ID_RE.match(other):
+            continue
+        folder = root / ".act-local" / "packages" / other
+        for path in _package_files(folder):
+            data = _read_searchable(path)
+            if data is not None:
+                uses += [Use(actlib.rel_posix(path, root), number, f"{what} in package `{other}`")
+                         for number, what in _line_hits(data, pattern, names)]
+    return uses, note
+
+
+def _refusing(uses: list[Use], note: Optional[str]) -> int:
+    """How many findings refuse `--yes`: the places that build on the package, and a search that could not run."""
+    return sum(1 for use in uses if use.blocks) + (1 if note else 0)
+
+
+def _print_uses(package_id: str, uses: list[Use], note: Optional[str], *, blocking: bool) -> None:
+    """The findings of `find_uses` for a plan (`blocking`) or for a run with `--despite-uses`; the places that
+    refuse `--yes` come first, set settings (named only) after them."""
+    if not uses and not note:
+        return
+    refusing = _refusing(uses, note)
+    if note:
+        print(f"uses: not searched ({note}); what builds on {package_id} is unknown")
+    if uses:
+        print(f"uses: {len(uses)} place(s) in the project build on {package_id} or hold its settings"
+              + ("" if blocking or not refusing else ", removed despite them (--despite-uses)") + ":")
+        for use in sorted(uses, key=lambda item: not item.blocks)[:USES_SHOWN]:
+            print(f"  {use.path}:{use.line}  {use.what}")
+        if len(uses) > USES_SHOWN:
+            print(f"  ... and {len(uses) - USES_SHOWN} more")
+    if blocking and refusing:
+        print("`--yes` is refused while this stands; deal with it first, or add `--despite-uses` to remove for this run only")
+    print("")
+
+
+def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path, despite_uses: bool = False) -> int:
     """Take a package out: the plan and diff of what that changes, then with `--yes <id>` the writes (config rows given
     back, the lock entry dropped, package_load.sync_packages, then the folder deleted unless `--keep`). Works when
-    the folder is already missing, and for a folder resting in `.act-local/packages/` that the lock does not record.
+    the folder is already missing, and for a folder resting in `.act-local/packages/` that the lock does not record
+    (its zips with their `.sig` go with it, unless `--keep`). An active package whose identifiers or settings the
+    project still names (`find_uses`; a set setting is only listed) is not removed by `--yes` unless `--despite-uses` is given.
     With neither a lock entry nor a folder, the files `fetch` kept for the id are listed, and deleted with `--yes`."""
     if actlib.read_lock_at(root) is None:
         print(f"remove: {LOCK_REL} is missing or cannot be read; fix or restore it first", file=sys.stderr)
@@ -2308,6 +2532,12 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path) -> i
     if entry is not None:
         target[LOCK_REL] = _lock_after(root, package_id, None, plan)
     where = f".act-local/packages/{package_id}/"
+    zips = _fetched_files(root, package_id) if entry is None and state == "folder" and not keep else []
+    uses: list[Use] = []
+    uses_note: Optional[str] = None
+    if entry is not None:
+        uses, uses_note = find_uses(root, package_id, entry, config_before, target)
+    refusing = _refusing(uses, uses_note)
     if state == "missing":
         folder_line = f"folder {where} is already missing"
     elif state == "other":
@@ -2325,14 +2555,27 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path) -> i
             for message in plan.messages:
                 print(f"note: {message}")
         print(folder_line)
+        for path in zips:
+            print(f"file .act-local/packages/{path.name} is deleted")
         print("")
         print("\n".join(_render_changes(root, target)))
         print("")
-        print(f"remove exactly this: python .act/scripts/packages.py remove {package_id}{' --keep' if keep else ''} --yes {package_id}")
+        _print_uses(package_id, uses, uses_note, blocking=True)
+        print(f"remove exactly this: python .act/scripts/packages.py remove {package_id}{' --keep' if keep else ''}"
+              f"{' --despite-uses' if refusing and despite_uses else ''} --yes {package_id}")
         print("dry run: nothing was written into the project")
         return 0
     if yes.strip() != package_id:
         return _print_refused(package_id, [f"`--yes` must carry the package id `{package_id}`, not `{yes}`"])
+    if refusing and not despite_uses:
+        _print_uses(package_id, uses, uses_note, blocking=True)
+        why = ([f"{refusing - (1 if uses_note else 0)} place(s) in the project build on it (listed above)"]
+               if refusing > (1 if uses_note else 0) else [])
+        if uses_note:
+            why.append("what builds on it could not be searched for (listed above)")
+        return _print_refused(package_id, why + ["nothing was removed. Deal with it, or run it again with `--despite-uses`"])
+    if uses:
+        _print_uses(package_id, uses, uses_note, blocking=not refusing)
     config_was, lock_was = _current(root, CONFIG_REL), _current(root, LOCK_REL)
     saved = _snapshot(root, plan)
     started = {"config": False, "lock": False}
@@ -2362,6 +2605,17 @@ def cmd_remove(package_id: str, keep: bool, yes: Optional[str], root: Path) -> i
     print(f"removed {package_id}")
     for rel in sorted(set(changed)):
         print(f"  changed {rel}")
+    failed = 0
+    for path in zips:  # what `fetch` kept: first, so that no zip is left for the next start to unpack again
+        try:
+            os.remove(path)
+            print(f"  deleted .act-local/packages/{path.name}")
+        except OSError as error:
+            failed += 1
+            print(f"remove: could not remove .act-local/packages/{path.name} ({type(error).__name__}); delete it by hand, "
+                  f"then run the command again (the folder {where} was left in place)", file=sys.stderr)
+    if failed:
+        return 1
     if state == "folder" and not keep:
         try:
             print(f"  {_delete_package_folder(root, package_id)}")
@@ -2522,6 +2776,9 @@ def main(argv: list[str]) -> int:
     remove.add_argument("id", help="the package id")
     remove.add_argument("--keep", action="store_true", help="keep the folder .act-local/packages/<id>/ (it rests, "
                                                             "nothing loads from it)")
+    remove.add_argument("--despite-uses", action="store_true",
+                        help="take an active package out although the plan lists places in the project that build on "
+                             "it (its names in tracked files, its settings); for this run only")
     remove.add_argument("--yes", metavar="ID", help="take the package out; the value is the package id again")
     sub.add_parser("list", help="packages in the lock (id, version, source, check) and folders resting under "
                                 ".act-local/packages/ that the lock does not record")
@@ -2548,7 +2805,7 @@ def main(argv: list[str]) -> int:
         if not ID_RE.match(args.id):
             print(f"remove: `{args.id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)
             return 2
-        return cmd_remove(args.id, args.keep, args.yes, root)
+        return cmd_remove(args.id, args.keep, args.yes, root, args.despite_uses)
     if args.command == "settings":
         if not ID_RE.match(args.id):
             print(f"settings: `{args.id}` is no package id (^[a-z][a-z0-9-]{{1,30}}$)", file=sys.stderr)

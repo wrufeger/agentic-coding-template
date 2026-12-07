@@ -30,10 +30,12 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `write_scope` counts a refusal of a target in the system temp directory or the scratchpad under the new class `system-temp`, with its own sentence in the doctor question; the verdict is unchanged. The reading roles carry the read-only sentence.
 - `throwaway-place` also notes a worker's file written directly at the top level of `.act-local/tmp/` (never a refusal); a subfolder of `.act-local/tmp/` stays silent for a worker.
 - `worker-scope-overlap`: a start with neither `Write scope:` nor `Tests:` counts as `Write scope: none` for `web-fetch`, `claude-code-guide` and a plain project agent that lists only reading tools; any doubt keeps everything.
+- `packages.py remove <id>` for an active package lists before `--yes` where the project and other active packages name it (`path:line`; conversation files under `docs/ai/` skipped); a find, or git failing, refuses `--yes` unless `--despite-uses`.
 
 ### Fixed
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.
+- The session start no longer reports "newer version … (have …)" for a package that rests unused and was never installed; `packages.py remove` of such a package deletes its folder and its zips with their signatures in one run.
 
 ## [2.8.0] - 2026-12-05
 

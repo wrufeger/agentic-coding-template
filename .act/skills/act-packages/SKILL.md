@@ -92,11 +92,26 @@ it does in the project, the config lines it sets. Show it; change nothing.
 ## `remove <id>`
 
 `python .act/scripts/packages.py remove <id> > .act-local/tmp/<YYYYMMDD>-act-packages/<id>-remove.txt 2>&1`: show the file
-list, each diff cut like above, the folder line. Ask "Remove `<id>`?" (with `--keep` the folder stays resting; mention it
-when the human may want the package back). Only after the explicit yes: `python .act/scripts/packages.py remove <id> --yes <id>`
-(plus `--keep` when asked). A package only fetched, never added, shows just its zip and signature, removed the same
-way. The package's settings go with it; what the human changed by hand in the files it
-touched is named in the diff and stays theirs.
+list, each diff cut like above, the folder line. For an active package the plan may also have a `uses:` block: places
+(`path:line`) where the project builds on it, such as its rule, skill or role names in the project's own files
+(`docs/ai/local/`, `config.md`, code and docs outside `docs/ai/`) or in the folder of another active package (marked
+`package <other>`); settings the human set are listed too but only named, they go with the package. The inbox, board,
+whiteboards and work notes under `docs/ai/` are not searched. Show every place and say what each would leave dangling;
+the script cannot see a dependency between two packages that is not written as one of the names (the package format has
+no such field) or code that calls the package's tools under another name, so look for those yourself. While a place
+that names the package stands, `--yes` is refused; so it is when the line `uses: not searched (...)` says the search
+could not run (git cannot list the files). The usual way is to deal with the places first (the human decides how) and
+run the plan again; `--despite-uses` lifts the refusal for one run and is used only when the human says so after seeing
+the list. Ask "Remove `<id>`?" (with `--keep` the folder stays resting; mention it when the human may want the package
+back). Only after the explicit yes: `python .act/scripts/packages.py remove <id> --yes <id>` (plus `--keep` or
+`--despite-uses` when asked). A package only fetched, never added, or one that rests unused, shows its folder and its
+zips with their signatures, and one run removes them all (the zips first). The package's settings go with it; what the
+human changed by hand in the files it touched is named in the diff and stays theirs.
+
+After a removal, check that the project still works without the package: run the project's own checks, the `commands` of
+`docs/ai/config.md` (lint, typecheck, test, whichever are set), and `act-doctor`, and report each result in a line. The
+script runs none of these itself. A red check or a doctor finding that names the removed package is reported with its
+output, never fixed on your own.
 
 ## `update <id>`
 

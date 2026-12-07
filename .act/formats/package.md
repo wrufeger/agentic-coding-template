@@ -229,7 +229,12 @@ only. Neither runs in a dry run or from any session-start or check path.
 `--yes <id>` gives the check rows back, drops the lock entry, unloads the package and deletes
 `.act-local/packages/<id>/` (never following a link), unless `--keep`, which leaves the folder resting: nothing loads
 from a folder the lock does not record. It works when the folder is already missing, and a resting folder with no lock
-entry is deleted the same way. For an id with neither a lock entry nor a folder, `remove <id>` names the files
+entry is deleted the same way, together with the zips `fetch` kept for it. For an active package the plan first lists
+under `uses:`, as `path:line`, where the project (outside `.act/`, `.act-local/` and the conversation files of
+`docs/ai/`) and the folders of other active packages name its rule ids, skills, roles, coding sets, topics, scripts,
+check modules or setting keys; its settings set in `docs/ai/config.md` are named only. `--yes` is refused while such a
+place stands, or while that search could not run, unless `--despite-uses` is given; the package format has no
+`requires` field, so a dependency written in other words is not found. For an id with neither a lock entry nor a folder, `remove <id>` names the files
 `fetch` kept for it (`<id>-X.Y.Z.zip` and `.zip.sig` in `.act-local/packages/`) and `--yes <id>` deletes them.
 `add` followed by `remove` leaves the project byte for byte as it was. `packages.py list`
 shows the lock's packages and the resting folders and names a broken package (its folder is missing or a file differs

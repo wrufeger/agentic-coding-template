@@ -1072,15 +1072,17 @@ options:
 ### `packages.py remove`
 
 ```text
-usage: packages.py remove [-h] [--keep] [--yes ID] id
+usage: packages.py remove [-h] [--keep] [--despite-uses] [--yes ID] id
 
 positional arguments:
-  id          the package id
+  id              the package id
 
 options:
-  -h, --help  show this help message and exit
-  --keep      keep the folder .act-local/packages/<id>/ (it rests, nothing loads from it)
-  --yes ID    take the package out; the value is the package id again
+  -h, --help      show this help message and exit
+  --keep          keep the folder .act-local/packages/<id>/ (it rests, nothing loads from it)
+  --despite-uses  take an active package out although the plan lists places in the project that
+                  build on it (its names in tracked files, its settings); for this run only
+  --yes ID        take the package out; the value is the package id again
 ```
 
 ### `packages.py list`

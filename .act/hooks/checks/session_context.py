@@ -760,8 +760,9 @@ def _package_notes(root: Path, config: dict[str, str], write: bool) -> tuple[lis
     """(lines to print, lines for the warn digest) about packages at a session start. With `write` a zip
     `<id>-<version>.zip` in .act-local/packages/ whose id has no folder and no lock entry is unpacked to a resting
     folder once (see _stage_zip); without it (`session-start-refresh: warn`) nothing is written and the zip is only
-    named. A zip of an id that has a folder or a lock entry is never touched: when its version is higher, one line
-    names it (`packages-update: ask`). The last line summarizes the active packages. With `write` the staging folders
+    named. A zip of an id that has a folder or a lock entry is never touched: when the id is active in the lock and the
+    zip's version is higher, one line names it (`packages-update: ask`); for a resting folder the lock does not record
+    nothing is "had", so only the `rests in` line below applies. The last line summarizes the active packages. With `write` the staging folders
     older than a day are removed first (packages.prune_staging). A resting folder `.act-local/packages/<id>/` of an id
     that is not in the lock is named once per id and version (`rests in`; the `is ready` line of a zip unpacked at this
     start counts as naming it), remembered under `package_rest_notes` in the cache (an id whose folder is gone is
@@ -783,13 +784,14 @@ def _package_notes(root: Path, config: dict[str, str], write: bool) -> tuple[lis
     noted = {name: sig for name, sig in remembered.items() if any(path.name == name for _v, path in zips.values())}
     waiting: list[str] = []
     for package_id, (version, zip_path) in sorted(zips.items()):
-        if package_id in active or os.path.lexists(root / ".act-local" / "packages" / package_id):
-            have = (_parse_version(str(active[package_id].get("version", ""))) if package_id in active
-                    else _resting_version(root, package_id))
+        if package_id in active:
+            have = _parse_version(str(active[package_id].get("version", "")))
             if ask and have is not None and version > have:
                 printed.append(f"[act] package {package_id}: newer version {_version_text(version)} ready (have "
                                f"{_version_text(have)}): `/act-packages add {package_id}` shows the plan and the diff")
             continue
+        if os.path.lexists(root / ".act-local" / "packages" / package_id):
+            continue  # resting, never installed: nothing is "had"; the `rests in` line below names it once per version
         signature = _zip_signature(zip_path)
         if noted.get(zip_path.name) == signature:
             continue  # reported before, the zip has not changed since
