@@ -1694,6 +1694,7 @@ def check_git_metadata_guard(payload: dict) -> int:
     if mode == "warn":
         print(message)
         return 0
+    message += " A worker names the change it needs in its result."
     if payload.get("tool_name") in _SHELL_TOOL_NAMES:
         message = with_nothing_ran(message)
     print(message, file=sys.stderr)

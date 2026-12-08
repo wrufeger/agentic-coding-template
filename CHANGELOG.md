@@ -41,6 +41,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ### Changed
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
+- Feedback with scope `c` also sends the checks' refusal counts (`refusals` per role, `refusal_classes` per class) as growth since the last send, kept per day so that pruned days are not counted twice.
+- Refusals of `worker-write-scope`, `git-metadata-guard`, `ide-mcp`, `secret-read` and `outside-root` say what a worker does instead; `R-role-worker`: a refused call is repeated only in the form its message names.
 - `act-update` replaces a docs scaffold file the template changed when the project copy still carries `<!-- act:default -->` and equals the installed template file; `--plan` names it. A changed or translated copy gets a todo.
 - `entries.py state` also appends the state line, dated, to the task file's `## History` (`## Verlauf`), creating it when missing; with `state`, a BOM and CRLF now stay.
 - A learning note under `docs/project/learnings/` carries `origin:` (task or bug id, or what happened) and `date:` in its head (`act-bug`, `act-commit`, `docs-order.md`); a statement that no longer holds is changed, not contradicted.

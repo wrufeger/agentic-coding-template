@@ -2668,5 +2668,5 @@ def check_outside_root(payload: dict) -> int:
                   _target_class(shown.shown, root), acts=bool(writes))
         print(message)
         return 0
-    print(message, file=sys.stderr)
+    print(message + ". A worker names the path in its result instead", file=sys.stderr)
     return 2

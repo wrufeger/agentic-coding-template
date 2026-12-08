@@ -30,7 +30,7 @@ either — they only say how the template was configured:
   postponed, see `feedback.py`'s own header comment for the exact math). Nothing to report means
   nothing is sent, however short the cadence.
 - `feedback-scope`: `a` (metrics) · `b` (rule and structure changes) · `c` (tool usage, including the
-  reasons recorded for reworked worker results) — what the
+  reasons recorded for reworked worker results, and the refusal counts of checks by role and class) — what the
   assistant is allowed to collect **on its own**. A finding written by hand via `--add` always
   goes into the outbox regardless of scope; scope only gates the automatically derived numbers.
 

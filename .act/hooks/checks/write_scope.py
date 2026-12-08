@@ -1272,6 +1272,8 @@ def _names_throwaway_place(
 
 
 _THROWAWAY_FOLDER = ".act-local/tmp/<task-id>-<slug>/"
+# The end of a block text for a worker with no bound write scope (a worker-only message): no other way, say so.
+_UNBOUND_WAY_OUT = "; do not retry another way: say so in your result and name the file and the change it needs"
 _THROWAWAY_ROOT = ".act-local/tmp"
 
 
@@ -1620,7 +1622,7 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("scope-unbound")
-        print(_block_text(message, tool_name), file=sys.stderr)
+        print(_block_text(message + _UNBOUND_WAY_OUT, tool_name), file=sys.stderr)
         return 2
 
     if scope.get("mode") == "error":
@@ -1633,7 +1635,7 @@ def check_worker_write_scope(payload: dict) -> int:
             print(message)
             return 0
         _note_refusal_class("scope-unbound")
-        print(_block_text(message, tool_name), file=sys.stderr)
+        print(_block_text(message + _UNBOUND_WAY_OUT, tool_name), file=sys.stderr)
         return 2
 
     scratchpad_dir = payload.get("scratchpad_dir")

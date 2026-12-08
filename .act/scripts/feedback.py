@@ -49,6 +49,15 @@
 #              previous send, role = a template role (or its -high form) by name else `own`, tier =
 #              light|standard|elevated|expert, `none` for no tier, else `other`; only the four reason
 #              words, only keys the receiving endpoint accepts; present only when not empty.
+#              Refusal counts of the checks (usage.json `checks.<check>.refusals|classes`) go out as
+#              `refusals`: {"<check>--<role>": n} and `refusal_classes`: {"<check>--<class>": n}, growth
+#              since the previous send; role = a template role (or its -high form) by name, `main` and
+#              `worker` as they are, every other role `own`; each group present only when not empty, at
+#              most 60 keys (the largest, count descending then key; the rest is dropped, not carried
+#              over). The baseline keeps these two groups per key AND per day: usage.json prunes refusal
+#              days after 30 days, so "total minus baseline" would take pruning for a reset and report
+#              counts twice; per day, a pruned day simply contributes nothing. Without a baseline for
+#              them (first send, state.json of an older version) everything usage.json holds counts.
 #            - The adaptive cadence threshold drops the old "lower it after a template update"
 #              factor (no reliable per-date update log to read yet); the ignored/postponed/
 #              consecutive-sends factors are kept.
@@ -611,6 +620,39 @@ def _reason_counts(root: Path) -> dict[str, int]:
     return result
 
 
+_REFUSAL_GROUPS = (("refusals", "refusals"), ("refusal_classes", "classes"))
+_REFUSAL_MAX_KEYS = 60  # per group, what the receiving endpoint keeps
+
+
+def _refusal_counts(root: Path) -> dict[str, dict[str, dict[str, int]]]:
+    """Refusal counts of .act-local/usage.json (read directly, never consolidated) as
+    {group: {key: {day: n}}}; group `refusals` has keys `<check>--<role>`, group `refusal_classes`
+    `<check>--<class>`. A template role stays by name (`main` and `worker` too), any other role becomes
+    `own`; several source entries mapping to one key on one day are summed. Non-int, bool and values
+    <= 0 are skipped, and so is a key the endpoint would not accept."""
+    result: dict[str, dict[str, dict[str, int]]] = {"refusals": {}, "refusal_classes": {}}
+    try:
+        data = json.loads((root / ".act-local" / "usage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return result
+    checks = data.get("checks") if isinstance(data, dict) else None
+    known = _template_roles(root) | {"main", "worker"}
+    for check, entry in (checks.items() if isinstance(checks, dict) else ()):
+        for group, field in _REFUSAL_GROUPS:
+            days = entry.get(field) if isinstance(entry, dict) else None
+            for day, names in (days.items() if isinstance(days, dict) else ()):
+                for name, count in (names.items() if isinstance(names, dict) else ()):
+                    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                        continue
+                    if group == "refusals" and name not in known:
+                        name = "own"
+                    key = f"{check}--{name}"
+                    if _EVENT_KEY_RE.fullmatch(key):
+                        per_day = result[group].setdefault(key, {})
+                        per_day[str(day)] = per_day.get(str(day), 0) + count
+    return result
+
+
 def _usage_counts(root: Path) -> dict[str, dict[str, int]]:
     """Raw invocation counts per category ("skills", "scripts") from .act-local/usage.json,
     read directly (never consolidated - building a payload must not write). Missing or unreadable
@@ -700,6 +742,27 @@ def _usage_since_last_send(root: Path, state: dict) -> dict:
             events[key] = count - base
     if events:
         usage["events"] = events
+    # Refusal counts: per key the growth day by day (usage.json prunes refusal days after 30 days, so a
+    # plain total minus baseline would take pruning for a reset and report counts twice). No baseline for
+    # a group (first send, or a state.json of an older version): everything usage.json holds counts.
+    now = _refusal_counts(root)
+    for group, _field in _REFUSAL_GROUPS:
+        before_group = baseline.get(group)
+        before_group = before_group if isinstance(before_group, dict) else {}
+        deltas: dict[str, int] = {}
+        for key, days in now[group].items():
+            before_days = before_group.get(key)
+            before_days = before_days if isinstance(before_days, dict) else {}
+            total = 0
+            for day, count in days.items():
+                base = before_days.get(day)
+                base = base if isinstance(base, int) and not isinstance(base, bool) else 0
+                total += max(0, count - base)
+            if total > 0:
+                deltas[key] = total
+        if deltas:
+            top = sorted(deltas.items(), key=lambda item: (-item[1], item[0]))[:_REFUSAL_MAX_KEYS]
+            usage[group] = dict(top)  # the rest is dropped, not carried over to a later send
     return usage
 
 
@@ -1198,7 +1261,7 @@ def cmd_send(root: Path, force: bool, yes: bool, bypass_cadence: bool = False) -
         if index == 0 and "usage" in chunk_payload:
             # The chunk carrying the counts went out: they become the baseline right now, so a later
             # chunk failing does not make the next send report them a second time.
-            state["usage_baseline"] = {**_usage_counts(root), "events": _reason_counts(root)}
+            state["usage_baseline"] = {**_usage_counts(root), "events": _reason_counts(root), **_refusal_counts(root)}
             state["usage_baseline_at"] = time.strftime("%Y-%m-%d")
             _write_state(root, state)
 

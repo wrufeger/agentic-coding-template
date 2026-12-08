@@ -769,5 +769,5 @@ def check_secret_read(payload: dict) -> int:
         _note_hit("secret-read", "secret-file", _target_class(path, root))  # also when the environment set `warn`
         print(message)
         return 0
-    print(message, file=sys.stderr)
+    print(message + ". A worker asks for the non-secret values in its result", file=sys.stderr)
     return 2

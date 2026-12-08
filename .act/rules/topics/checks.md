@@ -57,7 +57,7 @@ Where the counts do not go out with the feedback (`feedback: off` or `local`, or
 scope that sends `usage`), the `doctor.py` report names them in one line, never as an inbox entry: `Check refusals (30
 days): write_scope 4 (builder 3, main 1), cd_git 1 (explorer 1)`, every counted role including `main`, by count
 descending, then name. With a setting that sends `usage`, the counts go out with the feedback and the line is absent.
-The list of sentences is kept as reference for the update's comparison; the sentences are these:
+What each sentence asks for now stands in the refusal message of its check and in `R-role-worker`; the list stays word for word as reference for the update's comparison, the sentences are these:
 
 - `cd_git`: Git in another folder runs only as `git -C <folder written out> <command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run, and never from a script or interpreter with `cwd=` set to that folder.
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.

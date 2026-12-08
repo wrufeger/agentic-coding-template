@@ -649,12 +649,13 @@ def _rename_worker_scope(payload: dict) -> Optional[dict]:
         return None
 
 
-def _deny_or_warn(mode: str, message: str) -> int:
+def _deny_or_warn(mode: str, message: str, way_out: str = "") -> int:
+    """`way_out` (what to do instead) is added to the refusal only, never to the note of a call that goes through."""
     if mode == "warn":
         _note_hit("ide-mcp", "tool-not-checkable")  # the call goes through although the guard cannot see its target
         print(message)
         return 0
-    print(message, file=sys.stderr)
+    print(message + way_out, file=sys.stderr)
     return 2
 
 
@@ -718,6 +719,7 @@ def check_mcp_ide(payload: dict) -> int:
                 mode,
                 f"[act] {tool_name}: could not read its command argument -- refusing rather than "
                 "letting it through unchecked (ide-mcp)",
+                "; use a standard tool instead",
             )
         for shell_tool_name in _SHELL_TOOL_NAME_TRANSLATIONS:
             for cwd in _shell_cwd_variants(tool_input):
@@ -741,6 +743,7 @@ def check_mcp_ide(payload: dict) -> int:
                     f"[act] {tool_name}: renames every reference across the whole project -- its "
                     "real targets cannot be bounded by a Write scope; not usable by a scoped "
                     "worker (R-cost-delegate)",
+                    "; edit with the standard tools inside your Write scope, or name the change in your result",
                 )
         targets = _write_tool_targets(info, tool_input)
         if not targets:
@@ -748,6 +751,7 @@ def check_mcp_ide(payload: dict) -> int:
                 mode,
                 f"[act] {tool_name}: could not read a target path from its arguments -- refusing "
                 "rather than letting it through unchecked (ide-mcp)",
+                "; use a standard tool instead",
             )
         base = _write_target_base(tool_input)
         root = _project_root()
