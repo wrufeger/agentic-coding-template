@@ -813,7 +813,9 @@ script (under `.act/hooks/checks/`, named in each bullet); this section keeps wh
 
 **`Write scope:`** (`worker-write-scope`, `docs/ai/config.md` § Checks)
 - No line: no restriction beyond the template's own `.act/` write-guard. `none`: no writes at all, except into the
-  throwaway place. Any other scope: only what it allows. Neither allows the system temp directory or the worker's
+  throwaway place; `none` followed by a remark in brackets or by `·`, `|`, `;` or `,` and more text still means `none`.
+  A pattern list ends before such a separator followed by a header key (`Cap:`, `Tests:`, `Tier:`, `Depends on:`).
+  Any other scope: only what it allows. Neither allows the system temp directory or the worker's
   scratchpad (`/dev/null`, `NUL` and the standard streams stay free).
 - Every target under `.act-local/tmp/` of the project root is free for every worker, whatever its scope says
   (`R-work-throwaway`: `.act-local/tmp/<task-id>-<slug>/`); a `..` that leaves it is judged as the path it reaches.
@@ -990,6 +992,20 @@ character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and `s
 - A call that cannot be bound to an entry (no `meta.json` of the agent, no entry under its `toolUseId`) is refused as before
   while a restricted scope is registered for a running worker. Limit: the restart of a continued worker (`SendMessage`) is
   not checked against the scopes of the workers started meanwhile, so the orchestrator keeps those apart itself.
+- GitHub Copilot writes no `meta.json` and no worker transcript. Every entry stores the worker's role; one registered by
+  a hook with `ACT_HOOK_HOST=copilot` (the `powershell` form, so Copilot on Windows) also stores the host. There a worker
+  call carrying `agent_id` binds by claim: first the entry of the same session that already holds this `agent_id`; else,
+  among the not-ended entries of the same session, younger than three hours, without an `agent_id`, whose role equals the
+  call's `agent_type`, exactly one, which then gets the `agent_id`. None or several: unbound. An unbound Copilot worker call
+  that `block` mode would refuse as a precaution only gets the note instead (the call goes ahead without a write scope);
+  every other refusal and every bound worker keep their verdict. So start writers of the same role one at a time under
+  Copilot to have their scopes enforced; two of one role started together stay unbound, and so do later ones of that role
+  until their entries are three hours old. `SubagentStop` with an `agent_id` ends the entry of the same session holding it.
+  Without `CLAUDE_CODE_SESSION_ID`, `worker_scopes.py --free <id>` frees an entry registered under Copilot without the
+  Claude Code session proof, only when its id is named. Limits: the `bash` form of `.github/hooks/act.json` (Copilot on
+  Linux and macOS, the cloud agent) does not set `ACT_HOOK_HOST`, and a project with both Claude Code and Copilot in
+  `tools` has no `.github/hooks/act.json` (Copilot runs the hooks of `.claude/settings.json` there); in both, neither the
+  claim, the note nor the unproven `--free` applies, and an unbound worker is refused as under Claude Code.
 - An entry stores the session of its start. A worker of an earlier session no longer counts once its entry is older than 15
   minutes and its transcript below the project's Claude Code folder is missing or has not grown for 15 minutes (a
   transcript counts as grown no earlier than the entry's time); in its first 15 minutes it always counts as running (its

@@ -82,6 +82,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import types
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -3194,6 +3195,58 @@ def _refresh_copilot_descriptions(root: Path, new_init, tools: list[str], notes:
     return changed
 
 
+def _refresh_copilot_tools(root: Path, new_init: types.ModuleType, tools: list[str], notes: Optional[list[str]] = None) -> list[str]:
+    """Replaces the `tools:` line of an existing base Copilot role file that an older template wrote
+    with Claude Code tool names (`["Read", "Bash", ...]`, which Copilot maps only in part: under
+    Windows such a role was reported to get no shell) by the bridge's Copilot aliases. Only when every
+    name of the current list is a Claude name the alias table maps (never an alias, an unknown name
+    or an `mcp__*` name) and the mapped list equals the one the bridge renders; any other list leaves
+    the file byte-equal. Never a "-high" variant or a package-owned file; the project's local addition
+    to a template role and hand-written files without a bridge are not touched, while the generated
+    file of an own role (docs/ai/local/agents/<name>.md) is refreshed like a base role's. Keeps the line ending; one unreadable or unwritable file is skipped with a note. Returns the
+    changed destinations, project-relative."""
+    base_targets = _role_bridge_targets(new_init, root, tools)[0]
+    owned = _package_owned(root)
+    aliases = new_init.tiers._COPILOT_TOOL_ALIASES
+    alias_values = set(aliases.values())
+    changed: list[str] = []
+    for dest_rel, source_path in sorted(base_targets.items()):
+        if new_init.bridge_target_parts(dest_rel)[0] != "copilot" or dest_rel in owned:
+            continue
+        dest = root / dest_rel
+        try:
+            fields, _, _ = new_init.tiers.split_frontmatter(source_path.read_text(encoding="utf-8"))
+            if "tools" not in fields or not dest.is_file():
+                continue
+            wanted = new_init.tiers.copilot_tool_names(fields["tools"])
+            lines = dest.read_bytes().decode("utf-8").splitlines(keepends=True)
+            if not lines or lines[0].rstrip("\r\n") != "---":
+                continue
+            for index in range(1, len(lines)):
+                bare = lines[index].rstrip("\r\n")
+                if bare == "---":
+                    break
+                if not bare.startswith("tools: "):
+                    continue
+                try:
+                    current = json.loads(bare[len("tools: "):])
+                except ValueError:
+                    break
+                if (not isinstance(current, list) or not current
+                        or not all(isinstance(n, str) and n not in alias_values and n.lower() in aliases
+                                   for n in current)
+                        or new_init.tiers.copilot_tool_names(", ".join(current)) != wanted):
+                    break
+                lines[index] = f"tools: {json.dumps(wanted)}" + lines[index][len(bare):]
+                dest.write_bytes("".join(lines).encode("utf-8"))
+                changed.append(dest_rel)
+                break
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            if notes is not None:
+                notes.append(f"{dest_rel}: tools refresh skipped ({exc.__class__.__name__})")
+    return changed
+
+
 def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[str]] = None) -> tuple[str, list[Path]]:
     """Re-derives the `model`/`effort` frontmatter of every already-materialized role bridge (base
     and "-high" variant alike, template role or a project's own named in docs/ai/config.md §
@@ -3214,6 +3267,7 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
                 copilot_plan = (
                     ", and the model lists of the Copilot agent files under .github/agents/"
                     " and the description of Copilot role files still carrying their bridge's plain text"
+                    ", and the `tools` line of Copilot role files still carrying Claude Code names"
                 )
         except (OSError, ValueError):
             pass
@@ -3244,8 +3298,9 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
     omit_added = _add_omit_claude_md(root, new_init, notes)
     question = _report_copilot_files_without_model(root, new_init) if copilot else None
     described = _refresh_copilot_descriptions(root, new_init, _project_tools(root), notes) if copilot else []
+    retooled = _refresh_copilot_tools(root, new_init, _project_tools(root), notes) if copilot else []
     refusal_question = _report_refusal_sentences(root, notes)
-    touched = [root / rel for rel in dict.fromkeys([*changed, *copilot_changed, *omit_added, *described])]
+    touched = [root / rel for rel in dict.fromkeys([*changed, *copilot_changed, *omit_added, *described, *retooled])]
     if question is not None:
         touched.append(question)
     if refusal_question is not None:
@@ -3258,6 +3313,9 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
         summary += f"; omitClaudeMd added to {len(omit_added)} role bridge(s)"
     if described:
         summary += f"; description refreshed in {len(described)} Copilot role file(s)"
+    if retooled:
+        summary += (f"; tools set to Copilot aliases in {len(retooled)} Copilot role file(s)"
+                    " (Copilot loads changed agent files only in a new session)")
     if question is not None:
         summary += f"; inbox question filed: {COPILOT_NO_MODEL_TITLE}"
     if refusal_question is not None:

@@ -28,6 +28,12 @@
 # for what happens then (it is fail-closed only when scoping is demonstrably in use nearby, not
 # unconditionally).
 #
+# Copilot writes none of those files and puts no transcript path into the payload of a worker's call (only
+# `agent_id`, `agent_type` and `session_id`). There a start also stores its role and host (_registration_scope),
+# and the first call of the worker claims the one open entry of its session that names its role and has no
+# `agent_id` yet and is younger than the overlap TTL (_claim_worker_entry); with several such entries the worker stays
+# unbound. An entry that carries an `agent_id` binds only a call of the session that stored it.
+#
 # A start whose `Write scope:` or `Tests:` line names an existing folder as a bare word (`docs`: no glob character,
 # no trailing "/") is refused (block mode; warn mode says it): the entry would match that one path and nothing below
 # it, and the way out is the folder with a "/" (`docs/`, _bare_folder_message). It runs before the scope is recorded.
@@ -86,8 +92,8 @@ from . import inline_code as _inline_code
 from .brace_expand import literal_brace_variants
 from .command_parse import parse_for
 from .common import (
-    _SHELL_TOOL_NAMES, _TOOL_PATH_FIELDS, _WORKER_TOOL_NAMES, _check_mode, _is_unplaced_target,
-    _note_refusal_class, with_nothing_ran,
+    MODES_SEEN, _SHELL_TOOL_NAMES, _TOOL_PATH_FIELDS, _WORKER_TOOL_NAMES, _check_mode, _is_unplaced_target,
+    _note_refusal_class, hook_host, with_nothing_ran,
 )
 from .shell_targets import (
     _GIT_WRITES_WORKER_SCOPE,
@@ -106,7 +112,8 @@ __all__ = [
     "_prune_worker_scope_files", "_store_worker_scope_entry", "_store_worker_scope_entry_problem", "_entry_has_ended",
     "_record_worker_scope", "_record_worker_scope_problem", "_refuse_unrecorded_start", "_UNRECORDED_TOLD",
     "_unrecordable_scope_message", "_bare_folder_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
-    "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope",
+    "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope", "_tool_use_id_via_meta",
+    "_claim_worker_entry", "_registration_scope", "_OVERLAP_ENTRY_TTL", "_start_role",
     "_WORKFLOW_TASK_RE", "_WORKFLOW_SCAN_LINES", "_record_content", "_workflow_task_text",
     "_agent_assignment_text",
     "_normalize_candidate_path", "_within_scratchpad", "_names_throwaway_place", "_throwaway_way_out", "_offending_hint", "_matches_scope", "_live_glob_pattern", "_shell_expansion_escapes",
@@ -116,6 +123,10 @@ __all__ = [
 
 _WORKER_SCOPES_DIRNAME = "worker-scopes"
 _SCOPE_ENTRY_TTL = timedelta(hours=24)
+# Shorter than the freshness window above: a crashed worker or a start refused by a later check leaves an entry that
+# would otherwise lock its area for a day; longer than a normal assignment. Kept here (worker_scope_overlap re-exports
+# it, as it imports this module) so the claim of a Copilot worker looks at the same age.
+_OVERLAP_ENTRY_TTL = timedelta(hours=3)
 
 # A tool_use_id becomes an entry's filename (see _worker_scope_file), so it is validated first —
 # the harness's own ids look like "toolu_01Ab...", but nothing here may assume that without
@@ -324,16 +335,43 @@ def _parse_write_scope(prompt: str, root: Optional[Path] = None) -> Optional[dic
     return _parse_pattern_list(match.group(1), root)
 
 
+# Where the value of a `Write scope:` line ends when other header fields follow on the same line
+# (`Write scope: src/**, docs/** · Cap: 30`, `Write scope: none, Tests: x`): before a separator (`·`, `|`, `;`, `,`)
+# that is followed by one of these keys and a colon (bold marks allowed, as for the key itself).
+_NEXT_HEADER_KEY_RE = re.compile(
+    r"\s*[·|;,]\s*(?=(?:\*\*|__)?(?:Cap|Tests|Tier|Depends on)(?:\*\*|__)?:)", re.IGNORECASE
+)
+# `none` as the start of the value, then the end, a `(` (`none (read-only)`) or a separator (`none · Cap: 20`):
+# read-only, whatever stands behind it. `none` followed by any other word (`none of these`) is a pattern.
+_NONE_START_RE = re.compile(r"none\s*(?:$|\(|[·|;,])", re.IGNORECASE)
+
+
+def _scope_value(text: str) -> str:
+    """The value of one `Write scope:` line without the header fields that follow it on the same line
+    (_NEXT_HEADER_KEY_RE): the text up to the first separator that is followed by a header key."""
+    raw = text.strip()
+    found = _NEXT_HEADER_KEY_RE.search(raw)
+    return raw[:found.start()].strip() if found else raw
+
+
+def _value_is_none(value: str) -> bool:
+    """True when the value (_scope_value) reads as `none` (_NONE_START_RE), also written in backticks."""
+    return bool(_NONE_START_RE.match(value) or _NONE_START_RE.match(_strip_backticks(value)))
+
+
 def _parse_pattern_list(text: str, root: Optional[Path]) -> Optional[dict]:
     """The pattern list of one scope line (the text after its key), read as _parse_write_scope documents:
-    None for an empty list, else {"mode": "none"}, {"mode": "patterns", ...} or {"mode": "error", ...}."""
-    raw = text.strip()
+    None for an empty list, else {"mode": "none"}, {"mode": "patterns", ...} or {"mode": "error", ...}.
+    A value that was not empty but that _scope_value cuts to nothing (`· Cap: 30`, `, Tests: x`: only header fields
+    follow the key) names no pattern and is read-only (`none`), never unrestricted: an assignment that wrote a
+    scope line must not end up with more rights than one that wrote a pattern."""
+    raw = _scope_value(text)
+    if _value_is_none(raw):
+        return {"mode": "none"}
     parts = [_strip_backticks(p.strip()) for p in raw.split(",")]
     parts = [p for p in parts if p]
     if not parts:
-        return None
-    if len(parts) == 1 and parts[0].lower() == "none":
-        return {"mode": "none"}
+        return {"mode": "none"} if (text.strip() and not raw) else None  # a value like `,` stays as it was
     patterns = []
     for part in parts:
         pattern = part.replace("\\", "/")
@@ -618,10 +656,10 @@ def _bare_folder_message(prompt: str, root: Path) -> Optional[str]:
     entries: list[tuple[str, str]] = []
     match = _SCOPE_LINE_RE.search(prompt)
     if match:
-        parts = [_strip_backticks(part.strip()).replace("\\", "/") for part in match.group(1).split(",")]
-        parts = [part for part in parts if part]
-        if not (len(parts) == 1 and parts[0].lower() == "none"):
-            entries += [("Write scope", part) for part in parts]
+        value = _scope_value(match.group(1))  # the same value _parse_pattern_list reads
+        if not _value_is_none(value):
+            parts = [_strip_backticks(part.strip()).replace("\\", "/") for part in value.split(",")]
+            entries += [("Write scope", part) for part in parts if part]
     match = _TESTS_LINE_RE.search(prompt)
     if match:
         for part in match.group(1).split(","):
@@ -665,13 +703,13 @@ def _read_json_object(path: Path) -> Optional[dict]:
     return actlib._read_json(path, retry=True)
 
 
-def _entry_is_fresh(entry: dict) -> bool:
+def _entry_is_fresh(entry: dict, ttl: timedelta = _SCOPE_ENTRY_TTL) -> bool:
     ts = entry.get("ts")
     try:
         when = datetime.fromisoformat(ts) if isinstance(ts, str) else None
         if when is not None and when.tzinfo is None:
             when = when.replace(tzinfo=timezone.utc)  # a naive time is read as UTC
-        return when is not None and when >= datetime.now(timezone.utc) - _SCOPE_ENTRY_TTL
+        return when is not None and when >= datetime.now(timezone.utc) - ttl
     except (ValueError, TypeError):
         return False
 
@@ -792,10 +830,41 @@ def _record_worker_scope_problem(root: Path, tool_use_id: str, scope: dict) -> s
         return ""  # unsafe id -- never recorded, not an error
     entry = dict(scope)
     entry["ts"] = datetime.now(timezone.utc).isoformat()
+    previous = _read_json_object(path) if path.is_file() else None
+    claimed = previous.get("agent_id") if previous else None
+    if isinstance(claimed, str) and claimed and not entry.get("agent_id"):
+        entry["agent_id"] = claimed  # a second registration of the same start (the overlap check) keeps the claim
     problem = _store_worker_scope_entry_problem(path, entry)
     if not problem:
         _prune_worker_scope_files(path.parent, skip=path)
     return problem
+
+
+def _start_role(tool_input: dict) -> Optional[str]:
+    """The role a sub-agent start names: `subagent_type`, else `agent_type`, else `agent` of the call's arguments (the
+    Copilot name of that argument is not documented, so each is tried), stripped; None when none is a non-empty
+    string. Shared by every check that records a start (the entry, the cap)."""
+    for key in ("subagent_type", "agent_type", "agent"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _registration_scope(scope: dict, tool_input: dict) -> dict:
+    """`scope` with what a start stores for the host that gives no worker files (Copilot, see
+    _claim_worker_entry): the role the start names (`subagent_type`, else `agent_type`, else `agent` of the call's
+    arguments; the Copilot name of that argument is not documented, so each is tried) and the host
+    (hook_host(), only when it is set: an entry of Claude Code stays as it was). Both registrars of a start
+    (this check and worker_scope_overlap) write the same content."""
+    extra: dict = {}
+    role = _start_role(tool_input)
+    if role:
+        extra["role"] = role
+    host = hook_host()
+    if host:
+        extra["host"] = host
+    return dict(scope, **extra) if extra else scope
 
 
 def _record_worker_scope(root: Path, tool_use_id: str, scope: dict) -> bool:
@@ -899,10 +968,10 @@ def _recent_restricted_scope_registered(root: Path) -> bool:
     return False
 
 
-def _scope_via_meta(root: Path, transcript_path: object, agent_id: str) -> Optional[dict]:
-    """Look up the scope recorded for this worker via <session>/subagents/agent-<id>.meta.json's
-    "toolUseId" (see this module's docstring). None if the meta.json is missing/unreadable, has
-    no usable "toolUseId", or nothing was ever recorded under that id."""
+def _tool_use_id_via_meta(transcript_path: object, agent_id: str) -> Optional[str]:
+    """The tool_use_id of this worker's start, from <session>/subagents/agent-<id>.meta.json's "toolUseId"
+    (see this module's docstring); shared with worker_cap.py. None if the meta.json is missing/unreadable or has no
+    usable "toolUseId"."""
     if not isinstance(transcript_path, str) or not transcript_path:
         return None
     meta_path = Path(transcript_path).with_suffix("") / "subagents" / f"agent-{agent_id}.meta.json"
@@ -910,9 +979,70 @@ def _scope_via_meta(root: Path, transcript_path: object, agent_id: str) -> Optio
     if not meta:
         return None
     tool_use_id = meta.get("toolUseId")
-    if not isinstance(tool_use_id, str) or not tool_use_id:
+    return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else None
+
+
+def _scope_via_meta(root: Path, transcript_path: object, agent_id: str) -> Optional[dict]:
+    """Look up the scope recorded for this worker via <session>/subagents/agent-<id>.meta.json's
+    "toolUseId" (see this module's docstring). None if the meta.json is missing/unreadable, has
+    no usable "toolUseId", or nothing was ever recorded under that id."""
+    tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id)
+    return _read_worker_scope_entry(root, tool_use_id) if tool_use_id else None
+
+
+def _claim_worker_entry(root: Path, payload: dict) -> Optional[tuple[str, dict]]:
+    """(tool_use_id, entry) of the start this worker belongs to, for a host that writes none of the files the other
+    two ways read (Copilot: hook_host() == "copilot", and the payload has an `agent_id`); None otherwise or when it
+    is not known. An entry that already carries this `agent_id` is the worker's (also one marked ended: a worker
+    that runs again keeps its scope). Else, among the entries of the payload's own `session_id` that are fresh,
+    not ended, carry no `agent_id` yet and name the role equal to the payload's `agent_type`, exactly one is
+    claimed: this `agent_id` is written into it (the same atomic write as every entry; the time of the start stays)
+    and it binds from then on. Only an entry younger than _OVERLAP_ENTRY_TTL is a candidate (the overlap check no
+    longer counts an older one as running, so an abandoned start must not keep every later worker of its role
+    unbound); an entry that already carries this `agent_id` binds only a call of the session that stored it, when both
+    name one (an agent id seen in another session is another worker). No such entry or several (two starts of one
+    role not yet claimed cannot be told apart): None, the call stays unbound. An entry that cannot be written does
+    not unbind the call: it binds for this call by the scope of the entry found, and the claim is just not stored (the
+    next call claims again)."""
+    if hook_host() != "copilot":
         return None
-    return _read_worker_scope_entry(root, tool_use_id)
+    agent_id = payload.get("agent_id")
+    session, role = payload.get("session_id"), payload.get("agent_type")
+    if not isinstance(agent_id, str) or not agent_id:
+        return None
+    try:
+        files = sorted(_worker_scopes_dir(root).glob("*.json"))
+    except OSError:
+        return None
+    candidates: list[tuple[Path, dict]] = []
+    for path in files:
+        entry = _read_json_object(path)
+        if entry is None or not _entry_is_fresh(entry):
+            continue
+        carried = entry.get("agent_id")
+        if carried == agent_id:
+            stored = entry.get("session")
+            if isinstance(stored, str) and stored and isinstance(session, str) and session and stored != session:
+                continue  # the same id in another session: not this entry's worker
+            return path.stem, entry
+        if carried or _entry_has_ended(entry) or not _entry_is_fresh(entry, _OVERLAP_ENTRY_TTL):
+            continue
+        if isinstance(session, str) and session and entry.get("session") == session \
+                and isinstance(role, str) and role and entry.get("role") == role:
+            candidates.append((path, entry))
+    if len(candidates) != 1:
+        return None
+    path, entry = candidates[0]
+    latest = _read_json_object(path)  # another call of this worker, or of another, may have claimed it just now
+    if latest is None or (latest.get("agent_id") and latest.get("agent_id") != agent_id):
+        return None
+    claimed = dict(entry, agent_id=agent_id)
+    # A claim that cannot be stored (the entry is read-only, the disk full) still binds this call: the worker is bound to
+    # the scope of the entry found, which is exactly what the stored claim would give it; only the claim itself is not
+    # kept, so the next call of this worker finds the entry unclaimed again and takes the same one (or, with another
+    # start registered meanwhile, stays unbound as before).
+    _store_worker_scope_entry_problem(path, claimed)
+    return path.stem, claimed
 
 
 def _record_content(line: str, user_only: bool = False) -> Optional[str]:
@@ -994,8 +1124,9 @@ def _scope_via_transcript(transcript_path: object, agent_id: str, root: Path) ->
 
 def _resolve_worker_scope(root: Path, payload: dict) -> Optional[dict]:
     """Bind this PreToolUse call's agent_id to the scope its assignment named: meta.json first,
-    the worker's own transcript as fallback (see this module's docstring). None if neither
-    resolves — a genuinely unbound call, handled by the fail-closed fallback in the caller."""
+    the worker's own transcript as fallback (see this module's docstring), and under Copilot, which writes
+    neither file, the entry the worker is claimed to (_claim_worker_entry; no transcript path needed). None if
+    none resolves — a genuinely unbound call, handled by the fail-closed fallback in the caller."""
     agent_id = payload.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id:
         return None
@@ -1010,7 +1141,13 @@ def _resolve_worker_scope(root: Path, payload: dict) -> Optional[dict]:
         entry = _scope_via_transcript(transcript_path, agent_id, root)
     except Exception:
         entry = None
-    return entry
+    if entry is not None:
+        return entry
+    try:
+        claimed = _claim_worker_entry(root, payload)
+    except Exception:
+        claimed = None
+    return claimed[1] if claimed is not None else None
 
 
 def _normalize_candidate_path(raw: str, root: Path, base: str) -> Optional[str]:
@@ -1495,7 +1632,9 @@ def check_worker_write_scope(payload: dict) -> int:
     was demonstrably registered recently (_recent_restricted_scope_registered) — i.e. only when
     scoping is in active use nearby. With no restricted scope registered anywhere recently (the
     common case for a project that never writes a `Write scope:` line), an unresolved binding is
-    allowed, same as an explicit "unrestricted" scope would be. The orchestrator's Agent/Task start is refused
+    allowed, same as an explicit "unrestricted" scope would be. Under Copilot (hook_host()) that denial is a
+    warning instead, as in mode `warn`: the host gives no worker files, and a worker is bound only through
+    _claim_worker_entry, which several open starts of one role leave open. The orchestrator's Agent/Task start is refused
     (block; warn says it) before its scope is recorded when a `Write scope:` or `Tests:` entry is an existing
     folder written without a glob character and without a trailing "/" (_bare_folder_message)."""
     config = actlib.read_config()
@@ -1528,6 +1667,7 @@ def check_worker_write_scope(payload: dict) -> int:
                         return 2
                     print(bare_folder)
                 scope = _assignment_scope(prompt, root, tool_input.get("subagent_type"))
+                scope = _registration_scope(scope, tool_input)  # as worker_scope_overlap records it
                 session = payload.get("session_id")
                 if isinstance(session, str) and _SAFE_ID_RE.match(session):
                     scope = dict(scope, session=session)  # as worker_scope_overlap records it
@@ -1613,14 +1753,38 @@ def check_worker_write_scope(payload: dict) -> int:
         return 0  # nothing this check reads as a write
 
     if scope is None:
-        message = (
-            "[act] could not bind this worker to its assignment's write scope, and a restricted "
-            "scope was registered recently — denying as a precaution (R-cost-delegate; the assignment needs a "
-            "`Write scope: <glob>[, <glob> ...]` line, see .act/rules/topics/checks.md)"
+        copilot = hook_host() == "copilot"
+        # Where a claim runs (Copilot) the binding can fail for two reasons; elsewhere no claim runs and the only
+        # reason is that the host gave no worker files.
+        causes = (
+            "the host gave no worker files, or several unbound open assignments of the same role are not told apart"
+            if copilot else "the host gave no worker files"
+        )
+        unbound = (
+            f"[act] could not bind this worker to its assignment's write scope ({causes}), and a restricted scope "
+            "was registered recently"
+        )
+        way = (
+            "; start writers of the same role one at a time"
+            if copilot else ""
+        )
+        warning = (
+            f"{unbound} — this call goes ahead without a write scope (R-cost-delegate{way}; "
+            ".act/rules/topics/checks.md)"
         )
         if mode == "warn":
-            print(message)
+            print(warning)
             return 0
+        if copilot:
+            # Copilot gives no worker files to bind through: the precaution is a warning there, as in mode `warn`
+            # (the row counts as `warn` for the incident log). Every other refusal stays as configured.
+            MODES_SEEN["worker-write-scope"] = "warn"
+            print(warning)
+            return 0
+        message = (
+            f"{unbound} — denying as a precaution (R-cost-delegate; set `worker-write-scope: warn` in "
+            "docs/ai/config.md § Checks while the host allows no binding; see .act/rules/topics/checks.md)"
+        )
         _note_refusal_class("scope-unbound")
         print(_block_text(message + _UNBOUND_WAY_OUT, tool_name), file=sys.stderr)
         return 2

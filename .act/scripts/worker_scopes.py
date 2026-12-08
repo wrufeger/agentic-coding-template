@@ -33,6 +33,13 @@
 #   7. The transcript is read within limits: at most 300 MB and 30 seconds. A spent limit refuses, with that message.
 # A line that is truncated or not JSON is skipped. Another worker running this script frees only what is proven ended,
 # so it needs no lock of its own. Stdlib only.
+#
+# One exception, for a host that has no such variable and no such transcript: without CLAUDE_CODE_SESSION_ID (unset
+# or empty; a value that is set but is no session id is refused as before),
+# `--free <id>` frees an entry that was registered under Copilot (its `host` is `copilot`, stored by the start) and
+# is not marked ended, when <id> is named on the command line. There is no proof of the worker's end to read, so the
+# call itself is the owner's word that it ended; the action is the same mark. An entry of Claude Code (no `host`),
+# and every call with the variable set, goes by the rules above.
 
 from __future__ import annotations
 
@@ -319,6 +326,18 @@ def _list(root: Path, helpers: Helpers) -> int:
     return 0
 
 
+def _free_unproven(root: Path, helpers: Helpers, path: Path, tool_use_id: str) -> int:
+    """Mark the entry of a Copilot worker ended on the owner's named id alone (no session variable, no transcript
+    that shows the end). Same action as a proven free: the entry is marked ended, never deleted."""
+    helpers.mark(root, tool_use_id, True)
+    after = helpers.read_json(path)
+    if after is None or not helpers.has_ended(after):
+        raise Refusal(f"the entry for {tool_use_id} could not be marked ended (it may not be writable); it stays")
+    print(f"freed {tool_use_id}: marked ended, not deleted; no proof: the entry was registered under Copilot, which "
+          "keeps no transcript this script reads, and the id was named explicitly")
+    return 0
+
+
 def _free(root: Path, helpers: Helpers, tool_use_id: str) -> int:
     if not helpers.safe_id.match(tool_use_id):
         raise Refusal(f"{tool_use_id!r} is not a tool_use_id (letters, digits, '_' and '-' only)")
@@ -330,7 +349,12 @@ def _free(root: Path, helpers: Helpers, tool_use_id: str) -> int:
         raise Refusal(f"the entry for {tool_use_id} cannot be read")
     if helpers.has_ended(entry):
         raise Refusal(f"the entry for {tool_use_id} is already marked ended")
-    session = _own_session(helpers)
+    try:
+        session = _own_session(helpers)
+    except Refusal:
+        if entry.get("host") != "copilot" or os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip():
+            raise  # an entry of Claude Code, or a variable that is set but no session id: refused as before
+        return _free_unproven(root, helpers, path, tool_use_id)
     if entry.get("session") != session:
         raise Refusal(f"the entry for {tool_use_id} belongs to another session: it keeps its time limit "
                       "(and, in a later session, the rule that its worker's transcript must be quiet)")

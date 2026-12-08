@@ -12,22 +12,21 @@
 # the tier docs/ai/config.md § Roles sets for the role); an unknown `Tier:` word also falls back to
 # the role's default; with neither, `standard` (40). See _parse_cap_and_tier.
 #
-# Binding a worker's tool call back to the cap its assignment named reuses the same mechanism as
+# Binding a worker's tool call back to the cap its assignment named uses the same binding as
 # write_scope.py (see that module's docstring for the full rationale: meta.json's "toolUseId"
-# first, the worker's own first transcript line as a fallback), but *not* write_scope's own
-# functions — those parse and store its "scope" shape (mode/patterns), not a bare cap number, and
-# this module must not edit write_scope.py (another builder's file) to add a generic variant. What
-# *is* reused directly from write_scope.py (imported, not copied) is its lower-level, already-
-# generic plumbing: `_read_json_object` (meta.json/state-file parsing), `_entry_is_fresh` (the
-# same 24h freshness window `_SCOPE_ENTRY_TTL` already uses, reused here rather than redefining a
-# second TTL constant), and `_SAFE_ID_RE` (the same "is this string a safe filename" check). The
-# meta.json path (`<transcript>/subagents/agent-<id>.meta.json`) is duplicated from
-# write_scope.py's _scope_via_meta — a few lines of path arithmetic. The transcript lookup itself
-# is imported (`_agent_assignment_text`), so it covers agents started by a workflow script too:
-# those have no Agent/Task start (nothing recorded, no meta.json "toolUseId"), their transcript
-# lives under `subagents/workflows/<run>/`, and the assignment is read from the "computed task"
-# record only (see write_scope.py's header). Without that record the role's default applies.
-# See _meta_tool_use_id / _transcript_first_prompt.
+# first, the worker's own first transcript line as a fallback, and under Copilot the entry the worker
+# is claimed to). The functions of that binding are imported from write_scope.py, not copied
+# (`_tool_use_id_via_meta`, `_claim_worker_entry`, `_agent_assignment_text`): they give a tool_use_id
+# or an assignment text, which this module turns into its own record (a bare cap number), where
+# write_scope's own `_resolve_worker_scope` gives its "scope" shape (mode/patterns). Also reused
+# directly is its lower-level, already-generic plumbing: `_read_json_object` (state-file parsing),
+# `_entry_is_fresh` (the same 24h freshness window `_SCOPE_ENTRY_TTL` already uses, reused here rather
+# than redefining a second TTL constant), and `_SAFE_ID_RE` (the same "is this string a safe filename"
+# check). The transcript lookup covers agents started by a workflow script too: those have no
+# Agent/Task start (nothing recorded, no meta.json "toolUseId"), their transcript lives under
+# `subagents/workflows/<run>/`, and the assignment is read from the "computed task" record only (see
+# write_scope.py's header). Without that record the role's default applies.
+# See _resolve_worker_cap / _transcript_first_prompt.
 #
 # Storage lives in its own directory, `.act-local/worker-caps/` (not write_scope's
 # `worker-scopes/`, per this check's own assignment): one file per Agent/Task start, keyed by
@@ -110,7 +109,8 @@ import actlib
 from .common import _WORKER_TOOL_NAMES, _check_mode, _is_worker
 from .state_files import write_json_atomic
 from .write_scope import (
-    _SAFE_ID_RE, _agent_assignment_text, _entry_is_fresh, _read_json_object, _scope_file_is_prunable,
+    _SAFE_ID_RE, _agent_assignment_text, _claim_worker_entry, _entry_is_fresh, _read_json_object,
+    _scope_file_is_prunable, _start_role, _tool_use_id_via_meta,
 )
 
 __all__ = [
@@ -118,7 +118,7 @@ __all__ = [
     "_ROLE_TIERS", "_KEY_BOUNDARY", "_CAP_LINE_RE", "_TIER_LINE_RE", "_LOCK_TIMEOUT", "_LOCK_POLL",
     "_LOCK_STALE_SECONDS", "_parse_cap_and_tier", "_worker_caps_dir", "_cap_assignment_file",
     "_count_file", "_atomic_write_json", "_prune_stale_entries", "_record_worker_cap",
-    "_read_cap_assignment_entry", "_meta_tool_use_id", "_transcript_first_prompt",
+    "_read_cap_assignment_entry", "_transcript_first_prompt",
     "_resolve_worker_cap", "_clear_if_orphaned", "_locked", "_register_worker_call",
     "check_worker_cap", "note_worker_cap",
 ]
@@ -308,23 +308,8 @@ def _read_cap_assignment_entry(root: Path, tool_use_id: str) -> Optional[int]:
     return cap if isinstance(cap, int) and cap > 0 else None
 
 
-def _meta_tool_use_id(transcript_path: object, agent_id: str) -> Optional[str]:
-    """This worker's tool_use_id, via <session>/subagents/agent-<id>.meta.json's "toolUseId" —
-    same file write_scope._scope_via_meta reads, read again here independently (see this module's
-    docstring on why: write_scope's own reader returns its scope shape, not a bare id, and it is
-    not this module's to edit)."""
-    if not isinstance(transcript_path, str) or not transcript_path:
-        return None
-    meta_path = Path(transcript_path).with_suffix("") / "subagents" / f"agent-{agent_id}.meta.json"
-    meta = _read_json_object(meta_path)
-    if not meta:
-        return None
-    tool_use_id = meta.get("toolUseId")
-    return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else None
-
-
 def _transcript_first_prompt(transcript_path: object, agent_id: str) -> Optional[str]:
-    """Fallback for _meta_tool_use_id: the assignment prompt straight out of the worker's own
+    """Fallback for the meta.json lookup: the assignment prompt straight out of the worker's own
     transcript -- the same lookup write_scope._scope_via_transcript uses (_agent_assignment_text),
     including agents started by a workflow script (the "computed task" record only)."""
     return _agent_assignment_text(transcript_path, agent_id)
@@ -332,15 +317,17 @@ def _transcript_first_prompt(transcript_path: object, agent_id: str) -> Optional
 
 def _resolve_worker_cap(root: Path, payload: dict) -> int:
     """The cap that applies to this worker's tool call: the cap recorded for its Agent/Task start
-    (via meta.json's toolUseId), else a fresh parse of its own first transcript line, else the
-    default of the worker's role when neither binds ("worker not bindable -> role default")."""
+    (via meta.json's toolUseId, write_scope._tool_use_id_via_meta), else a fresh parse of its own first transcript
+    line, else (Copilot, which writes neither file) the cap recorded for the start the worker is claimed to
+    (write_scope._claim_worker_entry, the same binding the write scope uses), else the default of the worker's
+    role when none binds ("worker not bindable -> role default")."""
     agent_id = payload.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id:
         return _DEFAULT_CAP
     transcript_path = payload.get("transcript_path")
 
     try:
-        tool_use_id = _meta_tool_use_id(transcript_path, agent_id)
+        tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id)
     except Exception:  # noqa: BLE001 — a resolution failure falls back, never raises
         tool_use_id = None
     if tool_use_id:
@@ -354,6 +341,15 @@ def _resolve_worker_cap(root: Path, payload: dict) -> int:
         prompt = None
     if isinstance(prompt, str) and prompt:
         return _parse_cap_and_tier(prompt, payload.get("agent_type"))
+
+    try:
+        claimed = _claim_worker_entry(root, payload)
+    except Exception:  # noqa: BLE001
+        claimed = None
+    if claimed is not None:
+        cap = _read_cap_assignment_entry(root, claimed[0])
+        if cap is not None:
+            return cap
 
     return _TIER_DEFAULT_CAPS[_role_tier(payload.get("agent_type"))]
 
@@ -486,8 +482,9 @@ def check_worker_cap(payload: dict) -> int:
                     root = actlib.repo_root()
                 except RuntimeError:
                     return 0
-                _record_worker_cap(
-                    root, tool_use_id, _parse_cap_and_tier(prompt, tool_input.get("subagent_type")))
+                # The role by the lookup the scope entry uses (`subagent_type`, else `agent_type`, else `agent`): a host
+                # that names the argument otherwise (Copilot) gets the tier default of its role as well.
+                _record_worker_cap(root, tool_use_id, _parse_cap_and_tier(prompt, _start_role(tool_input)))
         return 0
 
     try:

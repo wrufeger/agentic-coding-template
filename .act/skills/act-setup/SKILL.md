@@ -61,7 +61,10 @@ Mention it once. The methods go into the `methods` row and `docs/project/coding_
 it in Copilot with `/model`: which models the plan offers (the top model needs an admin to enable it). Record a difference as
 the `Copilot` column of `docs/ai/config.md` § Roles (add the column to the table head if it is missing; the models
 comma-separated, first choice first), then run `python .act/scripts/update.py --catch-up --yes`. Limit: the Copilot
-cloud agent on GitHub.com probably ignores `model`.
+cloud agent on GitHub.com probably ignores `model`. Tell the owner too: under Copilot on Windows a writing worker is
+bound to its `Write scope:` when, at its first call, it is the only unbound open assignment of its role; with several
+of one role started at once their writes go ahead with a note instead of a check (`.act/rules/topics/checks.md` §
+`worker-scope-overlap`). On Linux, macOS and in the cloud agent an unbound writing worker is still refused.
 
 ## 4. Say what is there now
 

@@ -67,6 +67,11 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- Under GitHub Copilot on Windows a writing worker binds to its `Write scope:` by claim (role, session, `agent_id`); an unbound one gets a note instead of the precaution block; `SubagentStop` ends its entry.
+- `worker_scopes.py --free <id>` frees an entry registered under Copilot on Windows without `CLAUDE_CODE_SESSION_ID`; `worker-cap` finds the `Cap:` line of a claimed Copilot worker.
+- The precaution block of `worker-write-scope` says that binding the worker failed and names the way out, instead of asking for a `Write scope:` line.
+- `Write scope: none` followed by a bracket remark or `·`, `|`, `;`, `,` and more text means `none`; a pattern list ends before a separator followed by a header key (`Cap:`, `Tests:` …).
+- `act-update` replaces Claude Code tool names in old Copilot role files by the Copilot aliases (only a list the template wrote); `act-doctor` notes such names.
 - The incident log no longer opens a day's report from `uncertain findings` rows alone; they are entered only when a certain finding opens the report or a report of the day is already open.
 - `act-doctor` no longer reports `memory-dead-ref` for a Windows path with spaces in backticks (e.g. `C:\Program Files\GitHub CLI\gh.exe`); project paths written with `/` after it are still checked.
 - `config.py` and migration `011-packages-section` find `## Packages` and the Archive section by the marks `<!-- act:packages -->` and `<!-- act:archive -->`, so translated headings work; a file without marks falls back to the English headings.

@@ -44,7 +44,10 @@
 # checks/event_log.py). These events reach observe():
 #   - SubagentStop, and PostToolUse of the orchestrator's TaskStop (its tool_input.task_id is the agent id;
 #     a worker stopped that way is not seen ending through SubagentStop): the entry is marked ended, not
-#     deleted. The worker no longer counts as running.
+#     deleted. The worker no longer counts as running. Under Copilot, which writes no meta.json, a SubagentStop
+#     whose agent id the meta.json lookup does not find marks the entry that carries that `agent_id`
+#     (write_scope._claim_worker_entry wrote it at the worker's first call); an entry never claimed ends with
+#     its time limit.
 #   - PostToolUse of an Agent/Task call: a worker that ran in the foreground returns with that event and gets
 #     no SubagentStop the check could read, but its meta.json in the session's subagents/ folder says
 #     "requestShape": "foreground" and "finished": true. Only that exact pattern (and an entry of this
@@ -116,6 +119,7 @@ from .shell_targets import (
 )
 from .write_scope import (
     _INLINE_DYNAMIC_RE,
+    _OVERLAP_ENTRY_TTL,
     _SAFE_ID_RE,
     _UNRECORDED_TOLD,
     _assignment_scope,
@@ -126,6 +130,7 @@ from .write_scope import (
     _read_json_object,
     _record_worker_scope_problem,
     _refuse_unrecorded_start,
+    _registration_scope,
     _split_glob_prefix,
     _store_worker_scope_entry,
     _target_forms,
@@ -140,9 +145,9 @@ __all__ = [
     "observe",
 ]
 
-# Shorter than write_scope's 24 h: a crashed worker or a start refused by a later check leaves an
-# entry that would otherwise lock its area for a day. Longer than a normal assignment.
-_OVERLAP_ENTRY_TTL = timedelta(hours=3)
+# _OVERLAP_ENTRY_TTL (3 h, shorter than write_scope's 24 h: a crashed worker or a start refused by a later check
+# leaves an entry that would otherwise lock its area for a day; longer than a normal assignment) is defined in
+# write_scope, which the claim of a Copilot worker needs as well, and re-exported here.
 _FUTURE_SLACK = timedelta(minutes=5)  # a timestamp further ahead is invalid, not "running"
 _OTHER_SESSION_QUIET = timedelta(minutes=15)  # an other-session worker whose transcript has not grown this long ended
 _TABLE_LIMIT = 250_000  # pattern length product up to which two globs are compared exactly
@@ -364,7 +369,7 @@ def check_worker_scope_overlap(payload: dict) -> int:
     except RuntimeError:
         return 0
 
-    new = _assignment_scope(prompt, root, tool_input.get("subagent_type"))
+    new = _registration_scope(_assignment_scope(prompt, root, tool_input.get("subagent_type")), tool_input)
     session = payload.get("session_id")
     if isinstance(session, str) and _SAFE_ID_RE.match(session):
         new = dict(new, session=session)  # kept in the entry: a later session tells a dead worker from a live one
@@ -878,13 +883,14 @@ def _mark_worker_scope(root: Path, tool_use_id: str, ended: bool) -> None:
     _store_worker_scope_entry(path, entry)
 
 
-def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> None:
+def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
     """Find the entry of the worker `agent_id` through its meta.json ("toolUseId") in the session's
     subagents folder (payload transcript_path) or next to the worker's own transcript
     (agent_transcript_path) and mark it (_mark_worker_scope). An id that is not a safe filename, a meta.json
-    that is missing or has no toolUseId: nothing happens."""
+    that is missing or has no toolUseId: nothing happens. True when a meta.json named a toolUseId (the entry is
+    marked if there is one), False when nothing was found that way."""
     if not isinstance(agent_id, str) or not _SAFE_ID_RE.match(agent_id):
-        return
+        return False
     metas: list[Path] = []
     transcript = payload.get("transcript_path")
     if isinstance(transcript, str) and transcript:
@@ -898,7 +904,30 @@ def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> None:
         tool_use_id = meta.get("toolUseId") if meta else None
         if isinstance(tool_use_id, str) and tool_use_id:
             _mark_worker_scope(root, tool_use_id, ended)
-            return
+            return True
+    return False
+
+
+def _mark_claimed_scope(agent_id: object, session: object = None) -> None:
+    """SubagentStop of a worker whose end the meta.json mapping could not find (Copilot writes none): mark the entry
+    that carries this `agent_id` (written by write_scope._claim_worker_entry) as ended. Entries of other workers,
+    and an entry nobody claimed, are left alone (the latter ends with its time limit). An entry that stores another
+    session than the stop's (both set) is another worker's: the same id in another session ends nothing here."""
+    if not isinstance(agent_id, str) or not agent_id:
+        return
+    root = actlib.repo_root()
+    try:
+        files = sorted(_worker_scopes_dir(root).glob("*.json"))
+    except OSError:
+        return
+    for path in files:
+        entry = _read_json_object(path)
+        if entry is None or entry.get("agent_id") != agent_id:
+            continue
+        stored = entry.get("session")
+        if isinstance(stored, str) and stored and isinstance(session, str) and session and stored != session:
+            continue
+        _mark_worker_scope(root, path.stem, True)
 
 
 _FOREGROUND_META_LIMIT = 100  # meta.json files of one session looked at for a finished foreground worker
@@ -980,6 +1009,8 @@ def observe(event: str, payload: dict) -> None:
                 _end_foreground_worker(payload)
             return
         if event in ("SubagentStop", "SubagentStart"):
-            _mark_agent_scope(payload, payload.get("agent_id"), event == "SubagentStop")
+            found = _mark_agent_scope(payload, payload.get("agent_id"), event == "SubagentStop")
+            if event == "SubagentStop" and not found:
+                _mark_claimed_scope(payload.get("agent_id"), payload.get("session_id"))
     except Exception:  # noqa: BLE001 — an observer must never break the event
         return

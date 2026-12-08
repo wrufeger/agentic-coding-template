@@ -4092,6 +4092,8 @@ _KNOWN_TOOL_NAMES = frozenset({
     "CronCreate", "CronDelete", "CronList", "EnterWorktree", "ExitWorktree", "SendUserFile",
 })
 _KNOWN_TOOL_BY_LOWER = {name.lower(): name for name in _KNOWN_TOOL_NAMES}
+# The tool aliases a Copilot agent file takes; a lower-case `read`/`edit`/`agent` is one of them, not a Claude name
+_COPILOT_TOOL_ALIAS_NAMES = frozenset({"read", "edit", "search", "execute", "agent", "web", "todo"})
 # A block scalar header: `|` or `>` with an optional indentation digit and chomping sign, either order.
 _BLOCK_HEADER_RE = re.compile(r"^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s+#.*)?$")
 _PLAIN_START_BAD = "&*!%@`"  # a plain scalar cannot start with these (quotes are handled apart)
@@ -4313,6 +4315,21 @@ def check_frontmatter(root: Path) -> list[Finding]:
             effort = fields.get("effort", "").strip()
             if effort and reasoning_set and effort not in reasoning_set:
                 add("frontmatter-field", f"`effort: {effort}` is none of {', '.join(sorted(reasoning_set))} (.act/tiers.json)")
+
+        elif unit_kind == "copilot-role":
+            claude_named = [
+                bare for bare in _tool_name_list(fields.get("tools", ""))
+                if bare.lower() in _KNOWN_TOOL_BY_LOWER and bare not in _COPILOT_TOOL_ALIAS_NAMES
+            ]
+            if claude_named:
+                strict = fields.get("strict-tools-list", "").strip().lower() == "true"
+                add("frontmatter-field",
+                    f"`tools` names Claude Code tools ({', '.join(dict.fromkeys(claude_named))}); Copilot maps such "
+                    "names only in part (under Windows the role was reported to get no shell"
+                    + (", with `strict-tools-list: true` only the listed tools are offered" if strict else "") + ")"
+                    + " — `act-update` replaces them only in an unchanged base or own role file whose names all map "
+                    "to the role's current list; otherwise replace them by hand with Copilot's aliases "
+                    "(read, edit, search, execute, agent, web, todo)")
 
         allowed = {"skill": _SKILL_FIELDS, "copilot-role": _COPILOT_ROLE_FIELDS}.get(unit_kind, _ROLE_FIELDS)
         unknown = [k for k in dict.fromkeys(parsed.order) if k not in allowed]
