@@ -59,6 +59,7 @@ days): write_scope 4 (builder 3, main 1), cd_git 1 (explorer 1)`, every counted 
 descending, then name. With a setting that sends `usage`, the counts go out with the feedback and the line is absent.
 What each sentence asks for now stands in the refusal message of its check and in `R-role-worker`; the list stays word for word as reference for the update's comparison, the sentences are these:
 
+<!-- act:refusal-sentences-start -->
 - `cd_git`: Git in another folder runs only as `git -C <folder written out> <command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run, and never from a script or interpreter with `cwd=` set to that folder.
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.
 - `write_scope` (`inline-code`): Write a file with the Write or Edit tool inside your `Write scope:`, not through inline interpreter code; name any other file and the change it needs in your result.
@@ -78,6 +79,7 @@ What each sentence asks for now stands in the refusal message of its check and i
 - `outside_root`: Read and write only inside the project and the places your assignment names; a path outside, also in a `cd`, is refused, so name it in your result instead.
 - `encoding_hint`: Before writing to an existing file that is not UTF-8, keep its encoding; the first write to such a file is refused once.
 - `worker_cap`: Keep to the `Cap:` of your assignment: past it you are refused, so report what is done and what is left.
+<!-- act:refusal-sentences-end -->
 
 **When a check itself fails.** `secret-read` and `outside-root` fail closed: if the module cannot be imported or
 raises on a call, every tool they otherwise look at is refused (`secret-read`: Read, Grep, Bash and PowerShell;

@@ -230,7 +230,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -3205,38 +3205,6 @@ def remember_tier_proposals(root: Path, filed: dict[str, int]) -> bool:
 _REFUSAL_WINDOW_DAYS = 7
 _REFUSAL_THRESHOLD = 3
 _REFUSAL_REPORT_DAYS = 30  # what usage.json keeps of the counts
-
-
-def _normalise_sentence(text: str) -> str:
-    """`text` without backticks and `*`, whitespace collapsed, lower case: the form two texts are compared in, so a
-    sentence carried with other emphasis or on wrapped lines still counts as the same."""
-    return " ".join(text.replace("`", "").replace("*", "").split()).lower()
-
-
-def _file_changed_on(root: Path, path: Path) -> Optional[date]:
-    """The day the file last changed: its last commit (`git log -1 --format=%cI`); with an uncommitted edit
-    (`git status --porcelain` names it) the later of that day and the day of its mtime; without git or without a
-    commit for it the day of its mtime; None when it cannot be told."""
-    try:
-        rel = path.resolve().relative_to(root.resolve()).as_posix()
-    except (OSError, ValueError):
-        rel = ""
-    try:
-        mtime_day: Optional[date] = datetime.fromtimestamp(path.stat().st_mtime).date()
-    except OSError:
-        mtime_day = None
-    if rel:
-        out = _git_out(root, "log", "-1", "--format=%cI", "--", rel)
-        if out and out.strip():
-            try:
-                committed = date.fromisoformat(out.strip()[:10])
-            except ValueError:
-                return mtime_day
-            dirty = _git_out(root, "status", "--porcelain", "--", rel)
-            if dirty and dirty.strip() and mtime_day is not None:
-                return max(committed, mtime_day)
-            return committed
-    return mtime_day
 
 
 _REFUSAL_NOTE_EN = ("The template no longer asks about refusing checks. The refusal counts now go out with the "

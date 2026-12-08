@@ -38,6 +38,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-audit-docs` adds a contradiction pass over statements on one topic in several docs files (code and configuration outrank decisions, these outrank docs) and files each security observation as an inbox report.
 - Rule `R-work-memory`: the tool's own memory holds only person- and machine-related facts; what holds for every clone becomes an own rule or a learning, and an outdated entry or learning is changed or deleted, never contradicted.
 - `act-doctor` notes `memory-dead-ref` (a memory entry naming a file, script or rule the project lacks) and `memory-size` (over 50 entries) for `~/.claude/projects/<project>/memory`; read only when `outside-root-allow` covers it, never written.
+- `act-update` files one inbox question when an own role file, rule or coding rule repeats, line for line, a refusal sentence the template now carries itself (marked list in `checks.md`); strike all, keep, or strike named lines.
 
 ### Changed
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.

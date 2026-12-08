@@ -85,6 +85,7 @@ import sys
 import unicodedata
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -3000,6 +3001,156 @@ def _report_copilot_files_without_model(root: Path, new_init) -> Optional[Path]:
         return None
 
 
+REFUSAL_SENTENCES_TITLE = "Refusal sentences copied into your own files"
+REFUSAL_SENTENCES_TITLE_DE = "Gesperrte Sätze in eigenen Dateien kopiert"
+# .act-lock.json key: "<file>\t<normalised sentence>" of every hit a question was filed for. A hit is asked about
+# once, also when the answer was "keep"; a new file or a new sentence goes into a new question.
+REFUSAL_SENTENCES_LOCK_KEY = "refusal_sentences_reported"
+_REFUSAL_SENTENCES_START = "<!-- act:refusal-sentences-start -->"
+_REFUSAL_SENTENCES_END = "<!-- act:refusal-sentences-end -->"
+_REFUSAL_SENTENCES_FILES = (".claude/agents/*.md", ".github/agents/*.md", "docs/ai/local/agents/*.md",
+                            "docs/ai/local/rules.md", "docs/ai/rules.md", "docs/project/coding_rules.md")
+_REFUSAL_ITEM = re.compile(r"^- `(?P<check>[a-z_]+)`(?: \(`(?P<cls>[^`]+)`\))?: (?P<text>\S.*)$")
+_LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?")
+_PAREN_SUFFIXES = re.compile(r"^(?:\s*\([^()]*\))*$")
+
+
+def _normalise_sentence(text: str) -> str:
+    """`text` without backticks and `*`, whitespace collapsed, lower case: the form two texts are compared in, so a
+    sentence carried with other emphasis or on wrapped lines still counts as the same."""
+    return " ".join(text.replace("`", "").replace("*", "").split()).lower()
+
+
+def _refusal_sentence_list(root: Path) -> list[tuple[str, str]]:
+    """(check label, normalised sentence) of every item of the list between the marks in
+    .act/rules/topics/checks.md; empty without the file, without the marks or without an item between them."""
+    try:
+        text = (root / ".act" / "rules" / "topics" / "checks.md").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    if lines.count(_REFUSAL_SENTENCES_START) != 1 or lines.count(_REFUSAL_SENTENCES_END) != 1:
+        return []
+    start, end = lines.index(_REFUSAL_SENTENCES_START), lines.index(_REFUSAL_SENTENCES_END)
+    found: list[tuple[str, str]] = []
+    for line in lines[start + 1:end]:
+        item = _REFUSAL_ITEM.match(line)
+        if item:
+            label = item.group("check") + (f" ({item.group('cls')})" if item.group("cls") else "")
+            found.append((label, _normalise_sentence(item.group("text"))))
+    return found
+
+
+@dataclass(frozen=True)
+class RefusalHit:
+    """One line of a project file that is a refusal sentence: file (project-relative), line number, the line as it
+    stands, the check's label and the normalised sentence."""
+    file: str
+    number: int
+    line: str
+    label: str
+    sentence: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.file}\t{self.sentence}"
+
+
+def _role_text(root: Path) -> str:
+    """The normalised text of every template role file .act/agents/*.md of the project, one string: a sentence that
+    stands there is role text the template keeps itself."""
+    parts: list[str] = []
+    for path in sorted((root / ".act" / "agents").glob("*.md")):
+        try:
+            parts.append(_normalise_sentence(path.read_bytes().decode("utf-8-sig")))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return "\n".join(parts)
+
+
+def _refusal_sentence_hits(root: Path, sentences: list[tuple[str, str]],
+                           notes: Optional[list[str]] = None) -> list[RefusalHit]:
+    """Every line of the project's own files that is one of the sentences: after a leading list marker (also a
+    checkbox) its normalised text starts with the normalised sentence and carries nothing after it but parenthesised
+    suffixes. A BOM at the start of a file is ignored; a sentence that also stands in a template role file
+    (.act/agents/*.md) is no hit; a file that is not UTF-8 is skipped with a note."""
+    hits: list[RefusalHit] = []
+    role_text = _role_text(root)
+    sentences = [(label, sentence) for label, sentence in sentences if sentence not in role_text]
+    paths: list[Path] = []
+    for pattern in _REFUSAL_SENTENCES_FILES:
+        paths.extend(sorted(root.glob(pattern)))
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            lines = path.read_bytes().decode("utf-8-sig").split("\n")
+        except UnicodeDecodeError:
+            if notes is not None:
+                notes.append(f"refusal sentences: {path.relative_to(root).as_posix()} is not UTF-8, skipped")
+            continue
+        except OSError:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for number, raw in enumerate(lines, start=1):
+            line = raw.rstrip("\r")
+            if not line.strip():
+                continue
+            norm = _normalise_sentence(_LIST_MARKER.sub("", line, count=1))
+            for label, sentence in sentences:
+                if norm.startswith(sentence) and _PAREN_SUFFIXES.match(norm[len(sentence):]):
+                    hits.append(RefusalHit(rel, number, line, label, sentence))
+                    break
+    return hits
+
+
+def _report_refusal_sentences(root: Path, notes: Optional[list[str]] = None) -> Optional[Path]:
+    """Files ONE inbox question (docs/ai/inbox/, via entries.py) naming every line of the project's own role files,
+    rules and coding rules that is a sentence of the refusal list in .act/rules/topics/checks.md (the template now
+    carries it in the refusal message of its check and in `R-role-worker`): file, line number, the line, the check.
+    A hit already asked about (REFUSAL_SENTENCES_LOCK_KEY in .act-lock.json) is not asked again; not filed while a
+    question with this heading is open. Without the marks or with an empty list: no question, one note. No project
+    file is changed. Returns the entry's path, None when nothing was filed — best effort."""
+    try:
+        sentences = _refusal_sentence_list(root)
+        if not sentences:
+            if notes is not None:
+                notes.append("refusal sentences: no list between the marks in .act/rules/topics/checks.md; "
+                             "own files not compared")
+            return None
+        recorded = actlib.read_lock().get(REFUSAL_SENTENCES_LOCK_KEY)
+        recorded = [r for r in recorded if isinstance(r, str)] if isinstance(recorded, list) else []
+        hits = [h for h in _refusal_sentence_hits(root, sentences, notes) if h.key not in recorded]
+        language = actlib.docs_language(root)
+        title = actlib.localized(language, REFUSAL_SENTENCES_TITLE, REFUSAL_SENTENCES_TITLE_DE)
+        if not hits or _open_question_titled(root, title) or _open_question_titled(root, REFUSAL_SENTENCES_TITLE) \
+                or _open_question_titled(root, REFUSAL_SENTENCES_TITLE_DE):
+            return None
+        blocks = [f"- `{h.file}:{h.number}` (`{h.label}`)\n\n  > {h.line}\n" for h in hits]
+        body = actlib.localized(
+            language,
+            "These lines of your own files repeat a sentence that the template now carries itself: in the refusal "
+            "message of its check and in `R-role-worker`. Where the line stands, the sentence is there twice. The "
+            "lines, as they stand:\n\n" + "\n".join(blocks) + "\n"
+            "- **a)** (Recommended) Strike all the lines listed. One line each, never a file.\n\n"
+            "- **b)** Keep all of them. They are not asked about again.\n\n"
+            "- **c)** Strike only the ones named in the answer.\n",
+            "Diese Zeilen deiner eigenen Dateien wiederholen einen Satz, den die Vorlage jetzt selbst trägt: in der "
+            "Sperrmeldung ihrer Prüfung und in `R-role-worker`. Wo die Zeile steht, steht der Satz doppelt. Die "
+            "Zeilen, wie sie dort stehen:\n\n" + "\n".join(blocks) + "\n"
+            "- **a)** (Empfohlen) Alle genannten Zeilen streichen. Je Zeile eine, nie eine Datei.\n\n"
+            "- **b)** Alle behalten. Sie werden nicht wieder gefragt.\n\n"
+            "- **c)** Nur die in der Antwort genannten streichen.\n",
+        )
+        path, _entry_id = entries.create_entry(root, "question", title, status="open", body=body, answer_block=True)
+        actlib.write_lock({REFUSAL_SENTENCES_LOCK_KEY: recorded + [h.key for h in hits]})
+        return path
+    except Exception as exc:
+        if notes is not None:
+            notes.append(f"refusal sentences not compared ({exc.__class__.__name__}: {exc})")
+        return None
+
+
 def _refresh_copilot_descriptions(root: Path, new_init, tools: list[str], notes: Optional[list[str]] = None) -> list[str]:
     """Gives an existing base Copilot role file its bridge's `copilot-description`: only when the
     file's frontmatter has the line `description: <the bridge's plain description>` exactly (the one
@@ -3068,7 +3219,9 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
             pass
         return (
             "would refresh model/effort frontmatter on every existing role bridge from the "
-            "updated tiers table" + copilot_plan,
+            "updated tiers table" + copilot_plan
+            + ", and compare the own role files and rules with the refusal sentences of the template"
+              " (one inbox question when a line is one of them)",
             [],
         )
 
@@ -3091,9 +3244,12 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
     omit_added = _add_omit_claude_md(root, new_init, notes)
     question = _report_copilot_files_without_model(root, new_init) if copilot else None
     described = _refresh_copilot_descriptions(root, new_init, _project_tools(root), notes) if copilot else []
+    refusal_question = _report_refusal_sentences(root, notes)
     touched = [root / rel for rel in dict.fromkeys([*changed, *copilot_changed, *omit_added, *described])]
     if question is not None:
         touched.append(question)
+    if refusal_question is not None:
+        touched.append(refusal_question)
     total = len(changed) + len(copilot_changed)
     summary = f"refreshed {total} role bridge(s)" if total else "no role bridge frontmatter changes"
     if copilot_changed:
@@ -3104,6 +3260,8 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
         summary += f"; description refreshed in {len(described)} Copilot role file(s)"
     if question is not None:
         summary += f"; inbox question filed: {COPILOT_NO_MODEL_TITLE}"
+    if refusal_question is not None:
+        summary += f"; inbox question filed: {REFUSAL_SENTENCES_TITLE}"
     return summary, touched
 
 

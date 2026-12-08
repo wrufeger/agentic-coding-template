@@ -43,19 +43,23 @@ already past the newest release keeps its state.
    check (§ Content) on exactly those. All hits go into **one** inbox question for this update: one sub-item per
    hit, quoting both texts (cut to the matching lines), options drop · keep (name the difference) · adapt.
    Nothing is deleted or switched off (`R-work-override`). No such rule or skill in the plan: skip the step.
-7. Packages. With `packages-update` (`docs/ai/config.md` § Packages) `ask` and active packages
+7. The run files at most one inbox question about refusal sentences copied into the project's own files (title
+   `Refusal sentences copied into your own files`, in a German project `Gesperrte Sätze in eigenen Dateien kopiert`): if it did, name it in the summary. When it is answered: a) remove
+   exactly the quoted lines (the line only, never a file), c) only the ones the answer names, b) nothing; commit with
+   the answer.
+8. Packages. With `packages-update` (`docs/ai/config.md` § Packages) `ask` and active packages
    (`python .act/scripts/packages.py list`): run `/act-packages update` (skill `act-packages`): one plan and diff over every
    package with a newer version (a local source first, else fetched from the sources; a source that cannot deliver is named
    in one line and skipped), the human's yes to that plan, only then `--yes` — one yes for the whole set. Nothing newer: one
    line saying so. `off`, or no active package: skip.
    `update.py`'s own package lines (a `requires-template` the new template no longer meets, a newer zip already there)
    come first and fetch nothing; show them with the rest.
-8. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's todo (slug `config-scaffold`)
+9. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's todo (slug `config-scaffold`)
    names scaffold sections or keys, add them at once in `language-docs`: rows into the matching section, a missing
    section with heading and explanation translated, marks (`<!-- act:... -->`) unchanged. Show the diff, archive the
    todo (`entries.py archive`) and commit the config.md change as its own commit right after the update's commit, its
    message naming the update. A gap that is only a missing mark gets only the mark under the existing heading.
-9. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
+10. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
 
 ## `.act/` pulled in some other way
 
