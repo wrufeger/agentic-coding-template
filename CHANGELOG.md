@@ -63,6 +63,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-audit-docs`: the explorer gives a verdict per statement of the docs (holds / does not hold / not found, with `path:line`); a data-as-of date moves only for a file whose statements were all verified, in the workflow script and the skill text.
 - `worker-run-watch`: a finding marked `author uncertain` still notes the worker and orchestrator but no longer gets its own incident-log row; one count row `uncertain findings` per day shows the number. Certain findings are unchanged.
 - `topics/checks.md`: the `R-cost-delegate` section is about a fifth shorter (repetitions merged, details the check scripts' headers state replaced by pointers) and shows an example of a narrow `Tests:` line; no rule or check changes.
+- `CR-nuxt5-*`: drop the keep-alive `Connection: close` stopgap and the dev badge nonce workaround (dev draining stays); delete files after their last use, never empty them; run `nuxt prepare` by hand; new: start check, `staticRoutes`, fonts.
+- `CR-nuxt-tests`: `nuxt typecheck` still reads `.nuxt/` with an own `buildDir`; the local way is `vue-tsc -b` over a solution tsconfig. `CR-nuxt-basics`: `vue-tsc` 3.4.1 breaks with TypeScript 7, keep `typescript` below 7.
 - `R-code-checks-intact`: a test that ran red after a behaviour change the human decided is adapted without asking, as strict as before; reason and change go into the journal, the `reviewer` checks both; loosening stays forbidden.
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
