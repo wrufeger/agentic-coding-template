@@ -187,11 +187,13 @@
 #                                                     # docs-order kinds), named by the report instead of
 #                                                     # those findings,
 #                                                     # and one question per new tier proposal (16),
-#                                                     # not part of the report, and one question per
-#                                                     # check that refused workers at least 3 times in
-#                                                     # 7 days (usage.py counts every refusal silently;
-#                                                     # the proposal tells the worker beforehand what the
-#                                                     # check does not allow, it never loosens the check)
+#                                                     # not part of the report; no question about a check
+#                                                     # that refused workers (usage.py counts every refusal
+#                                                     # silently): an open, unanswered one of an earlier
+#                                                     # version (slug worker-refusals-<check>) is closed
+#                                                     # with a note and archived, and where the counts do
+#                                                     # not go out with the feedback the human report
+#                                                     # names them in one line
 #                                                     # and one question each for a role given the same
 #                                                     # rework reason (edge-case, assignment, decision) at
 #                                                     # least 3 times in 7 days (slug rework-reasons,
@@ -215,9 +217,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import posixpath
@@ -226,7 +230,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -3193,55 +3197,14 @@ def remember_tier_proposals(root: Path, filed: dict[str, int]) -> bool:
 
 
 # --- Worker refusals ------------------------------------------------------------------------------
-# The dispatcher counts every refusal of a check silently (usage.py record_refusal). When the same check refused
-# workers at least _REFUSAL_THRESHOLD times within _REFUSAL_WINDOW_DAYS days, --inbox files one question. The
-# proposal in it never loosens the check: it is one sentence for the worker's role file or the assignment header
-# that tells the worker beforehand what the check does not allow (the sentences are listed in
-# .act/rules/topics/checks.md, "Refusals counted"). Not filed again while a question about the check is open, nor
-# within _REFUSAL_WINDOW_DAYS days of the last one; a count is only identifiers, no command, no path.
+# The dispatcher counts every refusal of a check silently (usage.py record_refusal). --inbox files no question about
+# them any more: it closes a still-open, unanswered question of the earlier kind (slug worker-refusals-<check>) with
+# a note, and the human report names the counts in one line when they do not go out with the feedback. A count is only
+# identifiers (check, role), no command, no path. _REFUSAL_WINDOW_DAYS and _REFUSAL_THRESHOLD also serve the two
+# kinds of question below.
 _REFUSAL_WINDOW_DAYS = 7
 _REFUSAL_THRESHOLD = 3
-_REFUSAL_MEMORY_FILE = Path(".act-local") / "refusal-proposals.json"
-_WORKER_LINE_RE = re.compile(r"^- `([a-z_]+)`(?: \(`([a-z-]+)`\))?: (.+)$")
-
-
-def _worker_lines(root: Path) -> dict[str, str]:
-    """check module name -> the one sentence a worker is told beforehand, from topics/checks.md; a sentence for one
-    refusal class of a check is keyed `<check>:<class>`."""
-    try:
-        text = (root / ".act" / "rules" / "topics" / "checks.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return {}
-    start = text.find("The sentences are these")
-    lines: dict[str, str] = {}
-    for line in (text[start:].splitlines()[1:] if start >= 0 else []):
-        match = _WORKER_LINE_RE.match(line)
-        if match:
-            lines[match.group(1) + (f":{match.group(2)}" if match.group(2) else "")] = match.group(3).strip()
-        elif line.strip() and not line.startswith("- "):
-            break
-    return lines
-
-
-def _refusal_memory(root: Path) -> dict[str, str]:
-    """check -> date (YYYY-MM-DD) its question was last filed; empty when there is none or it cannot be read."""
-    try:
-        data = json.loads((root / _REFUSAL_MEMORY_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {str(key): value for key, value in data.items() if isinstance(value, str)} if isinstance(data, dict) else {}
-
-
-def _refusal_question_open(root: Path, check: str) -> bool:
-    inbox = root / actlib.INBOX_DIR
-    slug = entries._slugify(f"worker-refusals-{check}")
-    for path in inbox.glob(f"*-{slug}.md") if inbox.is_dir() else []:
-        try:
-            if re.search(r"^status:\s*open\b", path.read_text(encoding="utf-8"), re.MULTILINE):
-                return True
-        except (OSError, UnicodeDecodeError):
-            continue
-    return False
+_REFUSAL_REPORT_DAYS = 30  # what usage.json keeps of the counts
 
 
 def _normalise_sentence(text: str) -> str:
@@ -3276,328 +3239,98 @@ def _file_changed_on(root: Path, path: Path) -> Optional[date]:
     return mtime_day
 
 
-def _shown_path(root: Path, path: Path) -> str:
-    """`path` as the question names it: relative to the project, else relative to the home folder (`~/...`)."""
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except (OSError, ValueError):
+_REFUSAL_NOTE_EN = ("The template no longer asks about refusing checks. The refusal counts now go out with the "
+                    "feedback or, where the feedback setting does not send them, stand in one line of the act-doctor "
+                    "report. This question is closed without an answer.")
+_REFUSAL_NOTE_DE = ("Die Vorlage fragt nicht mehr nach sperrenden Prüfungen. Die Zahlen der Sperren gehen jetzt mit "
+                    "der Rückmeldung mit oder stehen, wo die Einstellung der Rückmeldung sie nicht sendet, in einer "
+                    "Zeile im Bericht von act-doctor. Diese Frage wird ohne Antwort geschlossen.")
+
+
+def _refusal_question_closable(text: str) -> bool:
+    """True for an open question with an answer label and nothing under it (neither on the label's line nor below)."""
+    header = actlib.header_block(text)
+    status = _STATUS_FIELD_RE.search(header)
+    if not re.search(r"(?im)^kind:\s*question\s*$", header) or not status or status.group(1).lower() != "open":
+        return False
+    parts = _split_at_label(_body_lines(text))
+    return parts is not None and not parts[1]
+
+
+def close_refusal_questions(root: Path) -> list[tuple[str, str]]:
+    """Close every open, unanswered inbox question `*-worker-refusals-*` of the earlier kind: a note under its answer
+    label (in the docs language), `status: done`, archived (entries.cmd_archive). One with text under the label or
+    another status is left byte for byte. Returns (inbox path, archive path), relative to the project. Best effort:
+    one that cannot be archived is put back as it was."""
+    inbox = root / actlib.INBOX_DIR
+    note = actlib.localized(actlib.docs_language(root), _REFUSAL_NOTE_EN, _REFUSAL_NOTE_DE)
+    closed: list[tuple[str, str]] = []
+    for path in sorted(inbox.glob("*-worker-refusals-*.md")) if inbox.is_dir() else []:
         try:
-            return "~/" + path.resolve().relative_to(Path.home().resolve()).as_posix()
-        except (OSError, ValueError):
-            return path.as_posix()
-
-
-def _carrying_files(root: Path, sentence: str, roles: list[str]) -> dict[str, list[Path]]:
-    """role -> the files that carry `sentence` for it (normalised containment): the role's own bridge
-    `.claude/agents/<role>.md` (and the base role's, for a `<role>-high`), the own rules `docs/ai/local/rules.md` and
-    `docs/project/coding_rules.md`, and every rule file the workers load (rules.claude_md_files). A role no file
-    carries it for is left out."""
-    needle = _normalise_sentence(sentence)
-
-    def carries(path: Path) -> bool:
-        try:
-            return needle in _normalise_sentence(path.read_text(encoding="utf-8"))
+            raw = path.read_bytes()
+            text = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
-            return False
-
-    shared: list[Path] = [root / rules.AREAS["core"].project_file, root / rules.AREAS["coding"].project_file]
-    try:
-        shared += [path for _label, path in rules.claude_md_files(root, Path.home(), True)]
-    except Exception:  # noqa: BLE001 -- an unreadable import chain: the own rules files alone
-        pass
-    seen: set[Path] = set()
-    shared_carriers: list[Path] = []
-    for path in shared:
-        try:
-            key = path.resolve()
-        except OSError:
             continue
-        if key not in seen and path.is_file():
-            seen.add(key)
-            if carries(path):
-                shared_carriers.append(path)
-    found: dict[str, list[Path]] = {}
-    for role in roles:
-        base = role[:-len("-high")] if role.endswith("-high") else role
-        bridges = [root / ".claude" / "agents" / f"{name}.md" for name in dict.fromkeys((role, base))]
-        own = [path for path in bridges if path.is_file() and carries(path)]
-        files = list(dict.fromkeys(shared_carriers + own))
-        if files:
-            found[role] = files
-    return found
+        if not _refusal_question_closable(text):
+            continue
+        newline = "\r\n" if b"\r\n" in raw else "\n"
+        try:
+            path.write_bytes((text.rstrip() + newline * 2 + note + newline).encode("utf-8"))
+        except OSError as exc:
+            print(f"doctor.py: refusal question {path.name} not closed: {exc}", file=sys.stderr)
+            continue
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = entries.cmd_archive(root, str(path))
+        archived = root / entries.ARCHIVE_DIR / path.name
+        if status != 0 or path.exists():
+            if archived.exists():
+                # The archive copy is written: restoring the original would leave the question twice.
+                print(f"doctor.py: refusal question {path.name}: archiving failed after the copy was written, "
+                      f"left in the archive state ({_rel(archived, root)})", file=sys.stderr)
+            else:
+                try:
+                    path.write_bytes(raw)
+                except OSError:
+                    pass
+                print(f"doctor.py: refusal question {path.name} not closed (archiving failed)", file=sys.stderr)
+            continue
+        closed.append((_rel(path, root), _rel(root / entries.ARCHIVE_DIR / path.name, root)))
+    return closed
 
 
-def _refusals_by_day(root: Path, check: str) -> dict[str, dict[str, int]]:
-    """day (YYYY-MM-DD) -> {role: refusals} of `check` within the window, from the store with the pending events
-    folded in; empty without usage.py or counts."""
+def _refusal_counts_sent(root: Path) -> bool:
+    """True when feedback.py sends `usage` (with the refusal counts): the same gate as its _build_payload -- a mode
+    that sends at all (not `off`, not `local`) and `c` in `feedback-scope`. Not told: False, so the line is shown."""
     try:
-        import usage
-        store = usage.consolidate(root)
-    except Exception:  # noqa: BLE001 -- no counts, no question
-        return {}
-    first = (date.today() - timedelta(days=_REFUSAL_WINDOW_DAYS - 1)).isoformat()
-    entry = (store.get("checks") or {}).get(check)
-    days = (entry.get("refusals") if isinstance(entry, dict) else None) or {}
-    return {day: roles for day, roles in days.items()
-            if isinstance(day, str) and day >= first and isinstance(roles, dict)}
-
-
-@dataclass
-class RefusalProposal:
-    check: str
-    workers: dict[str, int]  # role -> refusals counted for the question
-    sentence: str            # the sentence the question proposes
-    carried: dict[str, list[Path]] = field(default_factory=dict)  # role -> files that carry the sentence already
-    read_only_sentence: str = ""  # the `read-only-scope` sentence option a) adds, with the roles it is for
-    read_only_roles: list[str] = field(default_factory=list)
-
-
-def _refusal_sentence(check: str, classes: dict[str, int], lines: dict[str, str]) -> str:
-    """The sentence a question about `check` proposes: that of the most frequent refusal class, else the check's
-    own, else a generic one."""
-    top_class = sorted(classes.items(), key=lambda item: (-item[1], item[0]))[0][0] if classes else ""
-    return (lines.get(f"{check}:{top_class}") or lines.get(check)
-            or f"Before a call that `{check}` may refuse, read what it allows in `.act/rules/topics/checks.md`; "
-               "a refusal is not retried another way.")
-
-
-def _bridge_is_read_only(root: Path, name: str) -> bool:
-    """True when the bridge `.claude/agents/<name>.md` has a `tools:` line that names tools but neither `Write` nor
-    `Edit` (nor `*`, all tools); a missing or unreadable bridge, or one without such a line, is not read-only."""
-    try:
-        text = (root / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        import feedback
+        config = actlib.read_config(root)
+        return feedback._mode(config) not in ("off", "local") and "c" in feedback._scope(config)
+    except Exception:  # noqa: BLE001 -- not told, the counts count as not sent
         return False
-    parsed = frontmatter.parse_frontmatter(text)
-    tools = parsed.fields.get("tools") if parsed.ok else None
-    if tools is None:
-        return False
-    names = {word.strip().strip("'\"") for word in tools.strip().strip("[]").replace(",", " ").split()}
-    return bool(names) and not names & {"Write", "Edit", "*"}
 
 
-def _read_only_roles(root: Path, roles: list[str], sentence: str) -> list[str]:
-    """The roles among `roles` whose bridge (for a `<role>-high` also the base role's) is read-only and that carry
-    `sentence` in no file they read."""
-    carried = _carrying_files(root, sentence, roles)
-    found: list[str] = []
-    for role in roles:
-        base = role[:-len("-high")] if role.endswith("-high") else role
-        if role not in carried and all(_bridge_is_read_only(root, name) for name in dict.fromkeys((role, base))):
-            found.append(role)
-    return found
-
-
-def _new_refusal_proposals(root: Path) -> list[RefusalProposal]:
-    """One proposal for each check that refused workers at least _REFUSAL_THRESHOLD times in the window and has no
-    open question and none filed within the window. The main session's refusals are not counted: they are the
-    human's own work. When the sentence the question would propose is carried already (_carrying_files), only the
-    blocks after the carrying file's last change count -- from the day after it -- and the proposal stays only if
-    they reach the threshold."""
+def refusal_report_line(root: Path) -> str:
+    """`Check refusals (30 days): write_scope 4 (builder 3, main 1), cd_git 1 (explorer 1)` -- every counted role,
+    checks and roles by count descending, then name. Empty when the counts go out with the feedback or there is no
+    refusal."""
+    if _refusal_counts_sent(root):
+        return ""
     try:
         import usage
-        counts = usage.refusal_counts(root, _REFUSAL_WINDOW_DAYS)
-        class_counts = usage.refusal_classes(root, _REFUSAL_WINDOW_DAYS)
-    except Exception:  # noqa: BLE001 -- no counts, no question
-        return []
-    memory = _refusal_memory(root)
-    first_again = date.today().toordinal() - _REFUSAL_WINDOW_DAYS
-    lines = _worker_lines(root)
-    found: list[RefusalProposal] = []
-    for check in sorted(counts):
-        workers = {role: number for role, number in counts[check].items() if role != "main"}
-        if sum(workers.values()) < _REFUSAL_THRESHOLD or _refusal_question_open(root, check):
-            continue
-        try:
-            if date.fromisoformat(memory.get(check, "")).toordinal() > first_again:
-                continue
-        except ValueError:
-            pass
-        sentence = _refusal_sentence(check, class_counts.get(check) or {}, lines)
-        carried = _carrying_files(root, sentence, sorted(workers))
-        if carried:
-            by_day = _refusals_by_day(root, check)
-            counted: dict[str, int] = {}
-            for role in workers:
-                since: Optional[date] = None
-                if role in carried:
-                    changed = [day for day in (_file_changed_on(root, path) for path in carried[role]) if day]
-                    since = min(changed) if changed else None
-                total = sum(roles.get(role, 0) for day, roles in by_day.items()
-                            if isinstance(roles.get(role, 0), int) and (since is None or day > since.isoformat()))
-                if total:
-                    counted[role] = total
-            workers = counted
-            if sum(workers.values()) < _REFUSAL_THRESHOLD:
-                continue
-            carried = {role: files for role, files in carried.items() if role in workers}
-        extra = lines.get(f"{check}:read-only-scope", "")
-        extra_roles: list[str] = []
-        if (extra and (class_counts.get(check) or {}).get("read-only-scope", 0) >= 1
-                and _normalise_sentence(extra) != _normalise_sentence(sentence)):
-            extra_roles = _read_only_roles(root, sorted(workers), extra)
-        found.append(RefusalProposal(check, workers, sentence, carried, extra if extra_roles else "", extra_roles))
-    return found
-
-
-def refusal_question_text(check: str, workers: dict[str, int], line: str, language: str,
-                          classes: dict[str, int] | None = None, feedback_local: bool = False,
-                          carried: dict[str, list[str]] | None = None, read_only_sentence: str = "",
-                          read_only_roles: list[str] | None = None) -> tuple[str, str]:
-    """(title, body) of the question for a check that refused workers often. The first option, the
-    recommended one, adopts `line`; no option changes the check. `carried` (role -> the files that carry `line`
-    already, from _carrying_files) gives another form when the top role is in it: the recommended option is a report
-    to the template instead (a backlog entry here with `feedback: local`), adopting the line becomes the second, and
-    the text names those files; `workers` then holds only the blocks counted after their last change.
-    `read_only_sentence` with `read_only_roles` adds a second sentence, for the read-only roles, to option a)."""
-    def loc(en: str, de: str) -> str:
-        return actlib.localized(language, en, de)
-
-    total = sum(workers.values())
-    split = ", ".join(f"`{role}` {number}" for role, number in sorted(workers.items(), key=lambda item: (-item[1], item[0])))
-    top = sorted(workers.items(), key=lambda item: (-item[1], item[0]))[0][0]
-    class_split = ", ".join(f"`{word}` {number}" for word, number in
-                            sorted((classes or {}).items(), key=lambda item: (-item[1], item[0])))
-    carried = carried or {}
-    extra_en = extra_de = ""
-    if read_only_sentence and read_only_roles:
-        role_text = ", ".join(f"`{role}`" for role in read_only_roles)
-        extra_en = (f"For the read-only role(s) {role_text}, which have no write tool, add this sentence to their own bridges as well: "
-                    f"\"{read_only_sentence}\" ")
-        extra_de = (f"Für die lesende(n) Rolle(n) {role_text}, die kein Schreibwerkzeug haben, auch diesen Satz "
-                    f"in deren eigene Bridges aufnehmen: \"{read_only_sentence}\" ")
-    carrying = list(dict.fromkeys(name for role in workers for name in carried.get(role, [])))
-    carried_role = top in carried
-    carrying_text = ", ".join(f"`{name}`" for name in carrying)
-    if carried_role:
-        title = loc(f"`{check}` refused workers {total} times in {_REFUSAL_WINDOW_DAYS} days although the sentence "
-                    "is already carried: report it?",
-                    f"`{check}` hat Worker in {_REFUSAL_WINDOW_DAYS} Tagen {total}-mal gesperrt, obwohl der Satz "
-                    "schon dasteht: melden?")
-    else:
-        title = loc(f"`{check}` refused workers {total} times in {_REFUSAL_WINDOW_DAYS} days: tell them beforehand?",
-                    f"`{check}` hat Worker in {_REFUSAL_WINDOW_DAYS} Tagen {total}-mal gesperrt: ihnen vorher sagen, was nicht geht?")
-    proposal_en = (f"The sentence is carried already ({carrying_text}); only the blocks since the day after the last "
-                   "change of those files are counted, so the proposal is a report to the template."
-                   if carried_role else
-                   "The proposal is to tell the worker beforehand what the check does not allow, so it does not run "
-                   "into it.")
-    proposal_de = (f"Der Satz steht schon da ({carrying_text}); gezählt werden nur die Sperren ab dem Tag nach der "
-                   "letzten Änderung dieser Dateien, vorgeschlagen ist also eine Meldung an die Vorlage."
-                   if carried_role else
-                   "Vorgeschlagen ist, dem Worker vorher zu sagen, was die Prüfung nicht erlaubt, damit er gar nicht "
-                   "erst in die Sperre läuft.")
-    hint = loc(f"The check `{check}` refused workers {total} times in the last {_REFUSAL_WINDOW_DAYS} days ({split}); only "
-               "the counts are kept, no command and no path" + (f", and the classes of the refusals ({class_split})" if class_split else "") + ". A refusal shows that the check works, so the check stays as "
-               "it is. " + proposal_en,
-               f"Die Prüfung `{check}` hat in den letzten {_REFUSAL_WINDOW_DAYS} Tagen Worker {total}-mal gesperrt "
-               f"({split}); gezählt wird nur, nie ein Befehl oder Pfad" + (f", dazu die Art der Sperren ({class_split})" if class_split else "") + ". Eine Sperre zeigt, dass die Prüfung greift, "
-               "sie bleibt also, wie sie ist. " + proposal_de)
-    if top == "worker":  # no role name is known, so there is no role file to name
-        where_en = "into the text of the assignment header (the brief)"
-        where_de = "in den Text des Auftragskopfs (die Beauftragung) aufnehmen"
-    else:
-        base = top[:-len("-high")] if top.endswith("-high") else top
-        where_en = (f"into the body of the role's bridge `.claude/agents/{base}.md` (and `{base}-high.md` where the role "
-                    "has a high variant; no update replaces the body) or into the text of the assignment header")
-        where_de = (f"in den Text der Rollen-Bridge `.claude/agents/{base}.md` (und `{base}-high.md`, wo die Rolle eine "
-                    "High-Variante hat; kein Update ersetzt den Text) oder in den Text des Auftragskopfs aufnehmen")
-    if carried_role:
-        if feedback_local:
-            report_en = ("a backlog entry in this project (`feedback: local`, `.act/rules/topics/feedback.md`) "
-                         "with the counts above")
-            report_de = ("ein Backlog-Eintrag in diesem Projekt (`feedback: local`, `.act/rules/topics/feedback.md`) "
-                         "mit den obigen Zahlen")
-        else:
-            report_en = "a report to the template with the counts above (`act-feedback`)"
-            report_de = "eine Meldung an die Vorlage mit den obigen Zahlen (`act-feedback`)"
-        covered = [
-            hint, "",
-            "- **a)** " + loc(f"(Recommended) Report: file {report_en}. {carrying_text} already carries this "
-                              f"sentence, so a local line would only repeat it; the workers ({split}) still ran "
-                              "into the check, which is worth knowing upstream. " + extra_en
-                              + "Effort: one report, a few minutes.",
-                              f"(Empfehlung) Melden: {report_de} anlegen. {carrying_text} trägt diesen Satz schon, "
-                              f"eine lokale Zeile würde ihn nur wiederholen; die Worker ({split}) sind trotzdem in "
-                              "die Prüfung gelaufen, das ist für die Vorlage wissenswert. " + extra_de
-                              + "Aufwand: eine Meldung, ein paar Minuten."),
-            "",
-            "- **b)** " + loc(f"Adopt anyway: put this sentence {where_en}: \"{line}\" Effort: one line, a few minutes.",
-                              f"Trotzdem übernehmen: diesen Satz {where_de}: \"{line}\" Aufwand: eine Zeile, ein paar "
-                              "Minuten."),
-            "",
-            "- **c)** " + loc("Reword: say in the answer how the sentence should read or where it belongs. Effort: one "
-                              "sentence from you.",
-                              "Anders formulieren: in der Antwort sagen, wie der Satz lauten soll oder wo er hingehört. "
-                              "Aufwand: ein Satz von dir."),
-            "",
-            "- **d)** " + loc(f"Do nothing. The check stays unchanged; a new question about `{check}` comes at the earliest "
-                              f"{_REFUSAL_WINDOW_DAYS} days after this one, if it keeps refusing workers. Effort: none.",
-                              f"Nichts tun. Die Prüfung bleibt unverändert; eine neue Frage zu `{check}` kommt frühestens "
-                              f"{_REFUSAL_WINDOW_DAYS} Tage nach dieser, wenn sie weiter Worker sperrt. Aufwand: keiner."),
-            "",
-        ]
-        return title, "\n".join(covered) + "\n"
-    lines = [
-        hint, "",
-        "- **a)** " + loc(f"(Recommended) Adopt: put this sentence {where_en}: \"{line}\" "
-                          + extra_en + "Effort: one line, a few minutes.",
-                          f"(Empfehlung) Übernehmen: diesen Satz {where_de}: \"{line}\" "
-                          + extra_de + "Aufwand: eine Zeile, ein paar Minuten."),
-        "",
-        "- **b)** " + loc("Reword: say in the answer how the sentence should read or where it belongs. Effort: one "
-                          "sentence from you.",
-                          "Anders formulieren: in der Antwort sagen, wie der Satz lauten soll oder wo er hingehört. "
-                          "Aufwand: ein Satz von dir."),
-        "",
-        "- **c)** " + loc(f"Do nothing. The check stays unchanged; a new question about `{check}` comes at the earliest "
-                          f"{_REFUSAL_WINDOW_DAYS} days after this one, if it keeps refusing workers. Effort: none.",
-                          f"Nichts tun. Die Prüfung bleibt unverändert; eine neue Frage zu `{check}` kommt frühestens "
-                          f"{_REFUSAL_WINDOW_DAYS} Tage nach dieser, wenn sie weiter Worker sperrt. Aufwand: keiner."),
-        "",
-    ]
-    return title, "\n".join(lines) + "\n"
-
-
-def file_refusal_questions(root: Path) -> list[Path]:
-    """Write one inbox question for every check that refused workers often (see above) and note the day. Best
-    effort: a question that cannot be written is skipped with a warning and returns with the next run."""
-    new = _new_refusal_proposals(root)
-    if not new:
-        return []
-    language = actlib.docs_language(root)
-    feedback_local = (actlib.read_config(root).get("feedback") or "").strip().lower() == "local"
-    try:
-        import usage
-        class_counts = usage.refusal_classes(root, _REFUSAL_WINDOW_DAYS)
-    except Exception:  # noqa: BLE001 -- no classes, the sentence of the check
-        class_counts = {}
-    written: list[Path] = []
-    for proposal in new:
-        check = proposal.check
-        carried = {role: [_shown_path(root, path) for path in files] for role, files in proposal.carried.items()}
-        title, body = refusal_question_text(check, proposal.workers, proposal.sentence, language,
-                                            class_counts.get(check) or {}, feedback_local, carried,
-                                            proposal.read_only_sentence, proposal.read_only_roles)
-        try:
-            path, _ = entries.create_entry(root, "question", title, body=body, answer_block=True,
-                                           slug=f"worker-refusals-{check}")
-        except (OSError, ValueError) as exc:
-            print(f"doctor.py: refusal question for {check!r} not filed: {exc}", file=sys.stderr)
-            continue
-        written.append(path)
-        memory = _refusal_memory(root)
-        memory[check] = date.today().isoformat()
-        try:
-            (root / _REFUSAL_MEMORY_FILE).parent.mkdir(parents=True, exist_ok=True)
-            actlib.write_text_atomic(root / _REFUSAL_MEMORY_FILE, json.dumps(memory, indent=2, sort_keys=True) + "\n")
-        except OSError:
-            print(f"doctor.py: could not write {_REFUSAL_MEMORY_FILE.as_posix()}", file=sys.stderr)
-    return written
+        counts = usage.refusal_counts(root, _REFUSAL_REPORT_DAYS)
+    except Exception:  # noqa: BLE001 -- no counts, no line
+        return ""
+    totals = {check: sum(number for number in roles.values() if number > 0) for check, roles in counts.items()}
+    parts = []
+    for check in sorted((name for name in counts if totals[name] > 0), key=lambda name: (-totals[name], name)):
+        roles = sorted(((role, number) for role, number in counts[check].items() if number > 0),
+                       key=lambda item: (-item[1], item[0]))
+        parts.append(f"{check} {totals[check]} (" + ", ".join(f"{role} {number}" for role, number in roles) + ")")
+    return f"Check refusals ({_REFUSAL_REPORT_DAYS} days): " + ", ".join(parts) if parts else ""
 
 
 # --- Repeated rework reasons and auto-mode blocks ---------------------------------------------------
-# Two more questions of the same kind as the refusal question, both from numbers usage.py keeps (only role names,
+# Two questions from numbers usage.py keeps (only role names,
 # reason words and tool names, never a command, path or content). Rework: a role given the same reason edge-case,
 # assignment or decision (never the reason `worker`, which feeds the tier proposal) at least _REFUSAL_THRESHOLD
 # times in _REFUSAL_WINDOW_DAYS days. Auto mode: at least _REFUSAL_THRESHOLD blocks (the PermissionDenied event) in the
@@ -4978,7 +4711,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     return findings, effective
 
 
-def render_human(findings: list[Finding], effective: list[EffectiveOverride]) -> str:
+def render_human(findings: list[Finding], effective: list[EffectiveOverride], refusal_line: str = "") -> str:
     lines: list[str] = []
     for kind in KIND_ORDER:
         group = [f for f in findings if f.kind == kind]
@@ -4994,6 +4727,8 @@ def render_human(findings: list[Finding], effective: list[EffectiveOverride]) ->
             lines.append(f"[{item.area}] {item.id} — {item.kind} ({item.path}:{item.line})")
         lines.append("")
 
+    if refusal_line:  # counts that do not go out with the feedback (refusal_report_line); never an inbox entry
+        lines.append(refusal_line)
     lines.append(f"{len(findings)} finding(s), {len(effective)} effective override(s).")
     return "\n".join(lines) + "\n"
 
@@ -5009,7 +4744,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--target", metavar="DIR", help="check this project instead of the current checkout")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
-    parser.add_argument("--inbox", action="store_true", help="also write docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md if there are findings (a later run rewrites the newest open one in place), and one inbox question per new tier proposal, per check that refused workers often and per group of findings with a choice")
+    parser.add_argument("--inbox", action="store_true", help="also write docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md if there are findings (a later run rewrites the newest open one in place), and one inbox question per new tier proposal and per group of findings with a choice; closes an unanswered question about refusing checks of an earlier version")
     parser.add_argument("--accept", action="append", default=[], metavar="ID", help="accept the current template text for ID, a rule id or skill:<name> (repeatable)")
     parser.add_argument("--accept-all", action="store_true", help="accept the current template text for every stale override/off")
     return parser
@@ -5064,8 +4799,11 @@ def main(argv: list[str]) -> int:
         # A tier proposal is a decision, so it goes into a question of its own, not into the
         # doctor report; its numbers go into a report of their own that the question names. The
         # doctor report carries the other findings and is skipped when there are none.
-        for question in file_tier_questions(root) + file_refusal_questions(root) + file_count_questions(root):
+        for question in file_tier_questions(root) + file_count_questions(root):
             print(f"doctor.py: wrote {_rel(question, root)}")
+        # No question about refusing checks any more: an old one nobody answered is closed with a note and archived.
+        for old, new in close_refusal_questions(root):
+            print(f"doctor.py: closed {old} (the template no longer asks about refusing checks), archived as {new}")
         # The settings todo holds the config-scaffold gaps: once it is filed they are neither in the report nor
         # in the count and exit code below; if it was not filed they stay findings like any other.
         filed = file_config_scaffold_todo(root)
@@ -5097,7 +4835,7 @@ def main(argv: list[str]) -> int:
         }
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        sys.stdout.write(render_human(findings, effective))
+        sys.stdout.write(render_human(findings, effective, refusal_report_line(root)))
 
     return 1 if findings else 0
 

@@ -3703,8 +3703,14 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
 
     lines = result.stdout.splitlines()
     wrote = [line[len("doctor.py: wrote "):].strip() for line in lines if line.startswith("doctor.py: wrote ")]
+    # `doctor.py: closed <inbox path> (<why>), archived as <archive path>`: the removed inbox file goes to the
+    # commit as a deletion, the archive copy as a new file.
+    closed_pairs = [m.groups() for m in (re.match(r"doctor\.py: closed (\S+) \(.*\), archived as (\S+)\s*$", line)
+                                         for line in lines) if m]
     inbox_paths = [root / rel for rel in wrote]
-    if result.returncode == 0 and not wrote:
+    for old, new in closed_pairs:
+        inbox_paths += [root / old, root / new]
+    if result.returncode == 0 and not wrote and not closed_pairs:
         return f"{bridge_summary}; doctor.py --inbox ran, no findings", [], bridge_touched
 
     all_reports = [rel for rel in wrote if Path(rel).name.startswith("report-")]
@@ -3715,12 +3721,12 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     todos = [rel for rel in others if _is_todo_file(root / rel)]
     questions = [rel for rel in others if rel not in todos]
     # doctor.py's closing count includes the tier proposals (one numbers report and one question each),
-    # which went into questions, not the report. Its other questions (refusals, choices) are not
+    # which went into questions, not the report. Its other questions (choices) are not
     # findings of that count: a choice question stands for findings the count holds anyway.
     count_match = re.match(r"(\d+) finding", lines[-1].strip()) if lines else None
     count = str(max(int(count_match.group(1)) - len(numbers), 0)) if count_match else "some"
     parts = []
-    if reports or not (questions or todos):
+    if reports or not (questions or todos or closed_pairs):
         parts.append(f"{count} finding(s) -> {', '.join(reports) if reports else 'docs/ai/inbox/'}")
     if questions:
         parts.append(f"{len(questions)} question(s) -> {', '.join(questions)}")
@@ -3728,6 +3734,9 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
         parts.append(f"{len(todos)} todo(s) -> {', '.join(todos)}")
     if numbers:
         parts.append(f"{len(numbers)} numbers report(s) for the question(s) -> {', '.join(numbers)}")
+    if closed_pairs:
+        parts.append(f"closed {len(closed_pairs)} refusal question{'s' if len(closed_pairs) != 1 else ''} "
+                     f"of an earlier version -> {', '.join(new for _, new in closed_pairs)}")
     return f"{bridge_summary}; " + "; ".join(parts), inbox_paths, bridge_touched
 
 

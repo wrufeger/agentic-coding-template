@@ -1052,8 +1052,8 @@ def _refusal_class_seen() -> str:
 
 def _count_refusal(module_name: str, payload: dict) -> None:
     """Count one refusal of a check, silently, per check, role and day in usage.json (identifiers only: the
-    check's module name and the worker's role name or `main`; no command, no path). A refusal is no incident, but a check that
-    keeps refusing workers is what `doctor.py --inbox` asks about. Never raises and never changes the verdict."""
+    check's module name and the worker's role name or `main`; no command, no path). A refusal is no incident; the counts go
+    out with the feedback or into one line of the act-doctor report. Never raises and never changes the verdict."""
     try:
         import incidents
         if incidents.is_off():

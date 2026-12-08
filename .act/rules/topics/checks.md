@@ -49,20 +49,15 @@ after a delivery, the same events come again.
 per day and role, `main` for the main session; the check's module name and the role name only, never a command or a
 path; days older than 30 are dropped). Next to it a class per refusal is counted (`checks.<check>.classes`, per day): a
 word of a fixed set the check names itself (`protected-path`, `outside-scope`, `inline-code`, `read-only-scope`,
-`scope-unbound`, `system-temp`; a check that names none is counted without one), never text of the call. Counting never changes a check's verdict, also when it fails. `doctor.py --inbox`
-files one question when the same check refused workers at least 3 times within 7 days, not again while one is open and
-not within 7 days of the last one. Its proposal never loosens the check: it proposes one sentence for the body of the
-role's bridge (`.claude/agents/<role>.md`, which an update never replaces; a `<role>-high.md` the role's row no longer
-calls for is removed with a backup; a file `docs/ai/local/agents/<role>.md` with a template role's name is not read,
-it is the place of an own role) or the assignment header that tells the worker beforehand what the check does not allow, with the options adopt,
-reword, do nothing. The sentence follows the most frequent class of the window where one is listed below as
-`<check> (<class>)`, else it is the check's own; a check without one gets a generic sentence. When a file the worker
-reads already carries that sentence (the role's bridge, `docs/ai/local/rules.md`, `docs/project/coding_rules.md` or a rule file
-the workers load; compared without backticks, emphasis and line breaks), the options become report to the template,
-adopt anyway, reword, do nothing, the question names those files, and only the blocks after the last commit of the
-carrying file (without a commit, its modification date) count, from the day after it. When the proposal is not the `read-only-scope` sentence, a class of that kind was counted and a blocked role has no write
-tool (its bridge `tools:` names neither `Write` nor `Edit`) and does not carry it, option a) adds the `read-only-scope` sentence for those roles.
-The sentences are these:
+`scope-unbound`, `system-temp`; a check that names none is counted without one), never text of the call. Counting never changes a check's verdict, also when it fails.
+`doctor.py --inbox` files no question about a refusing check: a question of an earlier version about one (file name
+`Q<n>-worker-refusals-<check>.md`) that is still open and has no text under its answer label gets a note that the
+template no longer asks, is set to `status: done` and archived, in the docs language; one with an answer is left as it is.
+Where the counts do not go out with the feedback (`feedback: off` or `local`, or a `feedback-scope` without `c`, the
+scope that sends `usage`), the `doctor.py` report names them in one line, never as an inbox entry: `Check refusals (30
+days): write_scope 4 (builder 3, main 1), cd_git 1 (explorer 1)`, every counted role including `main`, by count
+descending, then name. With a setting that sends `usage`, the counts go out with the feedback and the line is absent.
+The list of sentences is kept as reference for the update's comparison; the sentences are these:
 
 - `cd_git`: Git in another folder runs only as `git -C <folder written out> <command>`, alone in its call: no `cd` or `pushd` in the same call, not even for another command such as a test run, and never from a script or interpreter with `cwd=` set to that folder.
 - `write_guard`: Never write under `.act/` of this project (the template's own files); a project-specific version goes into `docs/ai/local/<same path>`. In a throwaway copy under `.act-local/tmp/`, show the place in the command: the path written out, or a variable set once to a literal before its first use; `cd` only to a folder written out.
