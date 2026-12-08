@@ -17,6 +17,10 @@ assistant's to process, whatever its status: a `todo` gets its `for:` decided (o
 `note` gets a reply below it and `status: answered`; then the `triage:` line is removed. An answered `note`
 waits for the human.
 
+A todo with `by: assistant` is work a tool filed for the assistant to do itself (such as `config-scaffold`
+or `translate-scaffold`): the board and the session start list it as the assistant's own work, not under "Waiting
+for you", until it is archived.
+
 Which kind a tool writes follows what it asks of the reader, not who wrote it: nothing but reading
 is asked -> `report`; some action is needed (configure, decide, pick up a hint) -> `todo`.
 
@@ -29,6 +33,7 @@ id: Q<n>            # questions (Q<n>) and todos (U<n>) only
 formerly: T<n>        # an id the entry had in an older numbering (adoption, --formerly)
 kind: todo          # question | todo | report | note; omitted = todo
 for: all            # or a workspace identity - who it is addressed to
+by: assistant       # only on a todo a tool filed for the assistant to do itself (e.g. config-scaffold, translate-scaffold)
 status: open        # open -> answered -> done
 triage: open        # only on an entry captured from a chat prefix (todo:/note:); the assistant removes it once it has dealt with the entry
 created: 2026-09-25T18:30

@@ -4437,7 +4437,7 @@ def _file_scaffold_todos(root: Path, changes: list[dict[str, str]], notes: list[
         title, body = _scaffold_todo_text(language, change)
         slug = "scaffold-" + re.sub(r"[^a-z0-9]+", "-", change["project"].removesuffix(".md").lower()).strip("-")
         try:
-            path, _entry_id = entries.create_todo(root, title, body, slug=slug)
+            path, _entry_id = entries.create_todo(root, title, body, slug=slug, by=entries.ASSISTANT_BY)
         except (OSError, ValueError) as error:
             notes.append(f"docs scaffold: no todo for {change['project']} ({error.__class__.__name__}: {error})")
             continue
@@ -4461,6 +4461,32 @@ def _print_tidy_preview(root: Path, notes: list[str]) -> None:
         notes.append(f".act-local tidy preview skipped ({exc.__class__.__name__}: {exc})")
 
 
+_UPDATE_SKILL_TAIL = "skills/act-update/SKILL.md"
+
+
+def _update_skill_copies(copies: object) -> dict[str, str]:
+    """The lock's `copies` entries of the act-update skill (one per tool folder it is copied to): destination -> hash.
+    An entry of another shape (a damaged lock) counts with an empty hash."""
+    found: dict[str, str] = {}
+    if not isinstance(copies, dict):
+        return found
+    for dest, entry in copies.items():
+        if isinstance(dest, str) and dest.endswith(_UPDATE_SKILL_TAIL):
+            found[dest] = str(entry.get("sha256", "")) if isinstance(entry, dict) else ""
+    return found
+
+
+def _skill_changed_notes(old: dict[str, str], new: dict[str, str]) -> list[str]:
+    """One note when a copy of the act-update skill is new or differs from the one the lock recorded before this
+    update: the session read the old text when it started and would carry on with it."""
+    changed = sorted(dest for dest, digest in new.items() if old.get(dest) != digest)
+    if not changed:
+        return []
+    names = ", ".join(f"`{dest}`" for dest in changed)
+    return [f"the act-update skill changed with this update: read {names} again and carry out its steps after "
+            "the run from there; the session still follows the version it loaded before the update"]
+
+
 def _finish_update(
     root: Path, no_commit: bool, source: str, notes: list[str],
     fetched_commit: Optional[str], rescue_active: bool, keep_commit: bool = False,
@@ -4471,6 +4497,8 @@ def _finish_update(
     coding_unsaved = _has_unsaved_changes(root, rules.AREAS["coding"].project_file)
     held_unsaved = _unsaved_owner_files(root)  # rules.md, .gitignore, .gitattributes: same, see the commit below
     old_rules_unsaved = _has_unsaved_changes(root, actlib.LEGACY_RULES_FILE)  # taken before the move below
+    # the lock's record of the act-update skill copies, read before sync_dependent_files rewrites "copies"
+    old_skill_copies = _update_skill_copies(actlib.read_lock().get("copies", {}))
     # A migration that marks itself `EARLY = True` (one that moves a file the steps below read or write) runs
     # before any of them: no step then sees the old place of the file, and none makes a second one beside it.
     first_summary, _first_applied, first_touched = step_migrate(root, False, first=True, held=held_unsaved)
@@ -4569,6 +4597,7 @@ def _finish_update(
 
     _drop_plan(root)
     _print_tidy_preview(root, notes)
+    notes.extend(_skill_changed_notes(old_skill_copies, _update_skill_copies(new_copies)))
 
     if notes:
         print(f"[act] done - {len(notes)} open point(s)")

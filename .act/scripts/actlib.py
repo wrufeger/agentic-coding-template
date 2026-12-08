@@ -1236,21 +1236,28 @@ def config_scaffold_gaps(scaffold_text: str, project_text: str) -> list[ConfigGa
     heading words (the project's headings may be translated): the scaffold's keys minus the
     project's, grouped by the scaffold section with their default values; every key of a section
     missing makes it a whole missing section. A key only the project has never counts. A section
-    without keys counts as present when its mark is in the project text (the chat shortcuts also
-    when a `chat:<x>` key exists); one without keys and without a mark is not compared."""
+    without keys counts as present when its mark is in the project text; one without keys and
+    without a mark is not compared. The chat shortcuts section is compared by its mark alone, never
+    by `chat:` keys (a project may keep none, or only its own); with the mark missing, any `chat:`
+    key counts as present."""
     project_keys = config_from_text(project_text)
     project_marks = set(_CONFIG_MARK_RE.findall(project_text))
     gaps: list[ConfigGap] = []
     for heading, keys, marks in _scaffold_sections(scaffold_text):
-        if keys:
+        if "chat-shortcuts" in marks:
+            # The chat shortcuts are the project's own: only the mark is compared, never a `chat:` key.
+            if "chat-shortcuts" in project_marks:
+                continue
+            if any(key.startswith("chat:") for key in project_keys):
+                continue
+            gaps.append(ConfigGap(heading, [], whole=True, mark_only=True, mark="chat-shortcuts"))
+        elif keys:
             missing = [(key, value) for key, value in keys if key not in project_keys]
             if missing:
                 gaps.append(ConfigGap(heading, missing, whole=len(missing) == len(keys)))
         elif marks:
             mark = marks[0]
             if mark in project_marks:
-                continue
-            if mark == "chat-shortcuts" and any(key.startswith("chat:") for key in project_keys):
                 continue
             gaps.append(ConfigGap(heading, [], whole=True, mark_only=True, mark=mark))
     return gaps
@@ -1787,7 +1794,7 @@ def note_scaffold_for_translation(root: Path, rel_paths: list[str]) -> Optional[
         with entries._EntriesLock(root):  # the same lock entries.py takes for a write
             return entry if _extend_translate_entry(entry, files) else None
     title, body = translate_note_parts(language, files, root)
-    return entries.create_todo(root, title, body, slug="translate-scaffold")[0]
+    return entries.create_todo(root, title, body, slug="translate-scaffold", by=entries.ASSISTANT_BY)[0]
 
 
 # `dependency-check: once` (docs/ai/config.md § Dependencies; the default is `regularly`) means "runs during

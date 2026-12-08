@@ -278,6 +278,7 @@ RESERVED_IDS_OLD_PATH = Path(".act-local/adopt/reserved-ids.json")
 STATE_DIR = Path(".act-local/state")
 
 STATUS_VALUES = ("open", "answered")
+ASSISTANT_BY = board.ASSISTANT_BY  # the header value `by: assistant` of a todo the assistant does itself
 # A task's versioned "started:" header field (entries.py state / start) — board.py and the status
 # line count a task carrying it as running, one without it as new.
 STARTED_RE = re.compile(r"(?im)^started:\s*(\S+)\s*$")
@@ -862,10 +863,11 @@ def create_entry(
     root: Path, kind: str, title: str, entry_id: Optional[str] = None, formerly: Optional[str] = None,
     status: Optional[str] = None, recipient: Optional[str] = None, body: str = "",
     slug: Optional[str] = None, extra_header: Optional[list[tuple[str, str]]] = None,
-    lock_timeout: Optional[float] = None, answer_block: bool = False,
+    lock_timeout: Optional[float] = None, answer_block: bool = False, by: Optional[str] = None,
 ) -> tuple[Path, Optional[str]]:
     """Write one entry file, return (path, id written or None). `extra_header` adds (key, value)
     header lines of an inbox entry directly after `status:` (the quick capture writes `triage: open`).
+    `by` writes `by: <value>` directly after `for:` of an inbox entry (`assistant`: a todo the assistant does itself).
     `lock_timeout` shortens the wait for entries.lock (seconds; default _LOCK_TIMEOUT) for a caller
     with a hard time limit. `answer_block` ends the file with the empty answer label
     (actlib.answer_label(), a new question from `new`); off for an adopted entry, which may carry
@@ -911,6 +913,8 @@ def create_entry(
             # `recipient`.
             header_lines.append(f"kind: {kind}")
             header_lines.append("for: all" if kind == "question" else f"for: {_recipient_value(recipient)}")
+            if by:
+                header_lines.append(f"by: {by}")
             header_lines.append(f"status: {status or 'open'}")
             for extra_key, extra_value in extra_header or []:
                 header_lines.append(f"{extra_key}: {extra_value}")
@@ -943,12 +947,13 @@ def create_entry(
 
 def create_todo(
     root: Path, title: str, body: str = "", slug: Optional[str] = None,
-    recipient: Optional[str] = None, status: Optional[str] = None,
+    recipient: Optional[str] = None, status: Optional[str] = None, by: Optional[str] = None,
 ) -> tuple[Path, Optional[str]]:
     """The one way a tool files a todo (a task for a human) in docs/ai/inbox/ — same id handling as
     `entries.py new todo` (solo: U<n> now; team: a name awaiting `assign`), `body` below the heading.
+    `by="assistant"` marks a todo the assistant does itself (header line `by: assistant`).
     Returns (path, id or None)."""
-    return create_entry(root, "todo", title, status=status, recipient=recipient, body=body, slug=slug)
+    return create_entry(root, "todo", title, status=status, recipient=recipient, body=body, slug=slug, by=by)
 
 
 def _inbox_has_entry_ending(root: Path, suffix: str) -> bool:
@@ -983,7 +988,7 @@ def write_translate_note(root: Path, language: str, plan: bool = False) -> Optio
     title, body = actlib.translate_note_parts(language, files, root)
     if plan:
         return _planned_todo_path(root, "translate-scaffold")
-    return create_todo(root, title, body, slug="translate-scaffold")[0]
+    return create_todo(root, title, body, slug="translate-scaffold", by=ASSISTANT_BY)[0]
 
 
 def write_dependency_check_note(root: Path, dependency_check: str, plan: bool = False) -> Optional[Path]:

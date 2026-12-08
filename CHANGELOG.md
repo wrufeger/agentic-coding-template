@@ -39,6 +39,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Rule `R-work-memory`: the tool's own memory holds only person- and machine-related facts; what holds for every clone becomes an own rule or a learning, and an outdated entry or learning is changed or deleted, never contradicted.
 - `act-doctor` notes `memory-dead-ref` (a memory entry naming a file, script or rule the project lacks) and `memory-size` (over 50 entries) for `~/.claude/projects/<project>/memory`; read only when `outside-root-allow` covers it, never written.
 - `act-update` files one inbox question when an own role file, rule or coding rule repeats, line for line, a refusal sentence the template now carries itself (marked list in `checks.md`); strike all, keep, or strike named lines.
+- The `docs/ai/config.md` scaffold carries two example chat shortcuts, `chat:fbw` and `chat:qap`, in every language; migration `017-chat-shortcut-rows` adds them once where the section has none; the settings-gap check skips `chat:` rows.
+- `update.py` ends with a note when the `act-update` skill changed with the update: read the installed skill again and carry out the steps after the run from it, not from the version loaded before.
+- Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
@@ -61,6 +64,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `worker-run-watch`: a finding marked `author uncertain` still notes the worker and orchestrator but no longer gets its own incident-log row; one count row `uncertain findings` per day shows the number. Certain findings are unchanged.
 - `topics/checks.md`: the `R-cost-delegate` section is about a fifth shorter (repetitions merged, details the check scripts' headers state replaced by pointers) and shows an example of a narrow `Tests:` line; no rule or check changes.
 - `R-code-checks-intact`: a test that ran red after a behaviour change the human decided is adapted without asking, as strict as before; reason and change go into the journal, the `reviewer` checks both; loosening stays forbidden.
+- `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
 - The incident log no longer opens a day's report from `uncertain findings` rows alone; they are entered only when a certain finding opens the report or a report of the day is already open.

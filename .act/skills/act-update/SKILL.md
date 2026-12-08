@@ -29,6 +29,8 @@ already past the newest release keeps its state.
    was installed meanwhile: the real run applies that commit and says so when the source moved on since. A plan is
    applied only in the act-update run that made it; a new act-update always starts again with a fresh `--plan` for
    the newest state. A plan that no longer fits stops the real run before any fetch: run `--plan` again.
+   If the run ends with the note that the act-update skill changed, read the installed file it names again and carry
+   out steps 5 onward from that text, not from the version loaded before the run.
 4. A project from before the changelog file is offered `CHANGELOG.md` by migration `007-changelog-file` (the plan
    lists it). Tell the human before step 3 that the row `changelog` = `off` under § Formats in `docs/ai/config.md`
    declines it; `config.py` cannot set a missing row, `.act/skeleton/config.md` shows its shape.

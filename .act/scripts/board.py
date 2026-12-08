@@ -22,6 +22,9 @@
 #          entry addressed to this identity or to "all", so reading one file is enough — replying
 #          still happens in the entry file itself.
 #
+#          An open entry with the header line `by: assistant` (a todo a tool filed for the assistant to do
+#          itself) is listed in its own block below "Answered" and counts as waiting nowhere.
+#
 #          `--chat-language` instead remembers the chat language recognized for this person on
 #          this machine while `language-chat` is `auto` (R-human-language) — per checkout in
 #          .act-local/identity.json, never versioned; the session start names it again.
@@ -94,6 +97,10 @@ ID_RE = re.compile(r"(?im)^id:\s*(\S+)\s*$")
 # A header line "triage: open" marks an entry captured from a chat prefix (todo:/note:) that the
 # assistant has not yet looked at; it removes the line once it has dealt with the entry.
 TRIAGE_RE = re.compile(r"(?im)^triage:\s*open\s*$")
+# A header line "by: assistant" marks a todo a tool filed for the assistant to do itself (config-scaffold,
+# translate-scaffold, scaffold-<file>): nothing for the human, so it is listed apart and never counted as waiting.
+ASSISTANT_BY = "assistant"
+BY_RE = re.compile(r"(?im)^by:\s*(\S+)\s*$")
 # A working-state line as entries.py state writes it: "State 2026-10-09 14:30: text", or with the
 # waiting marker "State 2026-10-09 14:30 (wait): text". A line in any other shape still parses as
 # a state line, it just carries no stamp and no marker.
@@ -123,6 +130,8 @@ TASKS_LIMIT = 5
 BACKLOG_LIMIT = 5
 OPEN_LIMIT = 10       # per recipient group ("mine", "all") in the "Waiting for you" list
 ANSWERED_LIMIT = 10
+OWN_WORK_LIMIT = 10   # entries in the "The assistant's own work" list
+OWN_WORK_HEADING = "### The assistant's own work — nothing for you to do"
 
 
 # ---------------------------------------------------------------------------
@@ -574,6 +583,7 @@ def read_inbox_entries(root: Path) -> Optional[list[dict]]:
       - "kind": actlib.inbox_kind(text) — "question"/"todo"/"report"/"note"
       - "label": the entry's "id:" value whenever it has one (e.g. "Q101", "U4"), else the kind word
       - "for": the "for:" header value, lowercased comparisons are the caller's job, or None
+      - "by": the "by:" header value lowercased ("assistant": a todo the assistant does itself), or None
       - "status": "open" (default when the field is missing or unrecognized) or "answered"
       - "created": the "created:" header value, or None if missing (sort fallback: the caller
         uses the filename instead — entries are named so that sorts chronologically too)
@@ -608,6 +618,8 @@ def read_inbox_entries(root: Path) -> Optional[list[dict]]:
         label = id_match.group(1) if id_match else kind
         created_match = CREATED_RE.search(header)
         created = created_match.group(1).strip() if created_match else None
+        by_match = BY_RE.search(header)
+        by = by_match.group(1).strip().lower() if by_match else None
         title = _first_heading(path) or path.stem
 
         rest_lines = actlib.split_header(text)[1].splitlines()
@@ -617,7 +629,7 @@ def read_inbox_entries(root: Path) -> Optional[list[dict]]:
 
         entries.append({
             "path": path, "kind": kind, "label": label, "for": recipient,
-            "status": status, "created": created, "title": title, "body": body,
+            "by": by, "status": status, "created": created, "title": title, "body": body,
             "triage": bool(TRIAGE_RE.search(header)),
             "answer_in_file": kind == "question" and status == "open" and answer_in_file(body),
         })
@@ -632,11 +644,28 @@ def for_assistant(entry: dict) -> bool:
     return entry["status"] == "answered" and entry["kind"] != "note"
 
 
-def split_entries(inbox_entries: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(waiting for the human, for the assistant), each newest first. Everything not for the
-    assistant is waiting for the human: an open entry, or an answered note."""
+def own_work(entry: dict) -> bool:
+    """True when the entry is the assistant's own work, nothing a person waits on: it carries `by: assistant` and is
+    not for the assistant to process in the other sense (`triage: open`, or answered), which wins."""
+    return entry.get("by") == ASSISTANT_BY and not for_assistant(entry)
+
+
+def split_inbox(inbox_entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """(waiting for the human, answered or triage-pending for the assistant, the assistant's own work), each newest
+    first. Everything else is waiting for the human: an open entry, or an answered note."""
     ordered = sorted(inbox_entries, key=_sort_key)
-    return [e for e in ordered if not for_assistant(e)], [e for e in ordered if for_assistant(e)]
+    return (
+        [e for e in ordered if not for_assistant(e) and not own_work(e)],
+        [e for e in ordered if for_assistant(e)],
+        [e for e in ordered if own_work(e)],
+    )
+
+
+def split_entries(inbox_entries: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(waiting for the human, for the assistant), each newest first: split_inbox() without the assistant's own
+    work, which belongs to neither list. Every count of what waits for a person reads this."""
+    waiting, assistant, _own = split_inbox(inbox_entries)
+    return waiting, assistant
 
 
 def _parse_created(value: Optional[str]) -> Optional[datetime]:
@@ -772,9 +801,12 @@ def render_board(
     hidden_mine: int = 0,
     hidden_all: int = 0,
     hidden_answered: int = 0,
+    own_entries: Optional[list[str]] = None,
+    hidden_own: int = 0,
 ) -> str:
-    """`hidden_mine`, `hidden_all` and `hidden_answered` (entries cut from the lists above) each add one
-    `… +N more (docs/ai/inbox/)` line below their list; nothing is added when they are 0.
+    """`hidden_mine`, `hidden_all`, `hidden_answered` and `hidden_own` (entries cut from the lists above) each add one
+    `… +N more (docs/ai/inbox/)` line below their list; nothing is added when they are 0. `own_entries` (the
+    assistant's own work) is its own list below "Answered"; without any, the block is left out.
     `update_line` (a pending template update) goes under "Status" when that section is shown.
     `advisory_lines` (active critical template advisories) go right below the title, whatever sections follow.
     `footer` False leaves the closing "Generated" lines out (the session-start excerpt).
@@ -830,6 +862,12 @@ def render_board(
         else:
             lines.append("- (none)")
         lines.append("")
+        if own_entries:
+            lines.append(OWN_WORK_HEADING)
+            lines.extend(f"- {entry}" for entry in own_entries)
+            if hidden_own:
+                lines.append(f"- {_more_inbox(hidden_own)}")
+            lines.append("")
 
     if task_titles is not None:
         lines.append("## Open tasks")
@@ -924,10 +962,15 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
     answered_extra = 0
     others_line: Optional[str] = None
     answered: list[str] = []
+    own_lines: list[str] = []
+    own_extra = 0
     tasks: list[str] = []
     if inbox_entries is not None:
-        open_entries, answered_all = split_entries(inbox_entries)
+        open_entries, answered_all, own_all = split_inbox(inbox_entries)
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
+        mine_own, all_own, _other_own = _group_by_recipient(own_all, my_identity)
+        own_lines = [_format_entry(e) for e in (mine_own + all_own)[:OWN_WORK_LIMIT]]
+        own_extra = max(len(mine_own) + len(all_own) - OWN_WORK_LIMIT, 0)
         waiting = [_format_entry(e) for e in mine_open[:OPEN_LIMIT] + all_open[:OPEN_LIMIT]]
         waiting_extra = max(len(mine_open) - OPEN_LIMIT, 0) + max(len(all_open) - OPEN_LIMIT, 0)
         if other_open:
@@ -937,7 +980,7 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
     if all_tasks is not None:
         own = [t for t in all_tasks if _is_own_task(t, my_identity)]
         tasks = [_task_line(t) for t in _order_tasks(own)]
-    if not (waiting or answered or tasks or others_line):
+    if not (waiting or answered or own_lines or tasks or others_line):
         return ""
     more = f"… +{{n}} more (full board: {board_file})"
     # Each later section keeps its fixed lines (heading, a `+N more` line, for the waiting section the
@@ -947,6 +990,7 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
         ("tasks", ["## Open tasks"], [cut(x) for x in tasks], 0, None),
         ("answered", ["### Answered — the assistant processes these"], [cut(x) for x in answered],
          answered_extra, None),
+        *([("own", [OWN_WORK_HEADING], [cut(x) for x in own_lines], own_extra, None)] if own_lines else []),
         ("waiting", ["## Waiting for you"], [cut(x) for x in waiting], waiting_extra, others_line),
     ]
     fixed = [len(header[0]) + 1 + more_cost + 1 + (len(tail) + 3 if tail else 0) for _, header, _, _, tail in parts]
@@ -957,7 +1001,10 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
         built[name] = _excerpt_section(header, items, max(limit - used - later, 0), "- " + more, extra, tail)
         used += sum(len(ln) + 1 for ln in built[name]) + 1
     out: list[str] = []
-    for name in ("tasks", "waiting", "answered"):  # shown in this order; budgeted tasks, answered, waiting
+    # shown in this order; budgeted tasks, answered, own work, waiting
+    for name in ("tasks", "waiting", "answered", "own"):
+        if name not in built:
+            continue
         if out:
             out.append("")
         out.extend(built[name])
@@ -1149,10 +1196,14 @@ def main(argv: list[str]) -> int:
         others = None
 
     if inbox_entries is not None:
-        open_entries, answered_all = split_entries(inbox_entries)
+        open_entries, answered_all, own_all = split_inbox(inbox_entries)
 
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
         mine_answered, all_answered, _other_answered = _group_by_recipient(answered_all, my_identity)
+        mine_own, all_own, _other_own = _group_by_recipient(own_all, my_identity)
+        own_shown = mine_own + all_own
+        hidden_own = max(len(own_shown) - OWN_WORK_LIMIT, 0)
+        own_entries = [_format_entry(e) for e in own_shown[:OWN_WORK_LIMIT]]
 
         hidden_mine = max(len(mine_open) - OPEN_LIMIT, 0)
         hidden_all = max(len(all_open) - OPEN_LIMIT, 0)
@@ -1170,7 +1221,8 @@ def main(argv: list[str]) -> int:
         view_entries = sorted(mine_open + all_open + mine_answered + all_answered, key=_sort_key)
     else:
         waiting_mine = waiting_all = answered_entries = None
-        hidden_mine = hidden_all = hidden_answered = 0
+        own_entries = None
+        hidden_mine = hidden_all = hidden_answered = hidden_own = 0
         waiting_mine_total = waiting_all_total = 0
         waiting_other_count = 0
         view_entries = []
@@ -1182,6 +1234,7 @@ def main(argv: list[str]) -> int:
         heading=None, decisions=decisions, others=others, update_line=read_update_line(root),
         advisory_lines=read_advisory_lines(root),
         hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
+        own_entries=own_entries, hidden_own=hidden_own,
     )
 
     board_path = root / board_rel
@@ -1198,6 +1251,7 @@ def main(argv: list[str]) -> int:
             heading=my_identity, decisions=decisions,
             others=others_own_files if others_value == "on" else None,
             hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
+            own_entries=own_entries, hidden_own=hidden_own,
         )
         actlib.write_text_lf(root / "docs" / "ai" / versioned_name, versioned_content)
 

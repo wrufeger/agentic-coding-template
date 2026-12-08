@@ -4,10 +4,11 @@ summary: inbox order, questions, chat answers and language, human text, external
 
 ## `R-human-inbox-first` — Answered inbox entries first
 
-summary: clearing answered inbox entries before other work
+summary: clearing answered inbox entries before other work, then triage and the assistant's own todos
 
 Process inbox entries the human has already answered before starting anything else. An entry
-marked `triage: open` comes right after them (`R-human-capture`).
+marked `triage: open` comes right after them (`R-human-capture`), then an open todo marked `by: assistant`:
+work a tool filed for the assistant to do itself (such as `config-scaffold` or `translate-scaffold`).
 
 ## `R-human-ask` — Bundle questions; never decide one yourself
 
@@ -51,15 +52,17 @@ human's text never edited, and `status: answered`. Finally the `triage:` line co
 
 ## `R-human-chat` — Answer once, briefly, when the answer is final
 
-summary: no interim reports, short closing summary, terse style, output-depth levels
+summary: no interim reports, a chat question answered first, short closing summary, terse style, output-depth levels
 
 Reply only when the answer is final — not while it still depends on running workers or pending
 findings, and never with one worker's report while others are still running. On a long run a one-line
 status is fine. A turn triggered only by a worker's completion
 notice ends with no text, or at most one line, unless that very notice makes the answer final. After
 starting workers the turn ends with one line saying how many run; that line is no interim report.
-If the human asks something meanwhile, the answer says it rests on the state before the workers'
-results and never passes on a partial result. A `[act] tip:` line of the session start goes, text
+A question the human asks in chat comes before all other work, also mid-task: the running work starts
+no further step, only what the answer needs, and the answer waits neither for running workers nor for
+the end of the task or a commit; it says when it rests on the state before the workers' results, never
+passes on a partial result, and then the work goes on. A `[act] tip:` line of the session start goes, text
 unchanged, as one line into the first answer of the session, at every `output-depth` (also
 `sparse`). Questions follow `R-human-ask`. An inbox entry the human has already answered is booked and archived
 in the same turn that notices the answer (`entries.py archive <id>`), never left open. A question answered in

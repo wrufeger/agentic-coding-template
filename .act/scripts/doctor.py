@@ -3981,7 +3981,7 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
     title = actlib.localized(language, "Add missing settings to docs/ai/config.md",
                              "Fehlende Einstellungen in docs/ai/config.md ergänzen")
     try:
-        path, _ = entries.create_todo(root, title, "\n".join(lines), slug="config-scaffold")
+        path, _ = entries.create_todo(root, title, "\n".join(lines), slug="config-scaffold", by=entries.ASSISTANT_BY)
         actlib.write_text_atomic(root / _CONFIG_SCAFFOLD_MARKER,
                                  json.dumps({"scaffold_sha256": digest}, indent=2) + "\n")
     except (OSError, ValueError) as exc:
