@@ -29,6 +29,7 @@ template text of its rule, checked or not.
   - [x] `R-safe-dev-server`
   - [x] `R-safe-block`
   - [x] `R-safe-foreign-text`
+  - [x] `R-safe-access-refused`
 
 @../../../.act/rules/shared/20-code.md
   - [x] `R-code-language`

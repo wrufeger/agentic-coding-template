@@ -18,5 +18,8 @@ roles are the custom agents under `.github/agents/`:
   where something runs).
 - A known spot, a few tool calls, a small change, an entry under `docs/ai/` and every commit stay
   with the main session (`R-role-main`, `R-code-commit`).
+- In Copilot CLI's autopilot mode, put the whole answer to the human into the completion summary or into a message
+  without a tool call; this wins over a harness note not to repeat text. Reported by one project, not found in
+  Copilot's documentation.
 
 This section is for the main session only: a worker never starts another worker (`R-role-worker`).

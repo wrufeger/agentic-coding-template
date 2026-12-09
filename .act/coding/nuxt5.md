@@ -125,6 +125,13 @@ summary: explicit imports from `nuxt/server`, `event.req` as a web request, type
   `ECONNRESET`. Browsers and keep-alive clients are not affected. Reported by another project: under `nuxt dev` a
   `Connection: close` the app sets does not reach the client (the CLI proxy answers keep-alive). Drops once `nuxt dev`
   delivers the early answer to such a client without the draining.
+- E2E runs against the dev server now and then fail with a 404 "Cannot GET <api route>" or `ECONNRESET` (one project,
+  nightly with Nitro 3 rc and Node 26; unlike the early-rejection hang above): the dev proxy reuses a keep-alive socket
+  exactly when the worker's idle limit closes it, and Vite's middleware mode turns the failed request into a 404.
+  Check the server log first; it is no error of the app. It ends with a time limit on the proxy's agent below the
+  worker's idle limit, or a retry in the proxy; neither is settable in `nuxt.config`, and a package patch changes the
+  lockfile (with a nightly, do it only together with a Nuxt update you want anyway). A longer keep-alive time on the
+  server makes the race rarer, not gone.
 - Test the keep-alive case with a POST over the limit followed by a second request through the same agent: it checks
   that the upstream fix holds. The dev case needs several raw `node:http` clients with `agent: false` in parallel
   against `nuxt dev`, sending a body just above the limit; a probe with keep-alive clients only does not find it.
@@ -225,6 +232,8 @@ summary: the full check chain, the type error list compared rather than counted,
     no copy below 1.2.1.
   - `NUXT_E5002` in the dev log of E2E runs (reported): a page left while the app manifest is still being fetched, only
     with payload extraction on; no app error.
+  - An occasional 404 "Cannot GET" or `ECONNRESET` while E2E runs against the dev server: the dev-proxy race in
+    `CR-nuxt5-server`, not an app error. Store the dev server's output of a red run with the CI results.
 - Read the warnings (`NUXT_B8013`, `NUXT_B9003`, `[unhead]`), check for duplicate copies, run
   `python .act/scripts/security_scan.py --deps`.
 - Count copies of a package with `npm ls <package>` / `pnpm why <package>`; folders under `node_modules/.pnpm` left from

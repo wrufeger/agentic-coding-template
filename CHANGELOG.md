@@ -11,6 +11,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- Rule `R-safe-access-refused`: a refused login or permission the work needs is reported at once with code and message, never retried with other values, hosts or encodings; no property of a secret value in a result, log or chat.
+- Coding set `nuxt5`: sporadic 404 and `ECONNRESET` in E2E from a keep-alive race at the dev proxy's idle limit; check the server log first and keep it as a CI artefact.
+- `AGENTS.md`: under Copilot CLI's autopilot the whole answer goes into the completion summary or a message without a tool call.
 - The status line starts with `RUN`, `WAIT n (agent 1, shell 1)` or `IDLE`, from the session's hooks (background tasks at `Stop`, worker register); no status where the state is unknown; switch `status-activity` (default `on`).
 - Bridge: `StopFailure` and `Interrupt` hook entries (Claude Code only) and `statusLine.refreshInterval: 5`; a `refreshInterval` the project set on the template's status line entry is kept.
 - New check `inline-substitution`: a Bash call whose `python -c`/`node -e` code holds a backtick or `$(` outside single quotes is refused, since the shell runs it first; write the code to a file and pass its path.
@@ -53,6 +56,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `act-commit` step 7 compares the index with this commit's paths before committing, stops on anything staged outside them, and commits with `-- <paths>` (both sides of a rename).
 - `context-hint` is capped at 80 % of the model's context window under Claude Code too, never raised; the status line shows a larger window in brackets (`ctx 125k/250k(1M)`), the session start names a smaller value to set.
 - CI rules: only a fast pre-stage (critical tests, changed specs) aborts at the first failure; dependent Playwright projects run separately; clone depth keeps the comparison state. `CR-nuxt-tests`: seeding in `beforeAll` under `fullyParallel`.
 - The default of `context-hint` is 250000 (was 180000); migration 019 moves a project that still has `180000` and leaves any other value or `off`.

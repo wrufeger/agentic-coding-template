@@ -59,7 +59,13 @@ secures the result.
 7. **Commit by pathspec.** With `board: shared` in `docs/ai/config.md`, first run
    `python .act/scripts/board.py --shared` and add `docs/ai/board-<identity>.md` to the pathspec of
    this same commit (only `--shared` writes that versioned file; a plain run never does).
-   `git add <path …>` — never a catch-all. What gets committed is accepted work, not a time slice; several commits per session are normal. Short message in the format of the
+   `git add <path …>` — never a catch-all. This commit's paths are the task's files plus every path steps 2–3
+   and this step stage. `git mv` and `git rm` stage at once, so the index can hold more than that: before
+   committing, compare `git diff --cached --name-status -M` with this commit's paths; anything staged outside
+   them → stop, show it, ask the human, and never unstage it yourself. Then commit with
+   `git commit … -- <paths>`, naming both the old and the new path of a rename; it takes the working-tree
+   content of those paths, so partly staged hunks go in whole. What gets committed is accepted work, not a
+   time slice; several commits per session are normal. Short message in the format of the
    project (see below), attribution as given for the running session; after a `CONDITIONAL`, the message names
    the id of the inbox entry from step 1. Don't silently sweep up another session's
    uncommitted changes — look at them, then decide.

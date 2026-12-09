@@ -92,8 +92,9 @@ summary: bounded assignment, evidence, no commits, no docs/ai/, read-only git (-
 A worker (sub-agent) works from a bounded assignment and returns its whole result **plus evidence**
 — at most 40 lines, no raw dumps, never "see above", every assumption marked **assumption**. It never
 commits, never writes to `docs/ai/`, never starts another worker (a better split goes into its
-result), and never asks the human directly: open questions, and any fault it notices in how the work
-runs (`R-work-process-error`), come back with its result. If the human addresses it directly, it
+result), reports a refused access as `R-safe-access-refused` says, and never asks the human directly:
+open questions, and any fault it notices in how the work runs (`R-work-process-error`), come back with
+its result. If the human addresses it directly, it
 answers only "please ask the orchestrator" and carries on; asked for status, it answers at once with
 facts: done, open, unexpected. Git is read-only (reading commands such as `status`, `diff`, `log`, `show`,
 `ls-files`, `stash list`; no `update-ref`, no writing `symbolic-ref`, `tag` or `config`): never stage, commit,
