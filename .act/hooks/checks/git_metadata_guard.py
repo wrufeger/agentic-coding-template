@@ -68,6 +68,12 @@
 # Decisions:
 #   - Read stays free: `git config --get`, `--list`, a Read of `.git/config`, `git config --global`
 #     and `--system` (outside the repository), `--file <path outside .git>`.
+#   - A PowerShell read of a protected file by `Select-String`/`sls`, `Get-Content`/`gc`/`type`/`cat`, `head`,
+#     `tail`, `grep`, `rg` or `findstr` stays free where the broad reading of the shared scanner would count
+#     its words as write targets: behind `$var =` and inside a `{ }` block or after `&` (`reads_free`,
+#     powershell_targets._read_call_words). Only a call whose name stands as written and whose arguments are all
+#     plain words counts; a redirection target, any other statement, a command that defines an alias, a function
+#     or another command, and every other program keep the reading as it was.
 #   - A local `git config` write is refused only for a key from the list below (or a key that cannot
 #     be determined); `git config user.name x` stays free. Unsetting a key stays free.
 #   - A `.git` that is a FILE (linked worktree, submodule, `--separate-git-dir`): its `gitdir:` target
@@ -180,6 +186,10 @@ _FOLDER_OPEN_REASON = "a VS Code task that runs on folderOpen (starts code when 
 _LAUNCH_HINT = (
     " Files that start code when the folder is opened bypass every other check; the human writes the "
     "file themselves, or sets `git-metadata-guard` to `warn` in docs/ai/config.md for one run."
+)
+_READ_HINT = (
+    " If the call only reads the repository config, `git config --get <key>` (or `--list`) reads a value "
+    "and is not refused."
 )
 _MAX_READ = 2_000_000
 _UNICODE_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
@@ -1548,7 +1558,7 @@ def _shell_command_reason(
             return reason, shell_command
     shell_parse = parse.for_text(shell_command)
     if powershell:
-        found = parse.write_targets(base_cwd or os.getcwd(), _GIT_WRITES_TEMPLATE_GUARD, broad=True)
+        found = parse.write_targets(base_cwd or os.getcwd(), _GIT_WRITES_TEMPLATE_GUARD, broad=True, reads_free=True)
         if found is None:
             raise ValueError("PowerShell command not evaluable")
         targets = [(raw, base_cwd) for raw in found]
@@ -1690,6 +1700,7 @@ def check_git_metadata_guard(payload: dict) -> int:
         "workers, the Claude settings run code or switch the safeguards off; ask the human to make "
         "the change."
         + (_LAUNCH_HINT if "folder is opened" in reason or "folderOpen" in reason else "")
+        + (_READ_HINT if "repository config" in reason else "")
     )
     if mode == "warn":
         print(message)

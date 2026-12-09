@@ -85,6 +85,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - A role in `docs/ai/local/agents/` named like a template role is now reported as skipped and never read, with where additions go: the body of its bridge `.claude/agents/<role>.md`; the export and init texts say the same.
 - `act-doctor` check `own-rules-size` now counts files that the "Own rules" sections import with `@` (nested too, each once); before, an imported file loaded at every start without counting towards `own-rules-budget`.
 - The session start no longer reports "newer version … (have …)" for a package that rests unused and was never installed; `packages.py remove` of such a package deletes its folder and its zips with their signatures in one run.
+- `outside-root` no longer reads the script of `sed -ne` or `--expression=`, a pattern literal in `python -c`/`node -e` or a pattern word in an unquoted heredoc as a path; `//host/share` literals and file APIs stay checked.
+- `outside-root` judges a word that starts with an environment variable by its value in the shell's own form: Bash `$NAME` (capitals on Windows, never `$_`), PowerShell `$env:NAME`, `%NAME%` in `cmd /c`; a PowerShell `$path` passes.
+- `git-metadata-guard` lets a read of a protected file with `Select-String`, `Get-Content`, `cat`, `grep` and the like pass, also behind `$var =` or in a script block; its refusal names `git config --get`; a write stays refused.
+- `secret-scan` no longer takes the target of a redirection (`git add a 2> b`, `2>/dev/null`) behind `git add` or `git commit` for a pathspec.
 
 ## [2.8.0] - 2026-12-05
 

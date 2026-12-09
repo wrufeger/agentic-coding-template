@@ -72,8 +72,17 @@
 # Known limits:
 #   - a program that touches the path itself stays invisible (`python script.py`, `node app.js`);
 #     only string literals of an interpreter's inline code (`python -c`, ...) are looked at.
-#   - a path built from a variable or a command substitution (`cat "$X/.."`, `$(pwd)/..`) is judged
-#     only up to its literal prefix, so `cat /safe-place/$X/../..` passes when the prefix is allowed;
+#   - a shell word that begins with a variable in the form its shell expands to the environment is judged as the path
+#     it expands to when the environment of this hook has a non-empty value for the variable
+#     (_expand_leading_variable): Bash `$X/a` and `${X}/a` (on Windows only a name in capitals, never `$_`),
+#     PowerShell `$env:X\a` and `${env:X}\a`, `%X%\a` only in the text of `cmd /c`. Not for `$HOME` and the other home
+#     tokens, which are resolved as always, not when the `$` stood in single quotes or was escaped, and not for any
+#     other form (a PowerShell `$x` is a session variable, `%X%` outside `cmd /c` is plain text). A variable without a
+#     value, or one the command sets itself, is not known here, and the word then counts as below. The value is the
+#     hook's own, which can differ from the one the shell has.
+#   - a path built from another variable or a command substitution (`cat "$X/.."`, `$(pwd)/..`, a variable in the
+#     middle of a word) is judged only up to its literal prefix, so `cat /safe-place/$X/../..` passes when the prefix is
+#     allowed;
 #     a brace expansion in a shell word is judged as every word it stands for (`cat /x/{a,b}.txt`), besides
 #     the word's literal prefix; an expansion of 64 words or more and a word with a quoted or escaped brace
 #     stay as they were, a word whose quoting is unknown (not read by the lexer) counts as unquoted. A glob
@@ -120,7 +129,18 @@
 #   - heuristics against false alarms, all best effort: the program word, the text of `echo`/
 #     `printf`, the value of `-m`/`--message`/`--body`/`--title`, URLs, the search pattern of
 #     `grep`/`rg`, the script of `sed`/`awk`/`jq` and the value of `find -name` are not paths. A
-#     path hidden behind one of those words goes unseen. A lone `/` is the root, except as the
+#     path hidden behind one of those words goes unseen. The script of `sed` is the word behind `-e`/`--expression`,
+#     `--expression=<script>` itself, the word behind a bundle of no-value short options that ends in `e` (`-ne`,
+#     `-Ee`; not `-ie`, where `e` is the suffix of `-i`; _sed_script_positions), or else the first word that is no
+#     option; every other word of the call is a file. A string literal that starts with `/` and holds a pattern
+#     character (a backslash, `^ * + ? ( ) [ ] { } |`, a blank, a `$` that no letter, `_` or `{` follows; a `//` start
+#     alone is none, `//nas/share` is a place) is no path in the inline code
+#     of `python -c` or `node -e|-p`, and a word of that shape is none in the body of a heredoc with an unquoted
+#     delimiter that `cat`, `tee`, `git` or `gh` reads (a body line with `$(` or a backtick, a heredoc a shell may read,
+#     and a heredoc followed by a pipe or another command stay as they were): _is_pattern_text,
+#     _without_pattern_words_in_text_heredocs. Not when the command line names a file API (_FILE_API_RE), where a
+#     pattern is a glob or a path of its own; a file API the list does not know (a library reader that takes `//x`
+#     or a glob) makes such a literal look harmless. A lone `/` is the root, except as the
 #     operator of `expr`/`let`, inside `$((...))`/`((...))`, in a PowerShell expression, and as the
 #     value of a delimiter option (`cut -d /`); on Windows a one-segment word such as `/c` or `/s`
 #     is a switch; a statement that starts with a command name never holds a division (`gc $a / $X` reads the
@@ -236,6 +256,13 @@ _URL_DRIVE_PATH_RE = re.compile(r"^/[A-Za-z]:(?:[\\/]|$)")
 _DYNAMIC_RE = re.compile(r"[$`{]|%[A-Za-z_][A-Za-z0-9_]*%")
 # (`//ve` is how Git Bash spells the Windows switch `/ve`, so that it is not turned into a path.)
 _SWITCH_RE = re.compile(r"^/{1,2}[A-Za-z?][A-Za-z0-9:?=,+-]*$")
+# A shell word that begins with an environment variable, in the form its own shell expands: `$NAME` and `${NAME}` in
+# Bash, `$env:NAME` and `${env:NAME}` in PowerShell, `%NAME%` in the text of `cmd /c` (_expand_leading_variable).
+_BASH_VARIABLE_RE = re.compile(r"^(?:\$\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|\$(?P<plain>[A-Za-z_][A-Za-z0-9_]*))")
+_POWERSHELL_VARIABLE_RE = re.compile(
+    r"^\$(?:\{env:(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\}|env:(?P<plain>[A-Za-z_][A-Za-z0-9_]*))", re.IGNORECASE,
+)
+_CMD_VARIABLE_RE = re.compile(r"^%(?P<plain>[A-Za-z_][A-Za-z0-9_]*)%")
 _GLOB_CHARS = "*?["
 _SEGMENT_SPLIT_RE = re.compile(r"[\\/]")
 
@@ -394,6 +421,34 @@ def _dynamic_prefix(text: str) -> str:
     return "" if prefix.strip("/\\") == "" else prefix
 
 
+def _expand_leading_variable(
+    raw: str, live: Optional[str] = None, bash: bool = True, cmd_text: bool = False,
+) -> Optional[str]:
+    """`raw` with the variable it begins with replaced by that variable's value in the environment of this hook
+    (`$X/a` -> `/etc/a`), or None. Only the form the shell of the word expands to an environment variable counts: in
+    the text of `cmd /c` (`cmd_text`) `%NAME%` and nothing else; in Bash (`bash`, the Bash tool) `$NAME` and `${NAME}`
+    with exactly that name, never `$_` (the last argument of the previous command), and on Windows, where the
+    environment ignores case, only a name in capitals (`$path` is a shell variable, not `PATH`); in PowerShell
+    `$env:NAME` and `${env:NAME}` (`$name` is a session variable, `$_` the pipeline object). A word with another form,
+    a variable without a value or with an empty one, a home token (`$HOME`, `%USERPROFILE%`: _resolve_text resolves
+    those itself), or one where `live` (the marks of the shell word, see _Word) says the `$` stood in single quotes or
+    was escaped, is no match. What follows the variable stays as typed, so a second variable in it is cut off later
+    (_dynamic_prefix). The value is the hook's, not the shell's: a variable the same command sets itself is not
+    known here."""
+    text = raw.strip().strip("'\"")
+    pattern = _CMD_VARIABLE_RE if cmd_text else _BASH_VARIABLE_RE if bash else _POWERSHELL_VARIABLE_RE
+    match = pattern.match(text)
+    if not match or _HOME_TOKEN_RE.match(text):
+        return None
+    if text == raw and live is not None and len(live) == len(raw) and any(mark != "L" for mark in live[:match.end()]):
+        return None
+    name = match.group("plain") if cmd_text else (match.group("braced") or match.group("plain"))
+    if bash and not cmd_text and (name == "_" or (sys.platform == "win32" and name != name.upper())):
+        return None
+    value = os.environ.get(name, "")
+    return value + text[match.end():] if value.strip() else None
+
+
 def _collapse_dotdot(text: str) -> str:
     """`text` with its `.` and `..` segments cut out purely as text, the way Windows and Node do for a
     path they never expand (`D:/x/{y}/../a` -> `D:/x/a`); the drive or UNC prefix stays as it is."""
@@ -524,9 +579,11 @@ def _resolve_key(raw: str, base: Optional[str], bash: bool, mode: str = "shell")
     return _key(text) if text else None
 
 
-def _looks_like_path(candidate: str, strict: bool = False) -> bool:
+def _looks_like_path(candidate: str, strict: bool = False, variables: Optional[tuple[bool, bool]] = None) -> bool:
     """True when a command word names a place on its own: a home token, a drive letter, a UNC or
-    rooted path, or (not `strict`) a relative path with a `..` segment. A URL is no path."""
+    rooted path, or (not `strict`) a relative path with a `..` segment. A URL is no path. `variables` is
+    `(bash, cmd_text)` of the shell the word belongs to: with it, a word that begins with an environment variable
+    in that shell's form counts too (_expand_leading_variable)."""
     text = candidate.strip().strip("'\"")
     if text == "~":
         return True
@@ -542,6 +599,8 @@ def _looks_like_path(candidate: str, strict: bool = False) -> bool:
         return True
     if strict:
         return False
+    if variables is not None and _expand_leading_variable(text, None, *variables) is not None:
+        return True  # `$X/a` with X set in the environment of this hook: judged as the path it expands to (judge)
     if _DRIVE_RELATIVE_DYNAMIC_RE.match(text):
         return True  # `C:$X`: the folder of a drive plus a variable, resolved as the drive's root (_resolve_text)
     return ".." in _SEGMENT_SPLIT_RE.split(text)
@@ -830,6 +889,8 @@ class _Judge:
         # Reasons why a shell command was not looked at in full (a scanner raised, the command is longer than the
         # scanners follow): the call is refused for them, see check_outside_root.
         self.unchecked: list[str] = []
+        # True while the text after `cmd /c` is scanned: the one place where `%NAME%` is a variable.
+        self.cmd_text = False
 
     def capped(self, bases: list) -> list:
         """The directories a command may run in, at most _MAX_BASES; more is unknown and refuses the call."""
@@ -851,10 +912,14 @@ class _Judge:
                 self.judge(variant, write, bases, mode, expand=False, typed=str(raw))
         keys: list[str] = []
         texts: list[str] = []
+        # A word that begins with a variable the hook's environment has a value for is judged as the path it
+        # expands to; without a value (or in a file tool's path, which expands nothing) it counts as before.
+        expanded = _expand_leading_variable(raw, live, self.bash, self.cmd_text) if mode == "shell" else None
+        subject = raw if expanded is None else expanded
         try:
             for base in self.capped(bases or [None]):
-                text = _resolve_text(raw, base, self.bash, mode)
-                if text and not (not write and _reads_nothing(raw, text, base, self.bash, mode)):
+                text = _resolve_text(subject, base, self.bash, mode)
+                if text and not (not write and _reads_nothing(subject, text, base, self.bash, mode)):
                     keys.append(_key(text))
                     texts.append(text)
         except _UnknownPath as unknown:
@@ -1036,6 +1101,34 @@ def _feedback_text_positions(name: str, args: list[str], at_root: bool) -> set[i
     return found
 
 
+# The short options of `sed` that take no value; a bundle of them that ends in `e` (`-ne`, `-Ee`) hands the next word
+# over as the script. `-i` (its suffix is glued on, so `-ie` is no `-e`), `-f` and `-l` (they take a value) are left out.
+_SED_SCRIPT_BUNDLE_RE = re.compile(r"^-[EnrsuzbN]+e$")
+_SED_VALUE_OPTIONS = frozenset({"-f", "--file", "-l", "--line-length"})
+
+
+def _sed_script_positions(args: list[str]) -> set[int]:
+    """Indexes of the words of a `sed` call that are a script: the word after a bundle of short options that ends in
+    `e` (`-ne`, `-Ee`), and the word `--expression=<script>` itself. Stops at `--`, and does not read the word after
+    an option that takes a value (`-f`, `-l`) as an option. The plain `-e` and `--expression` are read in
+    _non_path_positions; every other word stays a file operand and is judged as a path."""
+    found: set[int] = set()
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            break
+        if arg in _SED_VALUE_OPTIONS:
+            index += 1  # the next word is the value of that option
+        elif _SED_SCRIPT_BUNDLE_RE.match(arg):
+            found.add(index + 1)
+            index += 1
+        elif arg.startswith("--expression="):
+            found.add(index)
+        index += 1
+    return found
+
+
 def _non_path_positions(name: str, args: list[str], feedback_at_root: bool = False) -> set[int]:
     """Indexes of `args` that are text of the command and no file: a message, a search pattern, a
     script, a `find` name."""
@@ -1079,7 +1172,11 @@ def _non_path_positions(name: str, args: list[str], feedback_at_root: bool = Fal
         for index, arg in enumerate(args):
             if arg in _EXPRESSION_FLAGS:
                 skip.add(index + 1)
-    if name in _SCRIPT_COMMANDS and not any(arg in _SCRIPT_FLAGS for arg in args):
+    sed_scripts = _sed_script_positions(args) if name == "sed" else set()
+    skip |= sed_scripts
+    if name in _SCRIPT_COMMANDS and not sed_scripts and not any(arg in _SCRIPT_FLAGS for arg in args):
+        # No script option: the first word that is no option is the script (`sed -n p f`). A script given as
+        # `--expression=<s>` or behind `-ne` is the script, so that word is a file operand.
         first = _positional_after(args)
         if first is not None:
             skip.add(first)
@@ -1671,17 +1768,49 @@ def _root_entry_exists(first: str, base: Optional[str], bash: bool) -> bool:
     return any(os.path.lexists(os.path.join(root, first)) for root in roots)
 
 
+# --- a pattern in inline code or in the text of a heredoc ------------------------------------------
+#
+# `python -c "re.sub(r'/usr/(bin|lib)/.*', '', s)"`: a string literal that starts with `/` and holds a character of a
+# regular expression or a glob is the text of a pattern, no place that is read. Only this shape is left out, and only
+# where the program is a Python or Node interpreter that runs the inline code of this very word (`python -c <code>`,
+# `node -e|-p <code>`) and the command line names no file API (_FILE_API_RE): a call that opens files itself (`glob`,
+# `open(`, `readFile`, `Path(` ...) judges every literal as before. A literal without such a character (`/etc/passwd`),
+# one that does not start with `/`, and every other program keep their verdict.
+_PATTERN_TEXT_RE = re.compile(r"[\\^*+?()\[\]{}|\s]|\$(?![A-Za-z_{])")
+_INLINE_CODE_FLAGS = {
+    "python": frozenset({"-c"}), "python2": frozenset({"-c"}), "python3": frozenset({"-c"}), "py": frozenset({"-c"}),
+    "node": frozenset({"-e", "-p", "--eval", "--print"}), "nodejs": frozenset({"-e", "-p", "--eval", "--print"}),
+}
+
+
+def _is_pattern_text(text: str) -> bool:
+    """True for a string that starts with `/` and holds a character of a pattern (a backslash, `^ * + ? ( ) [ ] { } |`,
+    a blank, or a `$` that no letter, `_` or `{` follows): the text of a regular expression or a glob, not a place. A
+    string that starts with `//` is one only with such a character of its own (`//nas/share` is a place)."""
+    return text.startswith("/") and bool(_PATTERN_TEXT_RE.search(text))
+
+
+def _is_inline_code_word(name: str, args: list[str], index: int) -> bool:
+    """True when `args[index]` is the code of `python -c` / `node -e` (the word right behind the flag) and the command
+    line names no file API: the words where _is_pattern_text lets a literal go."""
+    flags = _INLINE_CODE_FLAGS.get(name)
+    return (
+        flags is not None and index > 0 and args[index - 1] in flags and not _FILE_API_RE.search(" ".join(args))
+    )
+
+
 def _read_candidates(
     name: str, args: list[str], feeds_xargs: bool = False, powershell: bool = False,
     program: str = "", route_absent: Optional[Callable[[str], bool]] = None, quoted_name: bool = False,
-    marked: Optional[list[str]] = None, feedback_at_root: bool = False,
+    marked: Optional[list[str]] = None, feedback_at_root: bool = False, cmd_text: bool = False,
 ) -> list[tuple[str, bool]]:
     """(word, strict) pairs of a simple command that may name a place; `strict` marks a string
     literal of inline interpreter code, where a `..` is no path. With `route_absent` (does the first
     segment of this word name nothing?) a URL route behind the script of a script call is left out
     (_script_arg_start); `program` is the program word as written, `quoted_name` says it was quoted, `marked`
     are the arguments with their quoting marks (both only for _is_division); `feedback_at_root` says the command
-    is the first plain command of the call and runs the project's feedback script (_non_path_positions)."""
+    is the first plain command of the call and runs the project's feedback script (_non_path_positions);
+    `cmd_text` says the words are the text of `cmd /c`, where `%NAME%` is a variable (_expand_leading_variable)."""
     if name in _TEXT_COMMANDS and not feeds_xargs:
         return []
     skip = _non_path_positions(name, args, feedback_at_root)
@@ -1695,7 +1824,10 @@ def _read_candidates(
             and route_absent is not None and route_absent(word)
         ):
             continue  # a URL route for a script: text it works on, no place it reads
+        inline_code = _is_inline_code_word(name, args, index)
         for position, candidate in enumerate(_candidate_words(word)):
+            if inline_code and _is_pattern_text(candidate.strip().strip("'\"")):
+                continue  # the code is only a literal, or `x='/usr/(bin|lib)/'`: the text of a pattern
             if candidate.strip().strip("'\"") == "/" and (
                 position or _is_division(name, args, index, powershell, quoted_name, marked)
                 or _is_separator_value(name, args, index)
@@ -1703,7 +1835,7 @@ def _read_candidates(
                 # `--grep=/` (the value of an option), `6 / 2` (a division) and `cut -d /` (a delimiter)
                 # name no place
                 continue
-            if _looks_like_path(candidate):
+            if _looks_like_path(candidate, variables=(not powershell, cmd_text)):
                 found.append((candidate, False))
         if name in _INTERPRETERS and (" " in word or '"' in word or "'" in word):
             matches = list(_LITERAL_RE.finditer(word))
@@ -1714,6 +1846,8 @@ def _read_candidates(
                 literal = match.group(1)
                 if not _looks_like_path(literal, strict=True):
                     continue
+                if inline_code and _is_pattern_text(literal):
+                    continue  # the text of a pattern in `python -c` / `node -e` code, no place
                 if match.start() in plain and not _FILE_URL_RE.match(literal.strip()):
                     continue  # the argument of a URL or path normalisation: text, no read
                 found.append((literal, True))
@@ -2009,6 +2143,7 @@ def _scan_from(
             # The `--text` exception: only the first plain command of the whole call, at the top level, outside WSL.
             depth == 0 and not in_wsl and bool(getattr(words, "first_plain", False))
             and _feedback_script_at_root(judge, name, args, judge.capped(bases)),
+            judge.cmd_text,
         ):
             expand = not getattr(words, "literal_values", False)
             if expand and (strict or (text not in lives and _cut_from_quoted_word(text, words))):
@@ -2018,7 +2153,7 @@ def _scan_from(
             judge.judge(text, False, bases, expand=expand, live=lives.get(text))
         if len(words) > 2 and _PS_ASSIGN_RE.match(str(words[0])) and words[1] == "=":
             # `$t = "C:\\x"`: the value of an assignment is a word like any other.
-            if _looks_like_path(str(words[2])):
+            if _looks_like_path(str(words[2]), variables=(judge.bash, judge.cmd_text)):
                 judge.judge(str(words[2]), False, bases)
         if name == "cmd" and depth < 2:
             # `cmd /c "type C:\\x"`: the string after /c is read by cmd, where a backslash is a
@@ -2031,7 +2166,11 @@ def _scan_from(
                     judge.scanner_failed(exc)
                     inner = []
                 if inner:
-                    _scan_from(judge, inner, bases, depth + 1, in_wsl)
+                    outer_cmd_text, judge.cmd_text = judge.cmd_text, True  # `%NAME%` is a variable in this text
+                    try:
+                        _scan_from(judge, inner, bases, depth + 1, in_wsl)
+                    finally:
+                        judge.cmd_text = outer_cmd_text
         try:
             _lock_scan(judge, name, args, bases)
         except Exception as exc:  # noqa: BLE001 - the plain read scan keeps its findings, the call is refused
@@ -2126,6 +2265,69 @@ def _without_quoted_heredocs(command: str) -> str:
         for match in _QUOTED_HEREDOC_RE.finditer(line):
             pending.append((match.group(2) or match.group(3) or match.group(4), bool(match.group(1))))
     return "\n".join(kept)
+
+
+# A heredoc with an unquoted delimiter whose body is only text: the words of its body that are the text of a pattern
+# (_is_pattern_text) are no places. Only a heredoc that `cat`, `tee`, `git` or `gh` reads, alone on its line apart from
+# output redirections, in a command that names no shell next to a `<<` (_heredoc_may_feed_shell): a body that a shell
+# runs, or any other program, is read as before. A body line that holds a command substitution (`$(`, a backtick) is
+# read as before, whole: the shell runs what is in it.
+_PLAIN_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)[ \t]*([A-Za-z_][A-Za-z0-9_]*)(?![\w'\"])")
+_TEXT_HEREDOC_PROGRAMS = frozenset({"cat", "tee", "git", "gh"})
+_HEREDOC_TAIL_RE = re.compile(r"^\s*(?:\d*>>?\s*[^\s;&|<>()]+\s*)*$")
+_COMMAND_BREAK_RE = re.compile(r"&&|\|\||[;|&(\n]")
+
+
+def _opens_text_heredoc(line: str) -> Optional[tuple[str, bool]]:
+    """(delimiter, tabs stripped) when `line` opens exactly one heredoc with an unquoted delimiter for a program that
+    reads its body as text (_TEXT_HEREDOC_PROGRAMS) and carries nothing after the delimiter but output redirections,
+    else None."""
+    if line.count("<<") != 1:
+        return None
+    match = _PLAIN_HEREDOC_RE.search(line)
+    if match is None or not _HEREDOC_TAIL_RE.match(line[match.end():]):
+        return None
+    words = _COMMAND_BREAK_RE.split(line[:match.start()])[-1].split()
+    while words and _ASSIGNMENT_RE.match(words[0]):
+        words = words[1:]
+    if not words or _command_name(words[0]) not in _TEXT_HEREDOC_PROGRAMS:
+        return None
+    return match.group(2), bool(match.group(1))
+
+
+def _without_pattern_words_in_text_heredocs(command: str) -> str:
+    """`command` with every word of a text heredoc body (_opens_text_heredoc) that is the text of a pattern
+    (_is_pattern_text) replaced by `_`; the lines of the body that run a substitution, the opener and the terminator
+    lines, and everything else stay. For the read scan only: a write is found in the command as it was typed."""
+    if "<<" not in command or _heredoc_may_feed_shell(command):
+        return command
+    lines = command.split("\n")
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        out.append(line)
+        index += 1
+        opened = _opens_text_heredoc(line)
+        if opened is None:
+            continue
+        delimiter, strip_tabs = opened
+        end = next(
+            (
+                at for at in range(index, len(lines))
+                if (lines[at].lstrip("\t") if strip_tabs else lines[at]).rstrip("\r") == delimiter
+            ),
+            None,
+        )
+        if end is None:
+            continue  # no terminator: the rest is read as commands, as before
+        for body in lines[index:end]:
+            if "`" in body or "$(" in body:
+                out.append(body)
+            else:
+                out.append(re.sub(r"\S+", lambda word: "_" if _is_pattern_text(word.group(0)) else word.group(0), body))
+        index = end
+    return "\n".join(out)
 
 
 def _coarse_word_lists(command: str) -> list[list[str]]:
@@ -2547,6 +2749,11 @@ def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Par
     try:
         # The inside of a shell arithmetic expression is no command line (PowerShell has none of that syntax).
         shell_text = command if powershell else _without_url_loop_words(_without_arithmetic(command))
+        if not powershell:
+            try:
+                shell_text = _without_pattern_words_in_text_heredocs(shell_text)
+            except Exception:  # noqa: BLE001 - the text is read whole then, as before
+                pass
         shell_lists = _shell_word_lists(parse.for_text(shell_text))
         if not powershell:
             # `$(< F)`, `` `< F` `` and a statement `< F` read F like `cat F` (Bash only: not a syntax of PowerShell)

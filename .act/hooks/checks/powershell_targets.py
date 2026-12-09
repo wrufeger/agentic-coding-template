@@ -40,6 +40,14 @@
 #          merely mentions. `depth` caps pwsh/powershell -c/-Command recursion (see
 #          _PS_INTERP_NAMES) the same way shell_targets._MAX_SCAN_DEPTH caps Bash's own recursion.
 #
+#          `reads_free` (only with `broad`, off by default) takes a call of a program that only reads files
+#          (_PS_READ_PROGRAMS) with plain arguments out of the `broad` candidates of the two over-inclusive
+#          readings: behind `$var =` and inside `{ ... }` / after `&` (see _read_call_words). Asked by
+#          checks/git_metadata_guard.py alone; check 1 (checks/write_guard.py) keeps the full reading. It is
+#          off for a command that defines or replaces a command or an alias (_ps_reads_free_off), where a
+#          program name may mean something else. A redirection target and every other statement of the
+#          command, a write cmdlet among them, are read as before.
+#
 # Recognized as a write (see _ALIASES/_CD_ALIASES/_FLAG_ONLY_KEYS and _flush_ps_statement for the
 # exact mapping):
 #   - redirections `>`, `>>`, `*>`, `2>` (also `*>>`/`2>>`/`3>`.../a glued fd digit, harmless
@@ -1844,23 +1852,64 @@ def _ps_git_invocations(calls: list[tuple[list[str], list[str]]]) -> list[tuple[
     return found
 
 
-def _broad_guard_candidates(words: list[str]) -> list[str]:
+# Programs that only read the files their arguments name (`reads_free`): Select-String and its alias, Get-Content
+# with its aliases, `type`, `cat`, `head`, `tail`, `grep`, `rg`, `findstr`. Matched against the whole word as written,
+# lower-case: a path (`./cat`), an extension (`grep.exe`), a quoted word or an escape never counts.
+_PS_READ_PROGRAMS = frozenset({
+    "select-string", "sls", "get-content", "gc", "type", "cat", "head", "tail", "grep", "rg", "findstr",
+})
+_PS_READ_PROGRAM_RE = re.compile(r"^[A-Za-z][A-Za-z-]*$")
+
+
+def _read_call_words(words: list[str]) -> frozenset[int]:
+    """Indexes in `words` of every call of a read-only program (_PS_READ_PROGRAMS), its name and its arguments, for
+    `reads_free`. A call starts the statement, follows a `{` (the body of a loop or script block, which the scanner
+    reads as one statement with the `{`/`}` words in it) or stands behind `$name =`; it ends at the next word that
+    holds a brace. The call counts only when the name stands as written (no quote or escape) and every argument is a
+    plain word (_PS_PLAIN_ARG_RE: no sub-expression, script block, array comma, escape or statement separator), with
+    no `&` or `|` and no here-string: an option, an operand and the value of an option are all read, none is
+    written. Any other call keeps every word a candidate."""
+    found: set[int] = set()
+    for index, word in enumerate(words):
+        starts = index == 0 or words[index - 1] == "{" or (
+            words[index - 1] == "=" and index >= 2 and _PS_READ_ASSIGN_VAR_RE.match(words[index - 2]) is not None
+        )
+        if not starts or getattr(word, "raw", word) != word or not _PS_READ_PROGRAM_RE.match(word):
+            continue
+        if word.lower() not in _PS_READ_PROGRAMS:
+            continue
+        end = next((i for i in range(index + 1, len(words)) if "{" in words[i] or "}" in words[i]), len(words))
+        if all(
+            "&" not in arg and "|" not in arg and not _is_here_string_word(arg) and _PS_PLAIN_ARG_RE.match(arg)
+            for arg in words[index + 1:end]
+        ):
+            found.update(range(index, end))
+    return frozenset(found)
+
+
+def _broad_guard_candidates(words: list[str], reads_free: bool = False) -> list[str]:
     """Extra, deliberately over-inclusive raw-text candidates for check 1 (write_guard) only — see
     the module docstring's `broad` paragraph and the _GUARD_OPAQUE_CMDLETS/_BROAD_EXCLUDE_VALUE_
     FLAGS/_BROAD_SKIP_KINDS comments for the exceptions. Never includes a here-string word (its
     content is not command text, see _is_here_string_word) or an ignorable target (_ps_is_ignorable
-    — filtered by the caller, _flush_ps_statement, the same way a precise target is)."""
+    — filtered by the caller, _flush_ps_statement, the same way a precise target is). With `reads_free`
+    the words of a call of a read-only program (_read_call_words) are no candidate, behind `$var =` and in
+    a statement with `&` or a script block."""
     if not words:
         return []
     candidates: list[str] = []
     words = _strip_literal_call(words)
     effective = words
+    reads: frozenset[int] = frozenset()
     if len(words) >= 2 and words[0].startswith("$") and words[1] == "=":
         effective = _strip_literal_call(words[2:])
         words = words[:2] + effective
-        candidates.extend(effective)
+        reads = _read_call_words(words) if reads_free else frozenset()
+        candidates.extend(word for index, word in enumerate(effective, 2) if index not in reads)
+    elif reads_free:
+        reads = _read_call_words(words)
     if any(w in ("&", "{", "}") for w in words):
-        skipped = _block_script_words(words)
+        skipped = _block_script_words(words) | reads
         candidates.extend(word for index, word in enumerate(words) if index not in skipped)
     if effective:
         name = _ps_command_name(effective[0])
@@ -2273,6 +2322,7 @@ def _braced_drive_assignment_target(words: list[str]) -> Optional[str]:
 def _flush_ps_statement(
     words: list[str], redirect_targets: list[str], tracked: _TrackedDirs, base_cwd: str,
     git_writes: frozenset, result: set[str], broad: bool, depth: int, creation_certain: bool = False,
+    reads_free: bool = False,
 ) -> None:
     """Handle one statement (its words and any redirection targets collected for it) and add every write
     target it names to `result`. The statement is read once; each relative target is resolved against every
@@ -2290,7 +2340,8 @@ def _flush_ps_statement(
         if inner is not None and depth >= _PS_MAX_SCAN_DEPTH:
             result.add(_unplaced_target(_TOO_DEEP))
         elif inner is not None:
-            inner_targets = _powershell_write_targets(inner, base_cwd, git_writes, broad, depth + 1, tracked)
+            inner_targets = _powershell_write_targets(
+                inner, base_cwd, git_writes, broad, depth + 1, tracked, reads_free)
             if inner_targets is None:
                 # Not evaluable (Invoke-Expression, an open quote): where it writes is unknown. It stays one
                 # dynamic target holding the inner text, which the checks refuse by that text (the guard of
@@ -2361,7 +2412,7 @@ def _flush_ps_statement(
             # The code a `Start-Process pwsh -ArgumentList '-c', '<code>'` hands to the child shell: read like `pwsh -c`.
             _read_nested_ps(_start_process_pwsh_code(words))
         if broad:
-            for raw in _broad_guard_candidates(words) + assigned_candidates:
+            for raw in _broad_guard_candidates(words, reads_free) + assigned_candidates:
                 candidate = raw.strip()
                 if candidate and not _ps_is_ignorable(candidate):
                     result.add(candidate)
@@ -2476,7 +2527,7 @@ def _merge_moves(stays: _TrackedDirs, moves: list[_TrackedDirs], readings: int) 
 
 def _scan_ps_tokens(
     tokens: list[_Token], base_cwd: str, git_writes: frozenset, broad: bool, depth: int,
-    start: Optional[_TrackedDirs] = None, inline: Optional[_InlineSink] = None,
+    start: Optional[_TrackedDirs] = None, inline: Optional[_InlineSink] = None, reads_free: bool = False,
 ) -> set[str]:
     """The write targets of a tokenized command, every statement read once against the directories the shell
     may be in (_follow_cd, from `start` or `base_cwd` alone) — see _flush_ps_statement. With `inline`, the
@@ -2530,9 +2581,10 @@ def _scan_ps_tokens(
                 statement = _strip_literal_call(reading)
                 for text_piped in piped:
                     result.update(_piped_script_targets(
-                        text_piped, statement, tracked, base_cwd, git_writes, broad, depth))
+                        text_piped, statement, tracked, base_cwd, git_writes, broad, depth, reads_free))
                 _flush_ps_statement(
                     reading, redirect_targets, tracked, base_cwd, git_writes, result, broad, depth, certain,
+                    reads_free,
                 )
                 if inline is not None and statement:
                     _collect_ps_inline(statement, piped, tracked, inline)
@@ -2560,7 +2612,7 @@ def _scan_ps_tokens(
 
 def _piped_script_targets(
     piped: str, statement: list[str], tracked: _TrackedDirs, base_cwd: str, git_writes: frozenset, broad: bool,
-    depth: int,
+    depth: int, reads_free: bool = False,
 ) -> set[str]:
     """The write targets of a text a pipeline sends into a shell that runs it as its script: `powershell`
     or `pwsh` reading standard input (`'cmd' | powershell -`, a here-string piped in), `bash` or `sh` doing
@@ -2573,7 +2625,7 @@ def _piped_script_targets(
     if name in _PS_INTERP_NAMES and _ps_reads_stdin(statement[1:]):
         if depth >= _PS_MAX_SCAN_DEPTH:
             return {*_ps_raw_redirect_targets(piped), _unplaced_target(_TOO_DEEP)}
-        found = _powershell_write_targets(piped, base_cwd, git_writes, broad, depth + 1, tracked)
+        found = _powershell_write_targets(piped, base_cwd, git_writes, broad, depth + 1, tracked, reads_free)
         return set(_ps_raw_redirect_targets(piped)) if found is None else found
     if name in ("bash", "sh") and _reads_script_from_stdin(statement):
         result: set[str] = set()
@@ -2703,7 +2755,7 @@ def _inline_sink_targets(sink: _InlineSink, base_cwd: str, command: str, tracked
 
 def _powershell_write_targets(
     command: str, base_cwd: str, git_writes: frozenset = _GIT_WRITES_WORKER_SCOPE,
-    broad: bool = False, depth: int = 0, start: Optional[_TrackedDirs] = None,
+    broad: bool = False, depth: int = 0, start: Optional[_TrackedDirs] = None, reads_free: bool = False,
 ) -> Optional[set[str]]:
     """The paths a PowerShell command writes to, each already resolved to an absolute forward-slash
     path where possible (see the module docstring for what an unresolved entry looks like instead),
@@ -2711,7 +2763,8 @@ def _powershell_write_targets(
     unterminated quote or here-string) — see the module docstring for what each caller does then.
     `git_writes` is the same choice of git subcommands shell_targets._bash_write_targets takes
     (_GIT_WRITES_TEMPLATE_GUARD for check 1, _GIT_WRITES_WORKER_SCOPE for check 1c); `broad` and
-    `depth` are documented in the module docstring's `broad` paragraph. `start` is given by a nested
+    `depth` are documented in the module docstring's `broad` paragraph, `reads_free` in its paragraph of that name.
+    `start` is given by a nested
     scan only (`pwsh -c`, a script piped into `pwsh`): the command then starts from the directories the
     outer one may be in and shares its budget, and a crash or the end of the budget goes up to the top-level
     scan, which answers for the whole command: None for a crash (the caller's own fallback), the one target
@@ -2730,7 +2783,8 @@ def _powershell_write_targets(
             return None
         tracked = start if start is not None else _TrackedDirs.start(base_cwd)
         sink = _InlineSink(swallow=True) if _inline_code.mentions_interpreter(command) else None
-        result = _scan_ps_tokens(tokens, base_cwd, git_writes, broad, depth, tracked, sink)
+        free = reads_free and broad and not _ps_reads_free_off(command, tokens)
+        result = _scan_ps_tokens(tokens, base_cwd, git_writes, broad, depth, tracked, sink, free)
         if sink is not None:
             result |= _inline_sink_targets(sink, base_cwd, command, tracked)
         return result
@@ -2882,6 +2936,23 @@ def _ps_reads_differently(command: str, tokens: list[_Token]) -> bool:
         end = getattr(text, "start", 0) + len(raw)
         if raw == "--%" or command[end:end + 1] == "#":
             return True
+    return False
+
+
+def _ps_reads_free_off(command: str, tokens: list[_Token]) -> bool:
+    """True when `reads_free` does not apply to `command`: a word or text of _PS_WRITTEN_OUT_OFF_RE (an alias, a
+    function or a drive defined, a script block run, a variable set under a name the text does not show: a program
+    name may then stand for another command), or a text PowerShell may cut into words another way than _ps_tokens
+    does (_ps_reads_differently). Each word is read as text and as written, so a quote or an escape hides nothing.
+    A script block alone does not turn it off: the calls in it are read word by word (_read_call_words)."""
+    if _ps_reads_differently(command, tokens):
+        return True
+    for text, is_op in tokens:
+        if is_op:
+            continue
+        for part in (str(text), getattr(text, "raw", text)):
+            if _PS_WRITTEN_OUT_OFF_RE.search(part):
+                return True
     return False
 
 

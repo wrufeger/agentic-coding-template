@@ -114,7 +114,12 @@
 #          around it, as those of a backtick span do (bash runs them first); _simple_commands,
 #          command_words._join_substitutions says when it is left as cut. A `cd` inside such a substitution
 #          or inside a backtick span moves the directory only for the commands inside it (bash runs both in a
-#          subshell); every span has a scope of its own, like every `$(...)`.
+#          subshell); every span has a scope of its own, like every `$(...)`. The word right behind one of the
+#          redirection operators `>`, `>>`, `&>`, `&>>`, `>|` and `<` (and the digits written right in front of
+#          the operator, `2>`) is the redirection's file, not a word of the command, so `git add a 2>/dev/null`
+#          names the pathspec `a` only (_simple_commands). Any other operator (`>&`, `<<`, `<<<`, `<>`) leaves the
+#          word behind it in the command as before, and so does a number that stands apart from the operator
+#          (`git add 2 > out`) or is quoted (`'2'>out`): that is a pathspec.
 #
 #          A file's own diff section over 2MB is skipped (named in the "not fully checked" note),
 #          every other file in the same diff is still scanned — the 2MB line is per file, not per
@@ -165,8 +170,6 @@
 #     folder stays where it is, and a folder that does not exist is skipped. A folder change inside a handed-on
 #     text (`bash -c`, `cmd /c`, `pwsh -Command`) carries over to the calls behind it, as the location of one
 #     session, though the shell that runs that text keeps its own;
-#   - a word right after a redirection operator (`git commit -m x > log.txt`) is not specially
-#     dropped, so it can end up as an extra, harmless word in that command's argument list;
 #   - the tokenizer is POSIX/Bash-shaped; a cmd-specific construct is only approximated — nested-shell
 #     unwrapping (`_nested_command`) covers the common `-c`/`-Command`/`/c` shape only. A PowerShell call
 #     whose line PowerShell's own reader tokenizes does not go through it: its calls, those a `bash -c`,
@@ -219,6 +222,7 @@ from .command_words import (
     _drop_escaping_backslashes,
     _join_substitutions,
     _joined_start_reading,
+    _spanned_tokens,
     _SubClose,
     _SubOpen,
 )
@@ -1355,13 +1359,49 @@ class _Command(list):
 _SCOPE_IDS = itertools.count(1)
 
 
+# The redirection operators whose file is no pathspec (and no argument of any command): the word right behind one.
+_REDIRECT_FILE_OPS = frozenset({">", ">>", "&>", "&>>", ">|", "<"})
+
+
+def _fd_digit_indexes(tokens: list, source: Optional[str]) -> frozenset[int]:
+    """The indexes in `tokens` of the operators of _REDIRECT_FILE_OPS that have a file descriptor glued in front of
+    them (`2>`, `10>>`): the word before is digits only, stands as written (no quote or escape) and ends right where
+    the operator begins in `source`. Only with offsets: the words carry them (a stream that had a substitution
+    joined) or the stream is read again for them (command_words._spanned_tokens); without them, or for a number
+    that stands apart from the operator, the digits stay a word of the command."""
+    found = [
+        index for index in range(1, len(tokens))
+        if tokens[index][1] and tokens[index][0] in _REDIRECT_FILE_OPS
+        and not tokens[index - 1][1] and str(tokens[index - 1][0]).isdigit()
+    ]
+    if not found or source is None:
+        return frozenset()
+    spanned: Optional[list] = None
+    read_again = False  # the stream is read again for offsets only when a word carries none
+    glued: set[int] = set()
+    for index in found:
+        word = tokens[index - 1][0]
+        span = getattr(word, "span", None)
+        if span is None:
+            if not read_again:
+                spanned, read_again = _spanned_tokens(source, tokens), True
+            if spanned is not None:
+                span = getattr(spanned[index - 1][0], "span", None)
+        operator = str(tokens[index][0])
+        if span is None or source[span[0]:span[1]] != str(word):
+            continue
+        if source[span[1]:span[1] + len(operator)] == operator:
+            glued.add(index)
+    return frozenset(glued)
+
+
 def _simple_commands(tokens: list, source: Optional[str] = None) -> list[list[str]]:
     """Split a shell_targets token stream into simple commands (word tokens only) in the order
     they appear — everything this module needs from the chain: "did a `git add`/`git commit`
-    happen, and in what order", not shell_targets' branch-aware write-target bookkeeping. A word
-    right after a redirection operator is not specially dropped (see the module docstring's
-    "Known limits"). An unquoted `$(...)` the lexer cut into pieces is put back into the word it
-    stands in, and the commands inside it come in front of the command around it, the order bash
+    happen, and in what order", not shell_targets' branch-aware write-target bookkeeping. The word
+    right behind a redirection operator of _REDIRECT_FILE_OPS is the redirection's file, not a word of
+    the command, and so are the digits glued in front of the operator (`2>`, _fd_digit_indexes). An unquoted
+    `$(...)` the lexer cut into pieces is put back into the word it stands in, and the commands inside it come in front of the command around it, the order bash
     runs them in (command_words._join_substitutions); `source` is the command the tokens are from,
     which tells a glued word from a separate one; the commands inside it carry their substitution in `scope`."""
     commands: list[list[str]] = []
@@ -1377,7 +1417,11 @@ def _simple_commands(tokens: list, source: Optional[str] = None) -> list[list[st
             commands.append(command)
         words = []
 
-    for text, is_op in tokens:
+    fd_digits = _fd_digit_indexes(tokens, source)
+    redirect_file = False  # the next word is the file of a redirection
+    for index, (text, is_op) in enumerate(tokens):
+        if is_op:
+            redirect_file = False
         if is_op and isinstance(text, _SubOpen):
             flush()
             scope.append(next(_SCOPE_IDS))
@@ -1387,8 +1431,15 @@ def _simple_commands(tokens: list, source: Optional[str] = None) -> list[list[st
                 scope.pop()
         elif is_op and text in _SEPARATOR_OPS:
             flush()
+        elif is_op and text in _REDIRECT_FILE_OPS:
+            if index in fd_digits and words and words[-1] is tokens[index - 1][0]:
+                words.pop()
+            redirect_file = True
         elif not is_op:
-            words.append(text)
+            if redirect_file:
+                redirect_file = False
+            else:
+                words.append(text)
     flush()
     return commands
 

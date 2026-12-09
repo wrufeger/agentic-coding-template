@@ -258,16 +258,19 @@ class Parse:
 
     def write_targets(
         self, base_cwd: Optional[str], git_writes: frozenset, inline: bool = True, broad: bool = False,
+        reads_free: bool = False,
     ) -> Optional[Any]:
         """The write targets of the command for this tool: a list for Bash (_bash_write_targets), a set
-        or None for PowerShell (_powershell_write_targets). One reader call per argument key."""
+        or None for PowerShell (_powershell_write_targets). One reader call per argument key. `reads_free` (with
+        `broad`, PowerShell only) leaves the calls of read-only programs out of the over-inclusive candidates, see
+        powershell_targets._read_call_words."""
         git_writes = frozenset(git_writes)
         if self._tool_name == "PowerShell":
-            key = ("write_targets", "PowerShell", base_cwd, git_writes, bool(broad))
+            key = ("write_targets", "PowerShell", base_cwd, git_writes, bool(broad), bool(reads_free))
 
             def read_ps() -> Any:
                 return _powershell_targets._powershell_write_targets(
-                    self._command, base_cwd, git_writes, broad=broad)
+                    self._command, base_cwd, git_writes, broad=broad, reads_free=reads_free)
 
             return self._once(key, read_ps, lambda found: None if found is None else set(found))
         return self.bash_write_targets(base_cwd, git_writes, inline)

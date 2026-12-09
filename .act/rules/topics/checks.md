@@ -168,6 +168,10 @@ file that cannot carry a comment (JSON) a line listed in `docs/ai/local/secret-a
 <reason>` (the hold message prints the finished entry); also a line of `.act-lock.json` at the project root that holds
 only a rule ID and a 64-digit hex digest (an override hash). Switch: `secret-scan` (`block`, `warn`, `off`).
 
+The pathspecs of `git add` and `git commit` that `secret-scan` follows leave out the target of a redirection: a word
+that follows an operator (`>`, `>>`, `2>`, `2>>`, `&>`, `&>>`, `>|`, `<`) or is joined to one (`2>/dev/null`) is no
+pathspec, so `git add a 2> b` scans `a` only.
+
 Limit: each added line is checked on its own, so a SQL string continued on the next line is not seen by danger-scan.
 `danger-scan` (switch `security-check`; `act:allow-danger` exempts a line) holds the first commit per reader, file and
 pattern and lets the second attempt through; its patterns, PHP file types and SQL heuristics are in `danger_scan.py`.
@@ -223,12 +227,32 @@ the exception trades some safety for comfort and holds only while nothing lies a
 More generally a read names nothing, and is left out, where the command text does not show a place: a path that does not exist on the disk (`cat /contacts.json`,
 `grep x /de/link-collection`, `C:/nothing/x`, a mistyped file `D:/dev/proj/tests/x.ts` under an existing folder; on
 Windows a POSIX-rooted word counts as existing when one reading of its first segment does), and a shell word with a
-variable or substitution (`cat /etc/$f`). A write is never left out this way: it can create the place. Limit: a file
+variable or substitution (`cat /etc/$f`), except a word that begins with an environment variable in the form its shell
+expands (next paragraph). A write is never left out this way: it can create the place. Limit: a file
 created between the check and the read is read unseen. A brace expansion in a read word (`cat /x/{a,b}.txt`,
 `{1..3}`) is judged as every word it stands for, up to 63 words; a range is counted before it is built, and a larger
 one stays an unexpanded word. A word with a quoted or escaped brace, a value cut out of such a word
 (`--in='/x/{a,b}'`) and a string literal of inline code (`python -c "open('/x/{a,b}')"`) are not expanded. The
 refusal names the word as typed and the expanded word.
+
+A shell word that begins with an environment variable is judged as the path it expands to, with the value from the
+environment of the hook, when the variable has a non-empty value and the word has the form its shell expands: in Bash
+`$NAME` or `${NAME}` with exactly that name (on Windows only a name in capitals, because the environment ignores case
+there; never `$_`), in PowerShell `$env:NAME` or `${env:NAME}` (a `$name` there is a session variable), and `%NAME%` only
+in the text of `cmd /c`. Every other form (a variable in the middle of a word, `$HOME` and the other home tokens, which
+are resolved as always, a single-quoted or escaped `$`, a variable without a value, a variable the command sets itself)
+keeps the verdict above: the value is the hook's, which can differ from the shell's.
+
+Words that are text, not places: the script of `sed` is the word behind `-e`, `--expression`, `--expression=`, or a
+bundle of no-value short options that ends in `e` (`-ne`, `-Ee`; not `-ie`), else the first word that is no option when
+none of `-e`, `--expression`, `-f`, `--file` is there; the file words behind it are judged as ever. In the inline code of
+`python -c` and `node -e`/`-p`, a string literal that starts with `/` and holds a character of a pattern (a backslash, one
+of `^ * + ? ( ) [ ] { } |`, a blank, or a `$` that no letter, `_` or `{` follows) is the text of a pattern, no place
+(`re.sub(r'/usr/(bin|lib)/', ...)`); a literal that starts with `//` is one only with such a character of its own
+(`//nas/share/x.csv` is a place). The same words in the body of an unquoted heredoc that `cat`, `tee`, `git` or `gh`
+reads, alone on its line apart from output redirections, are no places either; a body line with `$(` or a backtick, a
+heredoc a shell may run and a heredoc followed by a pipe stay judged. All of it is off when the command line names a
+file API (see above).
 
 Two scripts write outside the project, only when the human explicitly asks: `id_links_install.py` to `~/.act/id-links/`
 and `act-export-settings --profile` to the user's config folder (`settings.md`; an existing file is first copied to
@@ -330,6 +354,12 @@ writes `.claude/settings*.json`, `.claude/agents`, `.claude/skills`, `.claude/co
 `.devcontainer/**`, `.devcontainer.json`, `.envrc` or `.mcp.json`; nobody adds a `folderOpen` task to
 `.vscode/tasks.json` or a `*.code-workspace` with a file tool, or writes `.vscode/tasks.json` with a shell command; the
 human writes such a file themselves.
+
+A read of a protected file (`.git/config` included, also of an embedded repository) is no write when the program is
+`Select-String`, `sls`, `Get-Content`, `gc`, `type`, `cat`, `head`, `tail`, `grep`, `rg` or `findstr`, the file is an
+input operand of it and no target of a redirection (`>`, `>>`, `Out-File`, `Set-Content`, `Add-Content`,
+`Tee-Object`), and no other link of the chain writes there. A PowerShell read behind `$var =` or inside a script block
+is no write either. The text of the refusal names `git config --get <key>` as the way to read a value.
 
 The body of a quoted heredoc is read as commands (a line `cp x .git/hooks/p` is a copy) unless the whole command only
 stores it as text; `cat > <note>` into a plain relative `.md`, `.txt`, `.json`, `.log` or `.csv` file outside every
