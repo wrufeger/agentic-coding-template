@@ -52,15 +52,53 @@ def _sum_usage(usage: object) -> Optional[int]:
     return total
 
 
+_LIVE_FIELD = "current_context_tokens"  # Copilot: the live context size
+_LIMIT_FIELDS = ("displayed_context_limit", "context_window_size")  # the window, read only for Copilot
+# Only these mark Copilot; `context_window_size`, `used_percentage` and `total_*` are Claude Code's own fields too.
+_COPILOT_FIELDS = (_LIVE_FIELD, "current_context_used_percentage", "displayed_context_limit")
+_COMPACT_FRACTION = 0.8  # the tool compacts the context itself at about 80 % of its window
+
+
+def _number(value: object) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return None
+    return int(value)
+
+
 def tokens_from_status(payload: dict) -> Optional[int]:
-    """Context tokens from the status line's stdin JSON (`context_window.current_usage`); None when absent."""
+    """Context tokens from the status line's stdin JSON: `context_window.current_context_tokens` (Copilot)
+    first; `current_usage` (Claude Code) only when no Copilot field is present, because Copilot fills it with
+    a session sum. `total_*` fields are session sums and never used. None when absent."""
     try:
         window = payload.get("context_window")
         if not isinstance(window, dict):
             return None
+        live = _number(window.get(_LIVE_FIELD))
+        if live is not None:
+            return live
+        if any(key in window or key in payload for key in _COPILOT_FIELDS):
+            return None
         return _sum_usage(window.get("current_usage"))
     except Exception:  # noqa: BLE001 — a status segment must never raise
         return None
+
+
+def window_limit(payload: dict) -> Optional[int]:
+    """The context window size a Copilot input reports, else None (also for Claude Code's own
+    `context_window_size`: no Copilot marker, no cap)."""
+    try:
+        window = payload.get("context_window")
+        if not any(isinstance(src, dict) and key in src for src in (window, payload) for key in _COPILOT_FIELDS):
+            return None
+        for source in (window, payload):
+            if isinstance(source, dict):
+                for key in _LIMIT_FIELDS:
+                    value = _number(source.get(key))
+                    if value:
+                        return value
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _tail_text(transcript: Path, size: int) -> tuple[str, bool]:
@@ -115,16 +153,22 @@ def format_tokens(tokens: int) -> str:
 def status_segment(payload: dict, limit: Optional[int] = None) -> Optional[str]:
     """`ctx 127k` for the status line from stdin, `ctx 127k/180k` when `limit` (the `context-hint`
     threshold, see hint_threshold()) is given; the transcript is read only when the stdin JSON has no
-    `context_window` at all (older Claude Code). `context_window` with a null `current_usage` (session
+    `context_window` at all (older Claude Code) or when it carries Copilot fields but no live size. A reported
+    window size caps the limit at 80 % of it. `context_window` with a null `current_usage` (session
     start, right after /compact) gives None: the transcript would show the size from before the compaction."""
     try:
         tokens = tokens_from_status(payload)
-        if tokens is None and "context_window" not in payload:  # older Claude Code only
+        window = payload.get("context_window")
+        if tokens is None and (window is None or (isinstance(window, dict) and any(
+                key in window for key in _COPILOT_FIELDS))):  # older Claude Code, or Copilot without a live size
             path = payload.get("transcript_path")
             if isinstance(path, str) and path:
                 tokens = last_context_tokens(Path(path))
         if tokens is None:
             return None
+        reported = window_limit(payload)
+        if limit is not None and reported:
+            limit = min(limit, int(reported * _COMPACT_FRACTION))
         text = f"ctx {format_tokens(tokens)}"
         return text if limit is None else f"{text}/{format_tokens(limit)}"
     except Exception:  # noqa: BLE001

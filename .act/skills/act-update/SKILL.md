@@ -61,6 +61,9 @@ already past the newest release keeps its state.
    section with heading and explanation translated, marks (`<!-- act:... -->`) unchanged. Show the diff, archive the
    todo (`entries.py archive`) and commit the config.md change as its own commit right after the update's commit, its
    message naming the update. A gap that is only a missing mark gets only the mark under the existing heading.
+   Each row of the todo names the value that applies now; a row without `scaffold:` goes in as it stands, a row marked
+   `scaffold: <value>` goes in with the value that applies now (behavior unchanged) and all of them get one bundled
+   inbox question, per key: keep the value that applies now (recommended) · take the scaffold's value.
 10. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
 
 ## `.act/` pulled in some other way

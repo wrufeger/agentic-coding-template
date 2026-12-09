@@ -3927,19 +3927,29 @@ _PLACEHOLDER_RE = re.compile(r"<[A-Za-z][A-Za-z0-9-]*>")
 
 
 def _todo_row(key: str, value: str, language: str) -> str:
-    """`key` [default]; a default that holds a `<name>` placeholder is no value to copy, so the todo
-    says there is no fixed default instead of showing it."""
+    """`key` [applies now: <value>], and `key` [applies now: <value> · scaffold: <value>] where the
+    scaffold's value differs from what the code uses while the row is missing (actlib.config_default;
+    a key it does not know shows the scaffold's value). A scaffold value that holds a `<name>`
+    placeholder is no value to copy, so the todo says there is no fixed default instead of showing it."""
     if _PLACEHOLDER_RE.search(value):
         value = actlib.localized(
             language,
             "no fixed default: the value that applies while the key is missing (see the scaffold's explanation)",
             "kein fester Standard: der Wert, der gilt, solange der Schlüssel fehlt (siehe Erklärung im Gerüst)")
-    return f"`{key}` [{value}]"
+        return f"`{key}` [{value}]"
+    applies = actlib.config_default(key)
+    if applies is None:
+        applies = value
+    label = actlib.localized(language, "applies now", "gilt jetzt")
+    if applies == value:
+        return f"`{key}` [{label}: {applies or '-'}]"
+    scaffold = actlib.localized(language, "scaffold", "Gerüst")
+    return f"`{key}` [{label}: {applies or '-'} · {scaffold}: {value or '-'}]"
 
 
 def file_config_scaffold_todo(root: Path) -> list[Path]:
-    """With --inbox: one todo listing the gaps of check_config_scaffold with the scaffold's default
-    values, then the marker with the scaffold's sha256, so the same scaffold state is not filed
+    """With --inbox: one todo listing the gaps of check_config_scaffold with the value that applies
+    now and, where it differs, the scaffold's (_todo_row), then the marker with the scaffold's sha256, so the same scaffold state is not filed
     again. Returns the todo written, none without a gap or while the marker matches. Best effort: a
     todo that cannot be written is skipped with a warning and no marker, so the next run tries again."""
     digest = _scaffold_sha256(root)
@@ -3949,8 +3959,8 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
     language = actlib.docs_language(root)
     lines = [actlib.localized(
         language,
-        "The scaffold `.act/skeleton/config.md` has settings that `docs/ai/config.md` lacks (default values in brackets):",
-        "Das Gerüst `.act/skeleton/config.md` hat Einstellungen, die `docs/ai/config.md` fehlen (Standardwerte in Klammern):")]
+        "The scaffold `.act/skeleton/config.md` has settings that `docs/ai/config.md` lacks (the value that applies now in brackets):",
+        "Das Gerüst `.act/skeleton/config.md` hat Einstellungen, die `docs/ai/config.md` fehlen (der Wert, der jetzt gilt, in Klammern):")]
     lines.append("")
     for gap in gaps:
         if gap.mark_only:
@@ -3977,7 +3987,14 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
         "archiviert dieses Todo.") + " " + actlib.localized(
             language,
             "Where only a mark is missing, the mark goes on the line after the existing heading and nothing else is added.",
-            "Fehlt nur eine Marke, kommt sie in die Zeile nach der vorhandenen Überschrift, sonst wird nichts ergänzt."), ""]
+            "Fehlt nur eine Marke, kommt sie in die Zeile nach der vorhandenen Überschrift, sonst wird nichts ergänzt.") + " " + actlib.localized(
+            language,
+            "A row with no difference is entered at once. A row marked with `scaffold:` is entered with the value that "
+            "applies now, so nothing changes silently, and all of them go into one bundled inbox question that lists "
+            "each key with the choices: keep the value that applies now (recommended) · take the scaffold's value.",
+            "Eine Zeile ohne Abweichung wird sofort eingetragen. Eine Zeile mit `Gerüst:` wird mit dem Wert eingetragen, "
+            "der jetzt gilt, damit sich nichts still ändert, und alle zusammen kommen in eine gebündelte Inbox-Frage, die "
+            "je Schlüssel nennt: den Wert behalten, der jetzt gilt (empfohlen) · den Wert des Gerüsts übernehmen."), ""]
     title = actlib.localized(language, "Add missing settings to docs/ai/config.md",
                              "Fehlende Einstellungen in docs/ai/config.md ergänzen")
     try:

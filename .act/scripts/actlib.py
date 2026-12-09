@@ -1475,6 +1475,14 @@ def normalize_language(value: str, allow_auto: bool = False) -> Optional[str]:
 CONFIG_SCHEMA: dict[str, ConfigKey] = _build_config_schema()
 
 
+def config_default(key: str) -> Optional[str]:
+    """The value that applies while the row of `key` is missing from docs/ai/config.md: the schema's
+    default, which the readers agree with (a probe holds the check modes to it). None for a key the
+    schema does not know."""
+    entry = CONFIG_SCHEMA.get(key)
+    return entry.default if entry is not None else None
+
+
 def language_settings(config: dict[str, str]) -> tuple[str, str]:
     """(chat language, docs language) from a read_config() result. `language-chat` defaults to
     "auto" (follow the owner's own messages), `language-docs` to "en". A config.md from before

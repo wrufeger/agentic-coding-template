@@ -74,6 +74,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- The `config-scaffold` todo names the value that applies while a key is missing and marks where the scaffold differs (`outside-root`); act-update enters such a row with that value and asks once, never changing a check silently.
+- Status line under GitHub Copilot: the context segment reads Copilot's live context field, never a session total, and caps the limit at 80 % of Copilot's window, where Copilot compacts on its own.
 - Under GitHub Copilot on Windows a writing worker binds to its `Write scope:` by claim (role, session, `agent_id`); an unbound one gets a note instead of the precaution block; `SubagentStop` ends its entry.
 - `worker_scopes.py --free <id>` frees an entry registered under Copilot on Windows without `CLAUDE_CODE_SESSION_ID`; `worker-cap` finds the `Cap:` line of a claimed Copilot worker.
 - The precaution block of `worker-write-scope` says that binding the worker failed and names the way out, instead of asking for a `Write scope:` line.
