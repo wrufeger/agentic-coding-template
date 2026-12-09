@@ -775,6 +775,27 @@ def read_advisory_lines(root: Path) -> list[str]:
         return []
 
 
+def read_template_line(root: Path, config: dict[str, str]) -> Optional[str]:
+    """The template line under "Status" (board_sections.template_line(): files only); None when it cannot be made."""
+    try:
+        import board_sections
+        return board_sections.template_line(root, config)
+    except Exception:
+        return None
+
+
+def read_setup_lines(root: Path, config: dict[str, str], shared: bool, part: str) -> Optional[list[str]]:
+    """The body of the "Feedback" (`part` feedback) or "Configuration" (`part` configuration) section; `shared`
+    for the versioned board, which leaves out what differs per machine. None when board_sections.py cannot be used."""
+    try:
+        import board_sections
+        if part == "feedback":
+            return board_sections.feedback_lines(root, config, shared)
+        return board_sections.configuration_lines(root, config, shared)
+    except Exception:
+        return None
+
+
 def _more_inbox(count: int) -> str:
     return f"… +{count} more (docs/ai/inbox/)"
 
@@ -803,11 +824,17 @@ def render_board(
     hidden_answered: int = 0,
     own_entries: Optional[list[str]] = None,
     hidden_own: int = 0,
+    template_line: Optional[str] = None,
+    feedback_lines: Optional[list[str]] = None,
+    config_lines: Optional[list[str]] = None,
 ) -> str:
     """`hidden_mine`, `hidden_all`, `hidden_answered` and `hidden_own` (entries cut from the lists above) each add one
     `… +N more (docs/ai/inbox/)` line below their list; nothing is added when they are 0. `own_entries` (the
     assistant's own work) is its own list below "Answered"; without any, the block is left out.
-    `update_line` (a pending template update) goes under "Status" when that section is shown.
+    `update_line` (a pending template update) goes under "Status" when that section is shown, `template_line` (the
+    installed template and the newer tags the background check saw) right above it. `feedback_lines` make the section
+    "Feedback" after "Status", `config_lines` the section "Configuration" at the end (board_sections.py); each is
+    left out when None.
     `advisory_lines` (active critical template advisories) go right below the title, whatever sections follow.
     `footer` False leaves the closing "Generated" lines out (the session-start excerpt).
     `generated_at` None (mode `shared`) leaves the timestamp out; with `commit` and `dirty` None
@@ -828,8 +855,15 @@ def render_board(
             lines.append("- Last commit: n/a (no commits yet)")
         if dirty is not None:
             lines.append(f"- Working tree: {'has uncommitted changes' if dirty else 'clean'}")
+        if template_line:
+            lines.append(f"- {template_line}")
         if update_line:
             lines.append(f"- {update_line}")
+        lines.append("")
+
+    if feedback_lines:
+        lines.append("## Feedback")
+        lines.extend(feedback_lines)
         lines.append("")
 
     if ledger_entries is not None:
@@ -896,6 +930,11 @@ def render_board(
             lines.extend(f"- {title}" for title in backlog_titles)
         else:
             lines.append("- (none)")
+        lines.append("")
+
+    if config_lines:
+        lines.append("## Configuration")
+        lines.extend(config_lines)
         lines.append("")
 
     if footer:
@@ -1235,6 +1274,9 @@ def main(argv: list[str]) -> int:
         advisory_lines=read_advisory_lines(root),
         hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
         own_entries=own_entries, hidden_own=hidden_own,
+        template_line=read_template_line(root, config),
+        feedback_lines=read_setup_lines(root, config, False, "feedback"),
+        config_lines=read_setup_lines(root, config, False, "configuration"),
     )
 
     board_path = root / board_rel
@@ -1252,6 +1294,8 @@ def main(argv: list[str]) -> int:
             others=others_own_files if others_value == "on" else None,
             hidden_mine=hidden_mine, hidden_all=hidden_all, hidden_answered=hidden_answered,
             own_entries=own_entries, hidden_own=hidden_own,
+            feedback_lines=read_setup_lines(root, config, True, "feedback"),
+            config_lines=read_setup_lines(root, config, True, "configuration"),
         )
         actlib.write_text_lf(root / "docs" / "ai" / versioned_name, versioned_content)
 

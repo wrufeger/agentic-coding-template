@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -161,6 +162,58 @@ def _version_tuple(text: str) -> Optional[tuple[int, int, int]]:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
 
 
+_CACHE_NAME = "update-check-cache.json"
+_CACHE_PACKAGES_MAX = 300
+_CACHE_TEXT_MAX = 300
+
+
+def _store_cache_part(root: Path, key: str, value: dict) -> None:
+    """Put `value` under `key` in .act-local/update-check-cache.json (the tags and the package indexes the
+    background check saw, read by the board; never fetched by the board itself). The other keys stay.
+    Best-effort: a link below .act-local, an unreadable file or an I/O problem leaves it as it was."""
+    path = root / ".act-local" / _CACHE_NAME
+    if not actlib.local_write_ok(root, path):
+        return
+    data: dict = {}
+    try:
+        if path.is_file():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            data = loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        data = {}
+    data[key] = value
+    write_json_atomic(path, data)
+
+
+def _run_index_lookup(root: Path) -> None:
+    """The package half of the cache: the index.json of every source in `packages-sources` (packages.py's own
+    reader: https or a local folder, its size and time limits), the first source that lists an id wins, as
+    `fetch` takes it. Stored are the id, the version and the start of the text `contents`. Nothing is
+    written when no source could be read, so an earlier answer stays. Never raises."""
+    try:
+        import packages  # deferred like update: a broken packages.py must not stop the other lookups
+        found: dict[str, dict] = {}
+        read_any = False
+        for place in packages._sources(None, root):
+            try:
+                with packages._short_net(packages.LIST_TIMEOUT):
+                    rows = packages._within(
+                        packages.LIST_TIMEOUT,
+                        lambda: packages._index_rows(
+                            packages._source_get(place)("index.json", packages.MAX_INDEX_BYTES), place),
+                        f"`{place}`")
+            except (packages.FetchTimeout, packages.PackageRefused):
+                continue
+            read_any = True
+            for row in rows:
+                if len(found) < _CACHE_PACKAGES_MAX:
+                    found.setdefault(row.id, {"version": row.version, "contents": row.contents[:_CACHE_TEXT_MAX]})
+        if read_any:
+            _store_cache_part(root, "indexes", {"checked": datetime.now().date().isoformat(), "packages": found})
+    except Exception:
+        pass
+
+
 def _remote_release_available(root: Path) -> Optional[dict]:
     """The newest stable release tag (vX.Y.Z or X.Y.Z, no pre-release) of the source as
     {"release": tag, "release_commit": commit}; {} when the source answered but has no such tag; None
@@ -185,10 +238,18 @@ def _remote_release_available(root: Path) -> Optional[dict]:
         else:
             commits[tag] = commit
     best: Optional[tuple[tuple[int, int, int], str, str]] = None
+    found_versions: list[tuple[int, int, int]] = []
     for tag, commit in commits.items():
         version = _version_tuple(tag)
+        if version is not None:
+            found_versions.append(version)
         if version is not None and (best is None or version > best[0]):
             best = (version, tag, peeled.get(tag, commit))
+    # the same answer also feeds the board's template line: every stable tag, read from the file there
+    _store_cache_part(root, "tags", {
+        "checked": datetime.now().date().isoformat(),
+        "list": [".".join(str(part) for part in version) for version in sorted(set(found_versions))[-30:]],
+    })
     if best is None:
         return {}
     return {"release": best[1], "release_commit": best[2]}
@@ -318,6 +379,7 @@ def _run_update_check_worker(root: Path) -> int:
         _run_update_lookup(root)
     except Exception:
         pass
+    _run_index_lookup(root)
     advisories.join()
     return 0
 

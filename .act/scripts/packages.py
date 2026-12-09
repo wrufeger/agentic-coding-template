@@ -130,6 +130,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -138,7 +139,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator, Optional, TypeVar
 
 import actlib
 import config
@@ -712,6 +713,7 @@ NET_DEADLINE = 120      # seconds a whole download may take
 VERIFY_TIMEOUT = 20     # seconds ssh-keygen may take
 LIST_TIMEOUT = 8        # seconds `list` waits for the index.json of one source (the whole read, not one operation)
 GIT_TIMEOUT = 15        # seconds one git call of `list` may take
+ORIGIN_CHECKS = ("verified", "unverified")  # the only `check` values a lock entry has been given
 FETCHED_FILE = "fetched.json"  # in .act-local/packages/: per zip name where `fetch` got it, its sha256 and the day
 SIGNERS_FILE = ".act/package-signers"
 LOCAL_SIGNERS_FILE = "docs/ai/local/package-signers"  # the project's own keys, same form; never part of the template
@@ -1471,19 +1473,38 @@ def _packages_base(root: Path) -> Path:
     return root / ".act-local" / "packages"
 
 
+class FetchedDamaged(PackageRefused):
+    """`.act-local/packages/fetched.json` exists but cannot be used. Nothing may then be taken for a local zip: a fetched
+    zip would pass as a local one, and an old one would win over a newer release."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(f"`.act-local/packages/{FETCHED_FILE}` is damaged ({why}), so it is unknown which zips `fetch` wrote; "
+                         f"delete that file and the zips beside it that `fetch` wrote, then run `fetch` again")
+
+
 def _read_fetched(root: Path) -> dict[str, dict]:
     """What `fetch` recorded in `.act-local/packages/fetched.json`: zip name -> {source, sha256, date}. A file that is
-    missing, is no plain file, cannot be read or is of another shape gives {}: every zip is then a local one."""
+    missing gives {}: every zip is then a local one. A file that is no plain file, cannot be read or is of another shape
+    raises FetchedDamaged (a PackageRefused naming the file and the way out)."""
     path = _packages_base(root) / FETCHED_FILE
     try:
         info = os.lstat(path)
-        if actlib.is_redirect(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_INDEX_BYTES:
-            return {}
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        raise FetchedDamaged(f"{type(error).__name__}")
+    try:
+        if actlib.is_redirect(info) or not stat.S_ISREG(info.st_mode):
+            raise FetchedDamaged("a link or no plain file")
+        if info.st_size > MAX_INDEX_BYTES:
+            raise FetchedDamaged(f"more than {MAX_INDEX_BYTES} bytes")
         data = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError):  # a file that is not UTF-8 raises UnicodeDecodeError, a ValueError
-        return {}
+    except OSError as error:
+        raise FetchedDamaged(f"{type(error).__name__}")
+    except ValueError:  # a file that is not UTF-8 raises UnicodeDecodeError, a ValueError
+        raise FetchedDamaged("no valid UTF-8 JSON")
     if not isinstance(data, dict):
-        return {}
+        raise FetchedDamaged("no JSON object")
     return {name: item for name, item in data.items() if isinstance(item, dict)}
 
 
@@ -1512,7 +1533,11 @@ def _is_release_zip(records: dict[str, dict], path: Path) -> bool:
 
 def _forget_fetched(root: Path, names: list[str]) -> None:
     """Drop the records of zips that were deleted (the file goes with the last record)."""
-    records = _read_fetched(root)
+    try:
+        records = _read_fetched(root)
+    except FetchedDamaged as error:
+        print(f"remove: {error}", file=sys.stderr)
+        return
     left = {name: item for name, item in records.items() if name not in names}
     if left == records:
         return
@@ -1559,7 +1584,11 @@ def _fetch_into(package_id: str, place: Optional[str], root: Path) -> tuple[int,
             continue
         version, zip_bytes, sig_bytes = found
         name = f"{package_id}-{version}.zip"
-        records = _read_fetched(root)
+        try:
+            records = _read_fetched(root)
+        except FetchedDamaged as error:
+            print(f"fetch: {error}; nothing was kept", file=sys.stderr)
+            return 1, None
         records[name] = {"source": source, "sha256": hashlib.sha256(zip_bytes).hexdigest(),
                          "date": datetime.date.today().isoformat()}
         try:
@@ -1895,17 +1924,25 @@ def _is_older(new: object, old: object) -> bool:
     return low is not None and high is not None and low < high
 
 
-def _provenance(root: Path, staged: Staged) -> str:
-    """`release` for a zip that `fetch` wrote from an `https://` source (listed in fetched.json under its name with the
-    sha256 of the zip that was staged and that source), `local` for any other zip, for a folder and for a zip fetched from
-    a source folder the owner named."""
+def _provenance(root: Path, staged: Staged) -> tuple[str, str]:
+    """(origin, mark). Origin is `release` for a zip that `fetch` wrote from an `https://` source (listed in fetched.json
+    under its name with the sha256 of the zip that was staged and that source), `local` for any other zip, for a folder
+    and for a zip fetched from a source folder the owner named. The mark is empty for the plain cases (a zip with no
+    record, a record of an `https://` source) and names what fetched.json says otherwise (a source folder, a record
+    that does not fit the zip): the `--yes` code covers it, so a fetched.json changed after the plan refuses the run.
+    A damaged fetched.json raises FetchedDamaged."""
     if staged.zip_path is None or staged.copy is None:
-        return "local"
+        return "local", ""
     record = _read_fetched(root).get(staged.zip_path.name)
+    if record is None:
+        return "local", ""
     digest = _file_sha256(staged.copy)
-    if record is None or digest is None or record.get("sha256") != digest:
-        return "local"
-    return "release" if str(record.get("source") or "").lower().startswith("https://") else "local"
+    if digest is None or record.get("sha256") != digest:
+        return "local", "record does not fit the zip"
+    source = str(record.get("source") or "")
+    if source.lower().startswith("https://"):
+        return "release", ""
+    return "local", f"record names the source {source}"
 
 
 def _prepare(arg: str, root: Path, source: Optional[Path] = None, expect_id: Optional[str] = None) -> Candidate:
@@ -1929,8 +1966,11 @@ def _prepare(arg: str, root: Path, source: Optional[Path] = None, expect_id: Opt
             reasons.append(f"not admitted: {note}")
         if reasons:
             raise PackageRefused(reasons)
-        entry = lock_entry(result, zip_name or f"folder {source.name}", state, _provenance(root, staged))
+        origin_from, mark = _provenance(root, staged)
+        entry = lock_entry(result, zip_name or f"folder {source.name}", state, origin_from)
         digest = raw_hash(staged.folder, result.files)
+        if mark:
+            digest = hashlib.sha256(f"{digest}\n{mark}\n".encode("utf-8")).hexdigest()
         return Candidate(staged, result, state, why, note, entry, digest[:CODE_LENGTH], source, digest)
     except BaseException:
         discard(staged)
@@ -2886,19 +2926,53 @@ def _local_sources(root: Path, packages: dict[str, dict]) -> dict[str, _Local]:
     return found
 
 
-def _available(sources: list[str], short: bool) -> tuple[dict[str, str], list[str]]:
+T = TypeVar("T")
+
+
+def _within(seconds: float, work: Callable[[], T], what: str) -> T:
+    """`work()` on a helper thread, given up after `seconds`: the time limits of a socket do not cover the resolution of a
+    name, which may block much longer. A call that is given up goes on in the background (a daemon thread) and its result
+    is dropped; FetchTimeout then. What `work` raises is raised here."""
+    outcome: list = []
+
+    def run() -> None:
+        try:
+            outcome.append((True, work()))
+        except BaseException as error:  # handed to the caller below, whatever it is
+            outcome.append((False, error))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if not outcome:
+        raise FetchTimeout(f"{what} did not answer within {seconds:g} s")
+    ok, value = outcome[0]
+    if not ok:
+        raise value
+    return value
+
+
+def _available(sources: list[str], short: bool, kinds: Optional[dict[str, str]] = None) -> tuple[dict[str, str], list[str]]:
     """id -> version as the `index.json` files of the sources list it (the first source that lists an id wins, as `fetch`
-    takes it), and one reason for each source that could not be read. With `short` the time limits are LIST_TIMEOUT."""
+    takes it), and one reason for each source that could not be read. With `short` the whole read of one source, the
+    resolution of its name included, is held to LIST_TIMEOUT. With `kinds` it also gets id -> `local` (the source is a
+    folder) or `release` (an https:// address) for the source that listed the id."""
     found: dict[str, str] = {}
     problems: list[str] = []
     for place in sources:
         try:
-            with _short_net(LIST_TIMEOUT) if short else contextlib.nullcontext():
+            if short:
+                with _short_net(LIST_TIMEOUT):
+                    rows = _within(LIST_TIMEOUT, lambda: _index_rows(_source_get(place)("index.json", MAX_INDEX_BYTES), place),
+                                   f"`{place}`")
+            else:
                 rows = _index_rows(_source_get(place)("index.json", MAX_INDEX_BYTES), place)
         except (FetchTimeout, PackageRefused) as error:
             problems.append(f"{place}: {' '.join(str(error).split())}")
             continue
         for row in rows:
+            if row.id not in found and kinds is not None:
+                kinds[row.id] = "release" if SCHEME_RE.match(place) else "local"
             found.setdefault(row.id, row.version)
     return found, problems
 
@@ -2927,12 +3001,14 @@ class _StepFailed(Exception):
         super().__init__(f"exit {code}")
 
 
-def _gather_updates(root: Path, ids: Optional[list[str]], place: Optional[str] = None) -> tuple[list[Candidate], list[str], bool]:
+def _gather_updates(root: Path, ids: Optional[list[str]], place: Optional[str] = None,
+                    rejected: Optional[list[str]] = None) -> tuple[list[Candidate], list[str], bool]:
     """For each installed package of `ids` (all when None), in id order, the package with a version newer than the
     installed one, staged and checked: a local source first (not with `place`, a source the owner named), else a zip
     fetched from the sources. Gives (candidates, reasons a source could not be read, whether no source could be read at
     all). A package that is refused raises PackageRefused naming it, a fetch that fails _StepFailed; the staging of the
-    ones already made is removed first. The caller removes the staging of the candidates (`discard`)."""
+    ones already made is removed first. With a `rejected` list a refused package is instead put there (one line, its id
+    first) and the others go on. The caller removes the staging of the candidates (`discard`)."""
     packages = actlib.read_packages(root)
     local = _local_sources(root, packages) if place is None else {}
     released: Optional[dict[str, str]] = None
@@ -2962,8 +3038,12 @@ def _gather_updates(root: Path, ids: Optional[list[str]], place: Optional[str] =
                 path = kept
             try:
                 candidates.append(_prepare(str(path), root, path, package_id))
+            except FetchedDamaged:
+                raise
             except PackageRefused as error:
-                raise PackageRefused([f"{package_id}: {reason}" for reason in error.reasons])
+                if rejected is None:
+                    raise PackageRefused([f"{package_id}: {reason}" for reason in error.reasons])
+                rejected.extend(f"{package_id}: {reason}" for reason in error.reasons)
     except BaseException:
         _discard_all(candidates)
         raise
@@ -3077,8 +3157,9 @@ def cmd_update(code: Optional[str], root: Path) -> int:
     if not actlib.read_packages(root):
         print("all packages up to date")
         return 0
+    rejected: list[str] = []
     try:
-        candidates, problems, unread = _gather_updates(root, None)
+        candidates, problems, unread = _gather_updates(root, None, rejected=rejected)
     except PackageRefused as error:
         return _print_refused("update", error.reasons)
     except _StepFailed as failed:
@@ -3086,7 +3167,13 @@ def cmd_update(code: Optional[str], root: Path) -> int:
     try:
         for problem in problems:
             print(f"update: source not read: {problem}", file=sys.stderr)
+        if rejected:
+            print("update: left out, not updated (the others go on):", file=sys.stderr)
+            for reason in rejected:
+                print(f"- {reason}", file=sys.stderr)
         if not candidates:
+            if rejected:
+                return 1
             if unread:
                 print("update: no source answered, so nothing can be said about newer versions", file=sys.stderr)
                 return 1
@@ -3156,7 +3243,10 @@ def cmd_install(package_id: str, place: Optional[str], code: Optional[str], root
             _discard_all(candidates)
     chosen = named
     if chosen is None and index_place is None:
-        here = _local_sources(root, packages).get(package_id)
+        try:
+            here = _local_sources(root, packages).get(package_id)
+        except PackageRefused as error:
+            return _print_refused(package_id, error.reasons)
         chosen = here.path if here is not None else None
     if chosen is None:
         exit_code, kept = _fetch_into(package_id, index_place, root)
@@ -3167,10 +3257,23 @@ def cmd_install(package_id: str, place: Optional[str], code: Optional[str], root
                    closing="dry run: nothing was installed (a zip fetched for it and its signature stay in .act-local/packages/)")
 
 
+LOG_CANDIDATES = 20     # commits of the lock that `list` looks at, oldest first, to find the one that holds a package
+
+
+def _lock_has_package(text: str, package_id: str) -> bool:
+    """True when the lock text holds `package_id` as an entry of its `packages` record."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    packages = data.get(actlib.PACKAGES_LOCK_KEY) if isinstance(data, dict) else None
+    return isinstance(packages, dict) and isinstance(packages.get(package_id), dict)
+
+
 def _git_days(root: Path, ids: list[str]) -> dict[str, str]:
     """For a package that the lock records without an `installed` day: the day (YYYY-MM-DD) of the oldest commit of
-    `.act-lock.json` that holds the id (`git log --reverse -S`), `?` without git, without a repository of the
-    project's own or without a hit."""
+    `.act-lock.json` that holds the id as a package (`git log --reverse -G`, then the lock of that commit read), `?`
+    without git, without a repository of the project's own or without a hit."""
     days = {package_id: "?" for package_id in ids}
     git = _find_program("git") if ids else None
     if git is None:
@@ -3185,10 +3288,20 @@ def _git_days(root: Path, ids: list[str]) -> dict[str, str]:
         if top.returncode != 0 or not os.path.samefile(top.stdout.strip(), root):
             return days
         for package_id in ids:
-            found = run_git("log", "--reverse", "--format=%cs", "-S", f'"{package_id}"', "--", LOCK_REL)
-            first = found.stdout.strip().splitlines()[:1]
-            if found.returncode == 0 and first and _DAY_RE.match(first[0]):
-                days[package_id] = first[0]
+            # commits that change the number of `"<id>": {` (the form the lock is written in); the first whose lock holds
+            # the id under `packages` is the install (an entry's own key of the same name, `version` or `config`, is no
+            # package)
+            found = run_git("log", "--reverse", "--format=%H %cs", "-S", f'"{package_id}": {{', "--", LOCK_REL)
+            if found.returncode != 0:
+                continue
+            for line in found.stdout.strip().splitlines()[:LOG_CANDIDATES]:
+                commit, _, day = line.partition(" ")
+                if not _DAY_RE.match(day):
+                    continue
+                shown = run_git("show", f"{commit}:{LOCK_REL}")
+                if shown.returncode == 0 and _lock_has_package(shown.stdout, package_id):
+                    days[package_id] = day
+                    break
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     return days
@@ -3200,7 +3313,14 @@ def _entry_origin(entry: dict) -> str:
     origin_from = entry.get("from")
     if origin_from == "local" or (origin_from is None and str(entry.get("source") or "").startswith("folder ")):
         return "local"
-    return str(entry.get("check") or "-")
+    check = entry.get("check")
+    if not check:
+        return "-"
+    if check in ORIGIN_CHECKS:
+        return check
+    # `packages.py` has only ever written `verified` or `unverified` there (the history of this file shows no other
+    # value), so nothing older can be mapped: show what the lock holds, cut to one short line
+    return f"legacy ({' '.join(str(check).split())[:30]})"
 
 
 def cmd_list(place: Optional[str], root: Path) -> int:
@@ -3215,8 +3335,13 @@ def cmd_list(place: Optional[str], root: Path) -> int:
     packages = actlib.read_packages(root)
     resting = _resting_folders(root, packages)
     sources = _sources(place, root)
-    released, problems = _available(sources, short=True)
-    local = _local_sources(root, packages)
+    kinds: dict[str, str] = {}
+    released, problems = _available(sources, short=True, kinds=kinds)
+    damaged = ""
+    try:
+        local = _local_sources(root, packages)
+    except FetchedDamaged as error:  # no zip counts as a local source while it is unknown which ones `fetch` wrote
+        local, damaged = {}, str(error)
     ids = sorted(set(packages) | set(released) | set(local))
     days = _git_days(root, [package_id for package_id in ids if package_id in packages
                             and not isinstance(packages[package_id].get("installed"), str)])
@@ -3230,7 +3355,8 @@ def cmd_list(place: Optional[str], root: Path) -> int:
             rows.append([package_id, f"{installed} ({day})", pick.version if pick else "-",
                          "yes" if pick is not None and _is_older(installed, pick.version) else "-", _entry_origin(entry)])
         else:
-            rows.append([package_id, "-", pick.version if pick else "-", "-", "local" if pick and pick.kind == "local" else "release"])
+            is_local = pick is not None and (pick.kind == "local" or kinds.get(package_id) == "local")
+            rows.append([package_id, "-", pick.version if pick else "-", "-", "local" if is_local else "release"])
     if not rows and not resting:
         print("no packages")
     if rows:
@@ -3251,6 +3377,8 @@ def cmd_list(place: Optional[str], root: Path) -> int:
         print("resting in .act-local/packages/ (not in the lock):")
         for name in resting:
             print(f"  {name}")
+    if damaged:
+        print(f"hint: no zip counts as a local source: {damaged}")
     if problems:
         print(f"hint: available versions not read ({'; '.join(problems)[:300]}); check `packages-sources` and the network, "
               "or name a folder with --source")

@@ -337,7 +337,7 @@ refuses") treats `block` as `warn`.
 | `commit-hashes-repos` | none | further repositories `commit-hashes` looks in: `none`, or a comma-separated list of paths, each relative to the project root or absolute, e.g. `../agentic-coding-template`; a journal can name commits of another repository; a pipe character inside the value gets a backslash in front of it |
 | `cd-git` | block | a Bash call with `cd`/`pushd` and `git` in one chain is refused and `git -C <folder> <command>` in a call of its own named, because Claude Code asks the owner for approval each time for that combination; runs only when `tools` holds `claude-code`; a `cd` into the folder the call runs in does not count; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
 | `update-branch-hint` | warn | update or settings import on a branch other than the default one: one note that the others get it only with the merge — never refuses, `block` counts as `warn`, `off` drops the note |
-| `update-check` | block | at session start: a note if `.act/` was pulled in without `update.py`, and — checked at most once a day — a note that the template has moved on, repeated at every start and shown on the board and in the status line until the update is installed; never refuses, `off` skips both |
+| `update-check` | block | at session start: a note if `.act/` was pulled in without `update.py`, and — checked at most once a day — a note that the template has moved on, repeated at every start and shown on the board and in the status line until the update is installed; the same daily run notes the newer template tags and reads the `index.json` of each `packages-sources` entry for the board; never refuses, `off` skips all of it |
 | `docs-order` | warn | `act-doctor` only, never refuses: a folder under `docs/project/` with five or more entries and no `README.md`, a file its `README.md` does not name, an index line without a file, a dead relative link, a concept whose questions are all answered; `block` counts as `warn`, `off` skips it (`R-docs-order`) |
 | `changelog-length` | warn | `act-doctor` only, never refuses: an entry under `[Unreleased]` in `CHANGELOG.md` longer than 250 characters (its lines joined), named with its first words; `block` counts as `warn`, `off` skips it |
 | `own-rules-budget` | 6000 | `act-doctor` only, never refuses: the characters the "Own rules" sections of `docs/ai/local/rules.md` and `docs/project/coding_rules.md` may have together, files they import with `@` included (each once, not those under `.act/` or outside the project), before one warning names the size and up to five lines that read like history (a date, an entry identifier, "formerly … since …") and the hint to send what of them would help the template as feedback; `off` or `0` skips it |
@@ -407,7 +407,8 @@ refused in every mode; the plan, the diff and your yes apply in every mode. Deta
 
 `packages-sources`: a comma-separated list of places `packages.py fetch <id>` looks in, in this order: an `https://`
 address or a local folder, each holding an `index.json`; a pipe character inside the value gets a backslash in front
-of it.
+of it. The daily background check (`update-check`) also reads each `index.json` once a day for the package list on
+the board; `update-check: off` stops that too.
 
 `packages-update`: `ask` \| `off`. `ask` (the default): after a template update `act-update` shows the diff of every
 installed package whose source has a newer version and asks; `off` leaves packages alone.

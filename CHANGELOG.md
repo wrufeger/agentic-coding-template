@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- The board shows the template version, channel and newer tags in `## Status`, and gets a `## Feedback` and a `## Configuration` section (paths, addresses and commands appear only as "set").
 - `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started (registered root or its newer descendant); ports `run` names count as the owner's.
 - `act_local_tidy.py --folder <YYYYMMDD>-<slug>` removes a dated throwaway folder; `--task` stops that task's and every expired test server first, and a folder with a live registered test server stays.
 - Session-start note for live test servers, and a note to the orchestrator when a worker ends while its test server still runs.
@@ -48,6 +49,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- The daily background check also reads each `packages-sources` index, so the board can show what is available.
+- `packages.py update` leaves out a package refused at staging (bad signature, unreadable zip, unverified under `block`, `requires-template`) and updates the rest.
 - `R-safe-dev-server` and `CR-nuxt-*` test rules point to `test_env.py` (`topics/test-env.md`) for projects with the test-env section.
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
 - Feedback with scope `c` also sends the checks' refusal counts (`refusals` per role, `refusal_classes` per class) as growth since the last send, kept per day so that pruned days are not counted twice.
@@ -74,6 +77,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `packages.py`: install date of a package named like a lock key; a damaged `fetched.json` no longer turns zips local; the list time limit covers name resolution; `list --source <folder>` says `local`; old check values show as `legacy (…)`.
+- `packages.py`: a changed `fetched.json` between plan and `--yes` stops the run (partial: a record deleted entirely is not caught).
 - The `config-scaffold` todo names the value that applies while a key is missing and marks where the scaffold differs (`outside-root`); act-update enters such a row with that value and asks once, never changing a check silently.
 - Status line under GitHub Copilot: the context segment reads Copilot's live context field, never a session total, and caps the limit at 80 % of Copilot's window, where Copilot compacts on its own.
 - Under GitHub Copilot on Windows a writing worker binds to its `Write scope:` by claim (role, session, `agent_id`); an unbound one gets a note instead of the precaution block; `SubagentStop` ends its entry.
