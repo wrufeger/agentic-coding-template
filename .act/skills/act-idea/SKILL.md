@@ -25,7 +25,7 @@ nothing**: ends with a backlog item and, if picked up now, a task; building happ
    but is missing from the old build; where going back to the old build is not enough, the way back is a backup taken
    before the deploy and its restore. "Do nothing" is a real option, with its consequences. Where the requirement
    is still unclear, a throwaway prototype is an option of its own: time-boxed, in the throwaway
-   folder (`.act-local/tmp/<YYYYMMDD>-<slug>/`, `R-work-throwaway`), discarded afterwards, its findings go into the concept. An option that brings a new
+   folder (`.act-local/tmp/<YYYYMMDD>-<slug>/`, `R-work-throwaway`), discarded afterwards (`python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>`), its findings go into the concept. An option that brings a new
    dependency or a paid service is set against building it in the project, and the other way
    round — weighed on maintenance, security, lock-in and running cost, not on build effort alone.
 4. **Put it to the human** as a question in the inbox (`python .act/scripts/entries.py new

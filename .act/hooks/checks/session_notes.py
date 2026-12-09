@@ -1,5 +1,5 @@
-"""Session start, notes: inbox counts and the staleness hints for the docs audit, the dependency check
-and archive compaction.
+"""Session start, notes: inbox counts, the staleness hints for the docs audit, the dependency check
+and archive compaction, and the note on registered test servers that still run.
 
 Split out of session.py, which keeps the entry point and the order of the sub-steps."""
 from __future__ import annotations
@@ -369,3 +369,24 @@ def _compact_due_note(root: Path, config: dict[str, str]) -> Optional[str]:
     return (f"[act] note: archive compaction is due ({'; '.join(reasons)}; limits {max_days}d / {max_files} files): "
             f"{foldable} entr(ies) older than {_COMPACT_KEEP_DAYS} days to merge, no worker -- act-compact at the next "
             "task boundary (archive-compact in docs/ai/config.md)")
+
+
+_TEST_ENV_SHOWN = 5  # servers named in the note; the rest are counted
+
+
+def _test_env_note(root: Path) -> Optional[str]:
+    """A note, at every session start, naming the test servers that test_env.py registered under
+    `.act-local/test-env/` and whose process still exists; None when there are none or the folder is absent.
+    A PID check only (test_env.entry_alive): no PowerShell, no port scan, so the session start stays fast. Not
+    rate-limited: a server that keeps running is worth naming every time."""
+    if not (root / ".act-local" / "test-env").is_dir():
+        return None
+    import test_env
+    live = test_env.live_entries(root)
+    if not live:
+        return None
+    named = [f"port {entry.port}" + (f" task {entry.task}" if entry.task else "") for entry in live[:_TEST_ENV_SHOWN]]
+    if len(live) > _TEST_ENV_SHOWN:
+        named.append(f"{len(live) - _TEST_ENV_SHOWN} more")
+    return (f"[act] note: test-env: {len(live)} registered test server(s) still running ({', '.join(named)}) -- "
+            "python .act/scripts/test_env.py list; stop with python .act/scripts/test_env.py stop <port>")

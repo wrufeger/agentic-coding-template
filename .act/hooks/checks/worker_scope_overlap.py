@@ -60,6 +60,11 @@
 #     the same agent id, and no new Agent/Task call records anything. If its entry is marked ended, the mark
 #     is cleared and the entry's time renewed: the worker runs again. write_scope finds its scope either
 #     way (an ended entry still binds a call of that agent id to its scope).
+# When an entry is marked ended, the orchestrator gets a note (protected_watch.queue_orchestrator_note, so it
+# reaches it with its next call) for every live test server that test_env.py registered under
+# .act-local/test-env/ for that worker: its `worker` equals the worker's agent id or role, or it names no worker and
+# was started after the worker's start (the entry's "ts"). Only a PID check (test_env.entry_alive), nothing is stopped.
+# The note never changes the verdict of the check, and any failure in it is swallowed (_note_worker_servers).
 # Why marked, not deleted: a deleted entry is gone for the resume, and the restricted scopes of workers
 # started in the meantime then make write_scope's fail-closed fallback refuse the resumed worker's own writes.
 # A worker that crashed without a stop, finished without one the observer can read, or never started (a dialog
@@ -866,10 +871,49 @@ def _remove_worker_scope(root: Path, tool_use_id: str) -> None:
             time.sleep(0.05)  # Windows: briefly held open by a concurrent reader; the TTL is the last resort
 
 
-def _mark_worker_scope(root: Path, tool_use_id: str, ended: bool) -> None:
+def _moment_of(text: object) -> Optional[datetime]:
+    try:
+        moment = datetime.fromisoformat(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    if moment is not None and moment.tzinfo is None:
+        moment = moment.astimezone()  # a naive time is local time (test_env writes its own with an offset)
+    return moment
+
+
+def _note_worker_servers(root: Path, entry: dict, agent_id: object) -> None:
+    """A worker ended: for each live test server registered for it (test_env.py, `.act-local/test-env/`) one note
+    to the orchestrator that names the port and the stop command. Registered for it: `worker` equals the agent id or
+    the role of the start, or, with no `worker`, the server was started after the worker's start (the entry's "ts").
+    Never raises, never changes a verdict; only when the folder exists, and only a PID check."""
+    try:
+        if not (root / ".act-local" / "test-env").is_dir():
+            return
+        import test_env
+        names = {name for name in (agent_id, entry.get("agent_id"), entry.get("role")) if isinstance(name, str) and name}
+        begun = _moment_of(entry.get("ts"))
+        label = agent_id if isinstance(agent_id, str) and agent_id else entry.get("role") or "?"
+        for server in test_env.live_entries(root):
+            started = _moment_of(server.started)
+            if server.worker:
+                if server.worker not in names:
+                    continue
+            elif begun is None or started is None or started <= begun:
+                continue
+            from . import protected_watch
+            protected_watch.queue_orchestrator_note(
+                str(root).replace("\\", "/"),
+                f"[act] note: worker {label} ended while its registered test server on port {server.port} "
+                f"(slot {server.slot}) still runs -- python .act/scripts/test_env.py stop {server.port}")
+    except Exception:  # noqa: BLE001 - a note must never break the check or the event
+        return
+
+
+def _mark_worker_scope(root: Path, tool_use_id: str, ended: bool, agent_id: object = None) -> None:
     """Mark the entry of one Agent/Task start as ended (the worker stopped), or clear that mark and renew
     the entry's time (the worker runs again). Nothing else of the entry changes; an entry that is missing,
-    unreadable or already in that state is left alone, and none is created."""
+    unreadable or already in that state is left alone, and none is created. Marking an entry ended also
+    queues the note on the worker's live test servers (_note_worker_servers)."""
     path = _worker_scope_file(root, tool_use_id)
     entry = _read_json_object(path) if path is not None else None
     if path is None or entry is None or _entry_has_ended(entry) == ended:
@@ -880,7 +924,9 @@ def _mark_worker_scope(root: Path, tool_use_id: str, ended: bool) -> None:
     else:
         entry.pop("ended", None)
         entry["ts"] = now
-    _store_worker_scope_entry(path, entry)
+    stored = _store_worker_scope_entry(path, entry)
+    if ended and stored:
+        _note_worker_servers(root, entry, agent_id)
 
 
 def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
@@ -903,7 +949,7 @@ def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
         meta = _read_json_object(meta_path)
         tool_use_id = meta.get("toolUseId") if meta else None
         if isinstance(tool_use_id, str) and tool_use_id:
-            _mark_worker_scope(root, tool_use_id, ended)
+            _mark_worker_scope(root, tool_use_id, ended, agent_id)
             return True
     return False
 
@@ -927,7 +973,7 @@ def _mark_claimed_scope(agent_id: object, session: object = None) -> None:
         stored = entry.get("session")
         if isinstance(stored, str) and stored and isinstance(session, str) and session and stored != session:
             continue
-        _mark_worker_scope(root, path.stem, True)
+        _mark_worker_scope(root, path.stem, True, agent_id)
 
 
 _FOREGROUND_META_LIMIT = 100  # meta.json files of one session looked at for a finished foreground worker

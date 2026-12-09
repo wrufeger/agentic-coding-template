@@ -79,7 +79,9 @@ secures the result.
      internal commit gets no line; with `at-release`, `release-notes-only`, `off` or no file, nothing is written
      here.
 8. **Throwaway folders.** Remove the task's folders under `.act-local/tmp/` with `python .act/scripts/act_local_tidy.py
-   --task <id>` (`R-work-throwaway`); it removes `tmp/<id>` and `tmp/<id>-*` and nothing else.
+   --task <id>` (`R-work-throwaway`); it removes `tmp/<id>` and `tmp/<id>-*` and nothing else. It first stops the task's
+   registered test servers and every expired one (`test_env.py tidy --task`) and leaves a folder in which another live
+   test server still runs, with a line naming it.
 9. **Anyone waiting?** Is anyone waiting for a reply from this session? Then file or close the todo
    (`entries.py new todo`, `for:` naming whom, `R-human-external`).
 10. **Report to the human.** Result first, evidence (hash, test numbers), open points and questions

@@ -3330,7 +3330,33 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
 # revision changed one, is otherwise stuck on whatever it got back then, forever)
 # ---------------------------------------------------------------------------
 
-def step_hooks_and_gitfiles(root: Path, plan: bool) -> tuple[str, list[Path]]:
+def _plan_settings_merge_lines(root: Path, new_act_dir: Optional[Path]) -> list[str]:
+    """What the hook-entry merge would change in the project's settings files, worded by the installed init.py (plan
+    mode: nothing is written), so the plan names every hook event, env key and `permissions.allow` entry it would add.
+    The bridges are read as data from the fetched template (`new_act_dir`) when there is one; code is run only from the
+    project's own installed `.act/`. A project whose installed init.py cannot be loaded gets no lines."""
+    installed_init = _import_fresh_init(root / ".act" / "scripts")
+    if installed_init is None or not hasattr(installed_init, "BRIDGES"):
+        return []
+    tools = _project_tools(root)
+    bridges_dir = (new_act_dir or root / ".act") / "bridges"
+    lines: list[str] = []
+    for key, spec in installed_init.BRIDGES.items():
+        if spec["kind"] != "json-merge" or (spec["tool"] is not None and spec["tool"] not in tools):
+            continue
+        src = bridges_dir / key
+        if not src.is_file():
+            continue
+        try:
+            message, _ = installed_init._merge_settings_hooks(src, root / spec["dest"], True, root)
+        except (OSError, ValueError):
+            continue
+        if "already up to date" not in message:
+            lines.append(message)
+    return lines
+
+
+def step_hooks_and_gitfiles(root: Path, plan: bool, new_act_dir: Optional[Path] = None) -> tuple[str, list[Path]]:
     """Re-applies init.py's hook-entry merge (every BRIDGES entry of kind "json-merge", gated by
     the project's configured tools the same way init.py gates it) and its
     .gitattributes/.gitignore template-block append, using the just-installed template's own
@@ -3340,11 +3366,12 @@ def step_hooks_and_gitfiles(root: Path, plan: bool) -> tuple[str, list[Path]]:
     from --catch-up too (its .act/ already matches a clean template state). Returns (summary,
     touched_paths)."""
     if plan:
-        return (
+        summary = (
             "would reconcile .claude/settings.json hook entries, .github/hooks/act.json (Copilot without Claude Code) "
-            "and the .gitattributes/.gitignore template blocks and the IDE exclusions for .act-local/",
-            [],
+            "and the .gitattributes/.gitignore template blocks and the IDE exclusions for .act-local/"
         )
+        named = _plan_settings_merge_lines(root, new_act_dir)
+        return (summary + "; " + "; ".join(named) if named else summary), []
 
     new_init = _import_fresh_init(root / ".act" / "scripts")
     if new_init is None:
@@ -5007,7 +5034,7 @@ def main(argv: list[str]) -> int:
                 + "; coding rules: " + step_list_new_coding_entries(root, True, new_act_dir)[0]
                 + _plan_methods_part(root, new_act_dir)
             )
-            print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True)[0])
+            print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True, new_act_dir)[0])
             _print_plan_held_notes(root, new_act_dir)
             print("[act]   [8/10] " + _plan_migrations_summary(new_act_dir))
             scaffold_line = _plan_config_scaffold_line(root, new_act_dir)

@@ -140,4 +140,4 @@ and ask once: "Update `<id> <version>`, … as shown?". One yes covers the whole
 another in id order; when one fails it is put back, the run stops and the output names what was installed and what was
 not (show it, and do not try the rest by hand without a new plan). Afterwards ask only the keys that are new
 (`settings <id>` shows what is still `(not set)`). `act-update` calls this once. To update one package alone use
-`install <id>`.
+`install <id>`. When the flow is done, remove its folder: `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-act-packages`.

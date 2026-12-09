@@ -3,6 +3,16 @@
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
     "PYTHON_BASIC_REPL": "1"
   },
+  "permissions": {
+    "allow": [
+      "Bash(python .act/scripts/test_env.py stop:*)",
+      "Bash(python .act/scripts/test_env.py list:*)",
+      "Bash(python .act/scripts/test_env.py tidy:*)",
+      "Bash(python3 .act/scripts/test_env.py stop:*)",
+      "Bash(python3 .act/scripts/test_env.py list:*)",
+      "Bash(python3 .act/scripts/test_env.py tidy:*)"
+    ]
+  },
   "statusLine": {
     "type": "command",
     "command": "P=\"\"; for c in python3 python 'py -3'; do $c -c 'import sys; sys.exit(0 if sys.version_info>=(3,9) else 1)' >/dev/null 2>&1 && { P=\"$c\"; break; }; done; D=\"${CLAUDE_PROJECT_DIR:-.}/.act/hooks/statusline.py\"; if [ -z \"$P\" ]; then exit 0; fi; if [ ! -f \"$D\" ]; then exit 0; fi; $P \"$D\""

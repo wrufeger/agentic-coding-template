@@ -600,7 +600,9 @@ Throwaway material (probes, scratch projects, clones, output files) goes into `.
 into the system temp directory and never directly under `.act-local/`. Work with no task (a skill run, a doctor
 report, feedback intake) takes `.act-local/tmp/<YYYYMMDD>-<slug>/` (date in digits, no hyphens); `act-local-tidy`
 clears it after 7 days like any entry whose name does not start with an open task's id. The orchestrator removes a task's folders when
-it commits the task (`python .act/scripts/act_local_tidy.py --task <id>`); whoever made a folder removes it earlier.
+it commits the task (`python .act/scripts/act_local_tidy.py --task <id>`); whoever made a folder removes it earlier, a
+dated one with `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` (exactly that folder, any age; another
+name is a usage error, exit 2).
 Git run in a subfolder that is not a repository of its own acts on the project's repository: set
 `GIT_CEILING_DIRECTORIES` to the throwaway folder (`.act-local/tmp/<name>`), or call git only on a repository of its
 own; a worker's git probe follows `R-role-worker` (`git init` first, stop unless `git rev-parse --show-toplevel`
@@ -658,7 +660,11 @@ entry directly under `.act-local/` that no template script creates. `act-local-k
 after a report-only result was shown, so the first result in a project is a report with the date the next start may
 remove. `python .act/scripts/act_local_tidy.py` lists the plan without removing anything. Limits: an entry that a
 parallel session uses for more than 7 days without an open task id in its name is removed — name it with the task id
-or list it in `act-local-keep`; a task file without an `id:` line protects no folder.
+or list it in `act-local-keep`; a task file without an `id:` line protects no folder. A `tmp/` folder that is, or
+contains, the folder of a live test server registered under `.act-local/test-env/` (`test_env.py`, `topics/test-env.md`)
+stays whatever the age or the way it was asked for, with a line naming the folder, the port and the stop command;
+`--task` stops that task's registered servers first, and the daily run (`block`) drops registered servers whose process
+is gone and ends nothing. If the registry cannot be read, a line says so and the folders stay.
 
 `throwaway-place` (switch in `docs/ai/config.md` § Checks; `warn`, the default and the value of a missing row, notes;
 `off` says nothing; `block` counts as `warn`) notes, never refuses, when the main session writes into the wrong

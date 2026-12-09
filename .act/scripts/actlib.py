@@ -2310,6 +2310,43 @@ def merge_settings_env(current: dict, bridge_data: dict) -> tuple[dict, bool]:
     return new_current, True
 
 
+def merge_settings_permissions(current: dict, bridge_data: dict) -> tuple[dict, list[str]]:
+    """Merges bridge_data["permissions"]["allow"] (the narrow permissions the template's own scripts
+    need, e.g. the test-server script's stop/list/tidy) onto `current["permissions"]["allow"]`.
+    Add-only: an entry `current` already holds is not added again, the project's own entries and their
+    order stay, new ones are appended in bridge order, nothing is removed, and `deny`, `ask` and every
+    other key under "permissions" are untouched. Returns (new_current, added_entries); added_entries
+    is empty and new_current is `current` itself when there is nothing to add — the caller's signal
+    that the file needs no write for this part. Never raises: a malformed `current`/`bridge_data`
+    (not a dict, "permissions" or "allow" not the expected type) is treated as empty, except that a
+    project's malformed "permissions"/"allow" is left as it is and nothing is added to it."""
+    current = current if isinstance(current, dict) else {}
+    bridge_perms = bridge_data.get("permissions") if isinstance(bridge_data, dict) else None
+    bridge_allow = bridge_perms.get("allow") if isinstance(bridge_perms, dict) else None
+    bridge_allow = [e for e in bridge_allow if isinstance(e, str)] if isinstance(bridge_allow, list) else []
+    if not bridge_allow:
+        return current, []
+    raw_perms = current.get("permissions")
+    if raw_perms is not None and not isinstance(raw_perms, dict):
+        return current, []
+    perms = raw_perms if isinstance(raw_perms, dict) else {}
+    raw_allow = perms.get("allow")
+    if raw_allow is not None and not isinstance(raw_allow, list):
+        return current, []
+    allow = list(raw_allow) if isinstance(raw_allow, list) else []
+    added: list[str] = []
+    for entry in bridge_allow:
+        if entry not in allow and entry not in added:
+            added.append(entry)
+    if not added:
+        return current, []
+    new_perms = dict(perms)
+    new_perms["allow"] = allow + added
+    new_current = dict(current)
+    new_current["permissions"] = new_perms
+    return new_current, added
+
+
 # The Claude Code setting that drops the Artifact tool from the session's tool list, and the
 # .act-lock.json key under which the entries this mechanism set itself are booked.
 ARTIFACT_SETTING = "enableArtifact"

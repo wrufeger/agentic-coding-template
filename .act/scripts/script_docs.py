@@ -102,6 +102,7 @@ SCRIPT_INFO: dict[str, dict[str, str]] = {
     "settings_load.py": {"kind": "skill", "skill": "act-load-settings"},
     "skills.py": {"kind": "direct", "note": "used by skill `act` and by dispatch.py's `/act` fast path"},
     "tiers.py": {"kind": "library"},
+    "test_env.py": {"kind": "direct", "note": "starts, lists and stops the test servers on the port range of the `act:test-env` section of `docs/project/testing.md`; `start` runs the command given after `--`, `stop` ends only a server of this project (port, command line, process tree); `list`, `tidy` and `stop` start nothing"},
     "update.py": {"kind": "skill", "skill": "act-update", "note": "`--plan` and `--versions` alone are direct (skill `act-version`); names each active package's `requires-template` and a newer zip, fetches no package and runs no package code"},
     "unit_copies.py": {"kind": "direct", "note": "session start and update.py call it; run by hand to create the copies at once"},
     "usage.py": {"kind": "direct"},

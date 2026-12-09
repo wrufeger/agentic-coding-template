@@ -45,5 +45,5 @@ offer to set one up, don't fake it with descriptions called "drafts".
 
 - No project code — only the throwaway folder; `act-design-build` implements.
 - At most four variants; more becomes undecidable.
-- The throwaway folder is gitignored and cleared by `act-local-tidy`; a variant that matters moves in as one file, not the folder.
+- The throwaway folder is gitignored and cleared by `act-local-tidy`; a variant that matters moves in as one file, not the folder; once the pick is made, `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` removes the folder.
 - Steps 1 and 7 need the live conversation; only building the variants in step 4 is delegated.

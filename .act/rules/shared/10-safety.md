@@ -99,7 +99,9 @@ the task at the latest. A test setup that starts its own server on
 a default port whenever nothing answers there breaks this rule too. A server the owner already runs
 may be used, but is never stopped, restarted or moved to another port; if an action needs that, ask first and wait. Before ending a process by port or PID, confirm by
 listening port and command line that it is a test server the assistant started (this or an earlier
-session); when in doubt, ask. Never end processes by name (`taskkill /IM node.exe`,
+session); when in doubt, ask. Where `docs/project/testing.md` has the test-env section, such a server is started and
+stopped with `.act/scripts/test_env.py` (`topics/test-env.md`), which checks port range and command line itself.
+Never end processes by name (`taskkill /IM node.exe`,
 `Stop-Process -Name node`, `pkill node`).
 
 ## `R-safe-block` — Don't rephrase-and-retry a safeguard block

@@ -23,15 +23,26 @@
 #          (state key `reported`): until then a run only reports. If `.act-local` is itself a link
 #          nothing is touched. A task without an `id:` line in its header (team mode before
 #          `assign`) protects no folder.
-#          The session start runs this once a day in a detached process (hooks/checks/session.py);
-#          the CLI does the same by hand, and `--task` removes one task's folders after its commit.
+#          A folder under `.act-local/tmp/` that is, or contains, the `dir` of a live test server registered by
+#          test_env.py (`.act-local/test-env/`) is never removed, whatever the age and whichever way it is asked for:
+#          a line names the folder, the port and the command that stops the server. Only when `.act-local/test-env/`
+#          exists is test_env imported; if that fails, a line says so and every folder stays (its state is unknown),
+#          the run itself goes on.
+#          The session start runs this once a day in a detached process (hooks/checks/session.py); that run also drops
+#          the registered test servers whose process is gone, and ends no process. The CLI does the same by hand;
+#          `--task` stops the registered test servers of that task and every expired one first and then removes the
+#          task's folders after its commit; `--folder` removes one dated folder.
 # Usage:   python .act/scripts/act_local_tidy.py            (= --list: the plan, writes nothing)
 #          python .act/scripts/act_local_tidy.py --apply    (remove per plan, as the config allows)
-#          python .act/scripts/act_local_tidy.py --task <id>  (remove tmp/<id> and tmp/<id>-*, any age)
+#          python .act/scripts/act_local_tidy.py --task <id>  (stop the task's and every expired test server, then
+#                                                              remove tmp/<id> and tmp/<id>-*, any age)
+#          python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>  (remove exactly tmp/<name>, any age)
 # Writes:  removes entries under .act-local/ only; state, result and lock files in .act-local/
 #          (act-local-tidy.json, act-local-tidy-result.json, act-local-tidy.lock). Never touches
-#          anything outside.
-# Exit:    0 normally, 1 when an entry could not be removed, 2 on a usage error.
+#          anything outside. `--task` ends the test servers of that task and the expired ones (through test_env.py) and
+#          drops dead entries of `.act-local/test-env/`, as does the daily run (it ends nothing).
+# Exit:    0 normally, 1 when an entry could not be removed, 2 on a usage error (a `--folder` name that is not
+#          `<YYYYMMDD>-<slug>`, a `--task` value that is not a task id).
 
 from __future__ import annotations
 
@@ -45,7 +56,7 @@ import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import actlib  # noqa: E402
@@ -84,6 +95,7 @@ KNOWN_ENTRIES: tuple[str, ...] = (
     "worker-scopes",            # hooks/checks/write_scope.py, worker_scope_overlap.py
     "protected-watch",          # hooks/checks/protected_watch.py: snapshot, copies, kept versions, queued notes
     "worker-run-watch",         # hooks/checks/worker_run_watch.py: per-call snapshots, main-session activity marker
+    "test-env",                 # test_env.py: one entry (slot-<n>.json) and one log per started test server
     "model-switch",             # hooks/checks/model_switch.py: read offsets per transcript
     "danger-scan-hints",        # hooks/checks/danger_scan.py
     "encoding-hints",           # hooks/checks/encoding_hint.py
@@ -118,6 +130,9 @@ KNOWN_ENTRIES: tuple[str, ...] = (
 )
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_FOLDER_RE = re.compile(r"^\d{8}-[a-z0-9][a-z0-9-]*$")
+TEST_ENV_FOLDER = "test-env"
+STOP_COMMAND = "python .act/scripts/test_env.py stop"
 _BACKUP_NAME_RE = re.compile(r"^(\d{8}-\d{6})(?:-(\d+))?$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z]+\d+[A-Za-z]?$")
 _ID_LINE_RE = re.compile(r"^id:\s*(\S+)", re.IGNORECASE | re.MULTILINE)
@@ -395,6 +410,72 @@ def _keep_patterns(config: dict[str, str]) -> list[str]:
     return [p.strip().strip("`").strip().replace("\\", "/").strip("/").lower() for p in raw.split(",") if p.strip()]
 
 
+def _real(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+class _LiveServers:
+    """The live test servers registered under `.act-local/test-env/` (test_env.py), read at the first question.
+    Only when that folder exists is test_env imported. A failure there is told once and from then on every folder
+    counts as held: its state is unknown, so it stays. Lines go into `notes` (dropped when it is None)."""
+
+    def __init__(self, root: Path, notes: Optional[list[str]]) -> None:
+        self._root = root
+        self._notes = notes
+        self._loaded = False
+        self._unknown = False
+        self._dirs: list[tuple[str, int]] = []
+
+    def _say(self, line: str) -> None:
+        if self._notes is not None:
+            self._notes.append(line)
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        if not (self._root / ".act-local" / TEST_ENV_FOLDER).is_dir():
+            return
+        try:
+            import test_env
+            for entry in test_env.live_entries(self._root):
+                if entry.dir.strip():
+                    path = Path(entry.dir)
+                    self._dirs.append((_real(path if path.is_absolute() else self._root / path), entry.port))
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - whatever goes wrong there must not stop the run
+            self._unknown = True
+            self._say(f"act-local-tidy: .act-local/{TEST_ENV_FOLDER} cannot be read ({exc.__class__.__name__}: {exc}): "
+                      "a folder whose state is unknown stays")
+
+    def holds(self, folder: Path, label: str) -> bool:
+        """True when a live registered server runs from `folder` (its `dir` is the folder or lies inside it), or when
+        the servers cannot be read. Names the folder, the port and the stop command in `notes`."""
+        self._load()
+        if self._unknown:
+            return True
+        here = _real(folder)
+        held = False
+        for directory, port in self._dirs:
+            if directory == here or directory.startswith(here + os.sep):
+                held = True
+                self._say(f"act-local-tidy: kept {label}: a registered test server runs from it (port {port}); "
+                          f"stop it with: {STOP_COMMAND} {port}")
+        return held
+
+
+def _tidy_servers(root: Path, task: Optional[str], stop: bool) -> list[str]:
+    """`test_env.tidy` for the registered test servers, only when `.act-local/test-env/` exists: with `stop`, a
+    task's servers (and the expired ones) are ended by the script's own checks; without it only entries whose
+    process is gone are dropped. The report lines; a failure becomes one line, never an exception."""
+    if not (root / ".act-local" / TEST_ENV_FOLDER).is_dir():
+        return []
+    try:
+        import test_env
+        return [f"act-local-tidy: test-env: {line}" for line in test_env.tidy(root, task=task, stop=stop)]
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - see _LiveServers._load
+        return [f"act-local-tidy: .act-local/{TEST_ENV_FOLDER} could not be tidied ({exc.__class__.__name__}: {exc})"]
+
+
 def _kept(rel: str, patterns: Iterable[str]) -> bool:
     """True when a pattern matches the entry's relative path or any parent of it (`tmp` keeps `tmp/x`), or
     names something below it (`mydata/important` keeps all of `mydata`: removing the entry would delete it)."""
@@ -452,8 +533,9 @@ def _backup_key(name: str, mtime: float) -> tuple:
     return (0, f"{mtime:020.3f}", 0, name)
 
 
-def plan(root: Path, now: Optional[float] = None) -> list[TidyItem]:
-    """What would be removed. Pure: reads the config and the task files, writes nothing."""
+def plan(root: Path, now: Optional[float] = None, notes: Optional[list[str]] = None) -> list[TidyItem]:
+    """What would be removed. Pure: reads the config, the task files and the registered test servers, writes
+    nothing. A folder that holds the `dir` of a live test server is left out; `notes` receives a line for it."""
     import time
     now = time.time() if now is None else now
     base = root / ".act-local"
@@ -464,12 +546,13 @@ def plan(root: Path, now: Optional[float] = None) -> list[TidyItem]:
     ids = open_task_ids(root)
     limit = now - MAX_AGE_DAYS * 86400
     items: list[TidyItem] = []
+    servers = _LiveServers(root, notes)
 
     def old_enough(path: Path, rel: str, name: str) -> Optional[TidyItem]:
         if _kept(rel, patterns) or _belongs_to_open_task(name, ids):
             return None
         files, size, newest = _scan(path, limit)  # stops early on the first recent file: the entry stays
-        if newest > limit:
+        if newest > limit or servers.holds(path, rel):
             return None
         return TidyItem(path, "tmp" if rel.startswith("tmp/") else "unknown", files, size, newest)
 
@@ -686,12 +769,9 @@ def apply(root: Path, items: list[TidyItem]) -> tuple[int, int, list[str]]:
     return len(removed), freed, failures
 
 
-def remove_task(root: Path, task_id: str) -> list[Path]:
-    """Removes .act-local/tmp/<id> and .act-local/tmp/<id>-*, any age; never the folders of a longer id
-    (`<id>0-x`)."""
-    if not _TASK_ID_RE.match(task_id.strip()):
-        raise ValueError(f"not a task id: {task_id!r}")
-    wanted = task_id.strip().lower()
+def _remove_tmp(root: Path, matches: Callable[[str], bool], notes: Optional[list[str]]) -> list[Path]:
+    """Removes the folders of `.act-local/tmp/` whose name `matches`, any age, except one that holds the `dir` of a
+    live registered test server (a line in `notes`)."""
     folder = root / ".act-local" / "tmp"
     removed: list[Path] = []
     if not _base_usable(root):
@@ -703,11 +783,13 @@ def remove_task(root: Path, task_id: str) -> list[Path]:
         children = sorted(os.scandir(_fs(folder)), key=lambda e: e.name)
     except OSError:
         return removed
+    servers = _LiveServers(root, notes)
     for child in children:
-        lowered = child.name.lower()
-        if lowered == wanted or lowered.startswith(wanted + "-"):
+        if matches(child.name):
             target = folder / child.name
             if not _inside_tidy_dir(root, target):
+                continue
+            if servers.holds(target, f"tmp/{child.name}"):
                 continue
             try:
                 _remove_tree(_fs(target))
@@ -715,6 +797,24 @@ def remove_task(root: Path, task_id: str) -> list[Path]:
             except OSError as exc:
                 print(f"act-local-tidy: could not remove {target}: {exc}", file=sys.stderr)
     return removed
+
+
+def remove_task(root: Path, task_id: str, notes: Optional[list[str]] = None) -> list[Path]:
+    """Removes .act-local/tmp/<id> and .act-local/tmp/<id>-*, any age; never the folders of a longer id
+    (`<id>0-x`). A folder that holds the `dir` of a live test server stays (a line in `notes`)."""
+    if not _TASK_ID_RE.match(task_id.strip()):
+        raise ValueError(f"not a task id: {task_id!r}")
+    wanted = task_id.strip().lower()
+    return _remove_tmp(root, lambda name: name.lower() == wanted or name.lower().startswith(wanted + "-"), notes)
+
+
+def remove_folder(root: Path, name: str, notes: Optional[list[str]] = None) -> list[Path]:
+    """Removes exactly .act-local/tmp/<name>, any age (the clean-up call of a skill's dated folder). The name must
+    be `<YYYYMMDD>-<slug>`. A folder that holds the `dir` of a live test server stays (a line in `notes`)."""
+    if not _FOLDER_RE.fullmatch(name):
+        raise ValueError(f"not a dated folder name: {name!r}; expected <YYYYMMDD>-<slug> (eight digits, a hyphen, then "
+                         "lowercase letters, digits and hyphens), e.g. 20261209-audit")
+    return _remove_tmp(root, lambda child: child == name, notes)
 
 
 # ---------------------------------------------------------------------------
@@ -807,6 +907,8 @@ def _run_daily_locked(root: Path, now: float, today: date, mode: str) -> dict:
     state = read_state(root)
     if state.get("last_run") == today.isoformat():
         return {}
+    if mode == "block":
+        _tidy_servers(root, None, False)  # drops the entries of test servers whose process is gone; ends nothing
     items = plan(root, now)
     allowed = mode == "block" and removal_allowed(root, today)
     result: dict = {}
@@ -868,7 +970,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                             "and the report-first rule (removal only on a calendar day after a report-only "
                             "result was shown; a hand run that only reports counts as shown)")
     group.add_argument("--task", metavar="ID",
-                       help="remove .act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-commit step)")
+                       help="stop the registered test servers of task <ID> and every expired one, then remove "
+                            ".act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-commit step)")
+    group.add_argument("--folder", metavar="<YYYYMMDD>-<slug>",
+                       help="remove exactly .act-local/tmp/<name> of any age (a skill's dated folder once it is done)")
     args = parser.parse_args(argv)
     try:
         root = actlib.repo_root()
@@ -880,20 +985,32 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"act-local-tidy: {LINK_NOTE}")
         return 0
 
-    if args.task is not None:
+    if args.task is not None or args.folder is not None:
+        notes: list[str] = []
         try:
-            removed = remove_task(root, args.task)
+            if args.task is not None:
+                if _TASK_ID_RE.match(args.task.strip()):
+                    notes += _tidy_servers(root, args.task.strip(), True)
+                removed = remove_task(root, args.task, notes)
+            else:
+                removed = remove_folder(root, args.folder, notes)
         except ValueError as exc:
             print(f"act-local-tidy: {exc}", file=sys.stderr)
             return 2
+        for line in notes:
+            print(line)
         for path in removed:
             print(f"act-local-tidy: removed {path.relative_to(root).as_posix()}")
         if not removed:
-            print(f"act-local-tidy: nothing under .act-local/tmp/ for {args.task}")
+            what = args.task if args.task is not None else args.folder
+            print(f"act-local-tidy: nothing removed under .act-local/tmp/ for {what}")
         return 0
 
-    items = plan(root)
+    notes = []
+    items = plan(root, notes=notes)
     _print_plan(items, root)
+    for line in notes:
+        print(line)
     if not args.apply:
         return 0
     mode = tidy_mode(root)

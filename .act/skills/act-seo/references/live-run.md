@@ -25,7 +25,8 @@ Only on request. Read `R-safe-dev-server` first: the owner's dev server is their
    `python .act/scripts/seo_lighthouse.py <url> <url> ...` (three runs each, median and spread). It needs Node
    and Chrome; if they are missing, ask once before installing anything (`R-code-tools`). Without `--workdir` it
    works in `<root>/.act-local/tmp/<YYYYMMDD>-seo-lighthouse/` (today's date); when the work has a throwaway folder of its own (`.act-local/tmp/<YYYYMMDD>-<slug>/` with no task), pass it as
-   `--workdir` so the files end up there. A site in several languages needs one URL per language start page
+   `--workdir` so the files end up there. When the report is written, remove the folder:
+   `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-seo-lighthouse` (or the folder's own name). A site in several languages needs one URL per language start page
   . A failed audit lists its first entries (element, address, text);
    `--json` has all of them.
 5. **Stop the server** by the process ID noted in step 2, never by name and never by searching for the port:

@@ -52,6 +52,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `settings_format.py` | Data model, parser and serializer for the settings file ("settings.md") — the portable snapshot of a project's own rule deviations (and, in… | library |
 | `settings_load.py` | `act-load-settings` — import a portable settings file (or several) into this project: the counterpart to settings_export.py. Runs the same… | skill `act-load-settings` |
 | `skills.py` | List the project's skills like a man page (name + one-line description from each `SKILL.md`'s frontmatter), or print one skill's `SKILL.md`… | direct (used by skill `act` and by dispatch.py's `/act` fast path) |
+| `test_env.py` | Start, list and stop the test servers of a project on the ports it reserved for them, and clean up what is left. A server started here gets… | direct (starts, lists and stops the test servers on the port range of the `act:test-env` section of `docs/project/testing.md`; `start` runs the command given after `--`, `stop` ends only a server of this project (port, command line, process tree); `list`, `tidy` and `stop` start nothing) |
 | `tiers.py` | Resolve a role's tier/reasoning -- never a real model name anywhere else under .act/ -- into a concrete model alias/effort pair for one… | library |
 | `unit_copies.py` | tool copies for a project's own skills and roles — a skill written by hand under docs/ai/local/skills/<name>/ gets its copies under… | direct (session start and update.py call it; run by hand to create the copies at once) |
 | `update.py` | Pull a newer state of the template into an already-initialized project. Ten steps, always in the same order: fetch the template into a temp… | skill `act-update` (`--plan` and `--versions` alone are direct (skill `act-version`); names each active package's `requires-template` and a newer zip, fetches no package and runs no package code) |
@@ -76,20 +77,25 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 Call: direct (session start runs it daily in the background; `--task` is a step of skill `act-commit`)
 
 ```text
-usage: act_local_tidy.py [-h] [--list | --apply | --task ID]
+usage: act_local_tidy.py [-h] [--list | --apply | --task ID | --folder <YYYYMMDD>-<slug>]
 
 Keep .act-local/ small: removes tmp/ entries older than 7 days that belong to no open task, all
 but the newest 5 backups, and unknown old entries. Without an option the plan is listed and
 nothing is written.
 
 options:
-  -h, --help  show this help message and exit
-  --list      list what would be removed (default); writes nothing
-  --apply     remove per the plan, honouring `act-local-tidy` (block|warn|off) in
-              docs/ai/config.md and the report-first rule (removal only on a calendar day after a
-              report-only result was shown; a hand run that only reports counts as shown)
-  --task ID   remove .act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-commit
-              step)
+  -h, --help            show this help message and exit
+  --list                list what would be removed (default); writes nothing
+  --apply               remove per the plan, honouring `act-local-tidy` (block|warn|off) in
+                        docs/ai/config.md and the report-first rule (removal only on a calendar
+                        day after a report-only result was shown; a hand run that only reports
+                        counts as shown)
+  --task ID             stop the registered test servers of task <ID> and every expired one, then
+                        remove .act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-
+                        commit step)
+  --folder <YYYYMMDD>-<slug>
+                        remove exactly .act-local/tmp/<name> of any age (a skill's dated folder
+                        once it is done)
 ```
 
 ## `adopt.py`
@@ -1496,6 +1502,29 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
   --check     lint every skill's description and body; exit 1 if there is an error
+```
+
+## `test_env.py`
+
+Call: direct (starts, lists and stops the test servers on the port range of the `act:test-env` section of `docs/project/testing.md`; `start` runs the command given after `--`, `stop` ends only a server of this project (port, command line, process tree); `list`, `tidy` and `stop` start nothing)
+
+```text
+usage: test_env.py [-h] command ...
+
+Start, list and stop the test servers of this project on the port range of the `<!-- act:test-env
+-->` section of docs/project/testing.md. Only servers this script started are ended: port in the
+range, not an owner port, and the registered process or its descendant. Exit 0 done, 1 failed, 2
+usage or section error, 3 refused, 4 nothing listens, 5 no free slot.
+
+positional arguments:
+  command
+    start     start a command on a free slot; prints the port
+    stop      stop a test server of this project by port, slot or task
+    list      list the registered test servers
+    tidy      remove dead entries, stop expired servers
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ## `unit_copies.py`

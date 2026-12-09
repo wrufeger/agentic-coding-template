@@ -84,6 +84,8 @@ summary: directory layout, data fetching, typed handlers, runtime config, `vue-t
     dev (on the Nuxt 5 nightly: `NUXT_E4004`) and the page breaks on a client-side route change, while opening it
     directly and tests of the single page stay green. After adding or rebuilding a page, check the browser console
     and the dev output for that warning; it is a finding.
+  - Where `docs/project/testing.md` has the test-env section, start and stop such a test server with
+    `.act/scripts/test_env.py` (`topics/test-env.md`); the recipe below is the fallback without it.
   - **Windows:** an aborted dev server can keep its port bound; the next start moves to the next free
     port and HMR/WebSocket errors follow. If it is a server the assistant started itself, end exactly
     that process instead of configuring a custom HMR port. Find the listening PID with
@@ -178,7 +180,7 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   file watchers must exclude it as a whole: add `.act-local/` to their ignores (`ignores` in `eslint.config`,
   `.prettierignore`, `ignore` in `nuxt.config`) where they do not skip it already. Each test server gets its own
   `buildDir`, Nitro output dir and Vite `cacheDir` (absolute: Vite resolves a relative one against `app/`), all
-  three from an environment variable that `nuxt.config` reads, plus its own port from `docs/project/testing.md`;
+  three from an environment variable that `nuxt.config` reads, plus its own port from `docs/project/testing.md` (with the test-env section there: a slot from `.act/scripts/test_env.py`, `topics/test-env.md`);
   before reusing a server that already answers there, check that it is the own app (`R-safe-dev-server`):
   Playwright's `reuseExistingServer` only checks that the URL answers. Reported for the Nuxt 5 CLI: `nuxt dev`
   locks its `buildDir` and refuses a second dev server on it, and on the same port a non-interactive `nuxt dev`

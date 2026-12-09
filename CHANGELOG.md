@@ -11,6 +11,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started (registered root or its newer descendant); ports `run` names count as the owner's.
+- `act_local_tidy.py --folder <YYYYMMDD>-<slug>` removes a dated throwaway folder; `--task` stops that task's and every expired test server first, and a folder with a live registered test server stays.
+- Session-start note for live test servers, and a note to the orchestrator when a worker ends while its test server still runs.
+- `init.py` and `act-update` add the narrow `test_env.py` stop, list and tidy permission to `.claude/settings.json` (add-only, `start` never); the update plan names each entry.
 - `act-doctor --inbox` asks when a role gets the same rework reason 3 times in 7 days, or when auto mode blocks calls 3 times in 7 days (counted silently, numbers only); options: check, rule, nothing / allow, change procedure, nothing.
 - `packages.py install <id>` fetches and adds in one flow (a local source wins), `update` plans every newer package with one code, `list` is a table with installed, available, update and origin; the lock records `installed` and `from`.
 - `act-doctor` check `entry-waits-done`: an open task or backlog item whose Open section (`## Open` or `## Offen`, after the last `---`) names an entry that is archived or `status: done`; ids in the history are not read. A note only.
@@ -44,6 +48,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `R-safe-dev-server` and `CR-nuxt-*` test rules point to `test_env.py` (`topics/test-env.md`) for projects with the test-env section.
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
 - Feedback with scope `c` also sends the checks' refusal counts (`refusals` per role, `refusal_classes` per class) as growth since the last send, kept per day so that pruned days are not counted twice.
 - Refusals of `worker-write-scope`, `git-metadata-guard`, `ide-mcp`, `secret-read` and `outside-root` say what a worker does instead; `R-role-worker`: a refused call is repeated only in the form its message names.

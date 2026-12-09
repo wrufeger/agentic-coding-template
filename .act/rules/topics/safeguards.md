@@ -62,7 +62,9 @@ approved (in chat or through an answered inbox question, `topics/live-systems.md
 human once for a narrow permission for exactly that tool and target in the local settings, written on the
 human's word, or leaves the step to the human; a worker hands the refusal back with its result. Until that
 permission is in place there is no second attempt, not even after a confirmation in chat, and a different
-tool counts as one.
+tool counts as one. The template itself ships one narrow permission, the commands `stop`, `list` and `tidy` of
+`test_env.py` in `.claude/settings.json`, added by `init.py` and `act-update`; every other permission stays the human's word in the
+local settings.
 
 ## Preventing is cheaper than any of these loops
 
