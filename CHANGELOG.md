@@ -11,6 +11,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- The status line starts with `RUN`, `WAIT n (agent 1, shell 1)` or `IDLE`, from the session's hooks (background tasks at `Stop`, worker register); no status where the state is unknown; switch `status-activity` (default `on`).
+- Bridge: `StopFailure` and `Interrupt` hook entries (Claude Code only) and `statusLine.refreshInterval: 5`; a `refreshInterval` the project set on the template's status line entry is kept.
 - New check `inline-substitution`: a Bash call whose `python -c`/`node -e` code holds a backtick or `$(` outside single quotes is refused, since the shell runs it first; write the code to a file and pass its path.
 - The shared board (`board: shared`) drops the not-installed packages and the About text; an index row marked `red` shows `RED <text>` on the board (not-installed list, Update column).
 - The board shows the template version, channel and newer tags in `## Status`, and gets a `## Feedback` and a `## Configuration` section (paths, addresses and commands appear only as "set").

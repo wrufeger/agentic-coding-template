@@ -112,6 +112,23 @@ only until the next `init`/`update` run, which finds none set and adds the templ
 user-wide `statusLine` already exists (`~/.claude/settings.json`), the project is left with none of
 its own from the start, so the two never overlap — a one-line note says so at setup/update time.
 
+| Key | Value |
+| :--- | :--- |
+| `status-activity` | on |
+
+`status-activity`: `on` \| `off`. `on` (default; a missing key counts as `on`) starts the line with
+what this session is doing: `RUN` (the assistant is working), `WAIT 2 (agent 1, shell 1)` (it waits
+for background work or a running worker) or `IDLE` (nothing this session started is known to still
+run). The template's hooks record it per session under `.act-local/session-state/`. Where the state
+is not known, the line shows no status rather than a wrong `IDLE`: before the first prompt of a
+session, when Claude Code does not pass the list of background work, and after a turn that ended by
+Esc or an API error once background work had been started in it. `IDLE` does not say the session is
+ready to hand over — `act-handover` checks that. It needs a recent Claude Code (built against
+2.1.340): `refreshInterval` in the status line (2.1.101 or later) keeps it current while the session
+is idle, `background_tasks` in the `Stop` hook gives `WAIT` or `IDLE`, and the `Interrupt` hook
+(2.1.335 or later) ends `RUN` after Esc; with an older one `RUN` may stay after Esc. `off` shows the
+line as before and records nothing.
+
 ## Board
 
 | Key | Value |

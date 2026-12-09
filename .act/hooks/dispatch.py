@@ -90,6 +90,12 @@
 #          human: Claude Code records a Stop/SubagentStop systemMessage in the transcript but never
 #          displays it. SessionStart takes the watcher's snapshot after the session handler has run.
 #
+#          The observer checks.status_activity records RUN / WAIT / IDLE per session for the status line. Two
+#          places call it directly because their events never reach _OBSERVERS: the early exit of PostToolUse
+#          (above) and the synchronous `UserPromptSubmit --act-check` entry (the async entry must not write
+#          RUN: a late run could overwrite the status Stop has set). StopFailure and Interrupt (Claude Code
+#          only) are events of their own with no handler beyond the observers.
+#
 #          The PreToolUse hook fires for every tool (settings.hooks.json: the Edit/Write/Bash
 #          entry, the Agent|Task entry and a third entry for all other tool names, e.g.
 #          PowerShell, Read, MCP tools) — each check filters the tool names it cares about.
@@ -486,6 +492,11 @@ if len(sys.argv) == 2 and sys.argv[1] == "PostToolUse":
         _normalise_early = None
     if _normalise_early is not None:  # Copilot's key names, and its `Bash` for PowerShell when ACT_HOOK_HOST says so
         _normalise_early(_early_payload)
+    try:  # the session's status for the status line: this early exit never reaches the observers
+        from checks import status_activity as _status_activity  # noqa: E402 -- standard library only until it writes
+        _status_activity.observe("PostToolUse", _early_payload)
+    except Exception:  # noqa: BLE001 -- an observer never blocks
+        pass
     _early_watch = _watch_protected_files("PostToolUse", _early_payload)
     _early_failures = _take_failure_notes(_early_payload)
     if (not _early_payload.get("agent_id")
@@ -519,6 +530,15 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
     _match2 = _re.fullmatch(r"\s*/act(?:\s+(\S+))?\s*", _prompt2) if isinstance(_prompt2, str) else None
     if _payload2.get("agent_id"):
         sys.exit(0)  # a worker's own payload — nothing to do here
+
+    def _observe_prompt() -> None:
+        """RUN for the status line: only where the prompt goes on to the model (never where this entry answers it)."""
+        try:
+            from checks import status_activity as _status_activity2  # noqa: E402 -- standard library only until it writes
+            _status_activity2.observe_prompt(_payload2)
+        except Exception:  # noqa: BLE001 -- an observer never blocks
+            pass
+
     # `/act-config ...`: answered by .act/scripts/config.py without a model turn. The cheap start
     # test decides before config is imported; `/act-configure` and every other prompt do not match.
     # `/act-info [--limit N]` and `/act-version [--all]` are shortcuts the same way: the script's own output
@@ -548,10 +568,12 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
                 if not _config_out:
                     _err5 = _run5.stderr.decode("utf-8", errors="replace").strip()
                     if _run5.returncode == 2 and _err5.startswith("usage:"):
+                        _observe_prompt()
                         sys.exit(0)  # argparse usage error (e.g. an unknown option): the prompt goes on
                     _config_out = _err5 or f"{_script5} printed nothing"
         except Exception as _exc5:  # noqa: BLE001 -- a bug here must never eat the user's prompt
             print(f"[act] act-{_config_match.group(1)}: failed, message passed through ({_exc5!r})", file=sys.stderr)
+            _observe_prompt()
             sys.exit(0)
         try:
             sys.stdout.reconfigure(encoding="utf-8")
@@ -589,6 +611,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
         # prompt ends here. capture() files the entries and returns the text to show, or None
         # (quick-capture off, no identity, a worker, any error) — then the prompt goes through.
         if not isinstance(_prompt2, str) or _re.match(r"\s*(?:todo|note|idea):", _prompt2, _re.IGNORECASE) is None:
+            _observe_prompt()
             sys.exit(0)
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -598,8 +621,10 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
             _reason3 = _quick_capture.capture(Path(__file__).resolve().parents[2], _payload2)
         except Exception as _exc3:  # noqa: BLE001 — a bug in the capture must never eat the user's prompt
             print(f"[act] quick-capture: failed, message passed through ({_exc3!r})", file=sys.stderr)
+            _observe_prompt()
             sys.exit(0)
         if not _reason3:
+            _observe_prompt()
             sys.exit(0)
         try:
             sys.stdout.reconfigure(encoding="utf-8")
@@ -616,6 +641,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
         import skills as _skills2  # noqa: E402
         _reason2 = _skills2.render(Path(__file__).resolve().parents[2], _match2.group(1) or "")
     except Exception:  # noqa: BLE001 — a bug in the listing must never eat the user's prompt
+        _observe_prompt()
         sys.exit(0)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -769,6 +795,7 @@ _OBSERVERS = (
                                  # on stdout reaches the model (checks/tips.py's observe() prints
                                  # exactly that, never bare text)
     ("worker_scope_overlap", "observe"),  # SubagentStop marks the finished worker's write-scope entry ended (under Copilot via its claimed agent_id); SessionEnd (not reason "clear") ends the session's entries
+    ("status_activity", "observe"),  # RUN / WAIT / IDLE per session for the status line (PreToolUse, PostToolUse*, Stop, StopFailure, Interrupt; the prompt start is written by the --act-check entry)
     ("context_hint", "observe"),  # one-time /clear hint per context-size step on UserPromptSubmit;
                                   # prints the same kind of object as tips — main() merges both
 )

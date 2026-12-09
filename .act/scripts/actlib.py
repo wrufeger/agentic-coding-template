@@ -1372,6 +1372,7 @@ def _build_config_schema() -> dict[str, ConfigKey]:
     add("context-hint", "Session length", values=("off",), pattern=r"\d+", default="250000")
     add("task-wait-hours", "Session length", pattern=r"`?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`?", default="12")
     add("board-at-start", "Session length", values=_ON_OFF, default="on", effect=nxt)
+    add("status-activity", "Status line", values=_ON_OFF, default="on")
     add("session-name", "Session length", default="project", effect=nxt)
     add("artifacts", "Session length", values=_ON_OFF, default="off", effect=nxt)
     add("dependency-check", "Dependencies", values=("never", "once", "regularly"), default="regularly",
@@ -2107,7 +2108,7 @@ def copilot_hooks_wanted(tools: Sequence[str]) -> bool:
 
 
 # Events of the hook source that Copilot does not have: they stay in .claude/settings.json only.
-COPILOT_UNSUPPORTED_EVENTS = frozenset({"PermissionDenied"})
+COPILOT_UNSUPPORTED_EVENTS = frozenset({"PermissionDenied", "StopFailure", "Interrupt"})
 
 
 def render_copilot_hooks(bridge_data: Any) -> str:
@@ -2276,10 +2277,13 @@ def merge_settings_status_line(current: dict, bridge_data: dict) -> tuple[dict, 
     if not isinstance(bridge_status, dict):
         return current, False
     existing = current.get("statusLine")
-    if existing == bridge_status:
-        return current, False
     if existing is not None and not _is_ours_status_line(existing):
         return current, False  # the project's own statusLine always wins, never overwritten
+    if isinstance(existing, dict) and "refreshInterval" in existing:
+        # the template's own entry, with a refresh interval the project chose: that value stays
+        bridge_status = {**bridge_status, "refreshInterval": existing["refreshInterval"]}
+    if existing == bridge_status:
+        return current, False
     if _user_wide_status_line() is not None:
         print(
             f"actlib: a user-wide statusLine is already set ({_user_wide_status_line_path()}) — "
