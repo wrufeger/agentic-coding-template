@@ -3,7 +3,7 @@
 #
 # Purpose: The scope of the template inside one project — docs/ai/config.md § Scope: `profile`
 #          (minimal | standard | full) and `exclude` (a comma list of template skills, roles, rule
-#          files and topics). One library, used by init.py and update.py (skill copies, role
+#          files and topics; also the roles of active packages and a role's `<role>-high` variant). One library, used by init.py and update.py (skill copies, role
 #          bridges), rules.py (the import lines of docs/ai/local/rules.md) and the session start (topics,
 #          the one-line report), so no path writes a copy the project cut. Pure reading: this module
 #          writes nothing.
@@ -243,6 +243,23 @@ def _rule_ids_of(path: Path) -> set[str]:
     return ids
 
 
+def package_roles(root: Path) -> dict[str, str]:
+    """{lower-case name: real name} of the roles the active packages bring or extend (the lock's `role:` units);
+    empty without packages, never raises."""
+    try:
+        packages = actlib.read_packages(root)
+    except Exception:  # noqa: BLE001 - best effort, like package_cut()
+        return {}
+    found: dict[str, str] = {}
+    for entry in packages.values():
+        units = entry.get("units") if isinstance(entry, dict) else None
+        for unit in units if isinstance(units, list) else []:
+            kind, _, name = unit.partition(":") if isinstance(unit, str) else ("", "", "")
+            if kind == "role" and name:
+                found.setdefault(name.lower(), name)
+    return found
+
+
 def package_cut(root: Path) -> tuple[frozenset[str], frozenset[str]]:
     """(rule files, topics) the active packages take out of the template, as read_cut() names them: a rule
     file of the template all of whose rules the packages disable (never `shared/10-safety.md`), and a topic
@@ -315,6 +332,8 @@ def _read_cut(root: Path) -> Cut:
     warnings: list[str] = [profile_warning] if profile_warning else []
     skills_all, roles_all = template_skills(root), template_roles(root)
     topics_all, rules_all = template_topics(root), template_rules(root)
+    package_roles_all = package_roles(root) if entries_listed else {}
+    role_names = {**package_roles_all, **roles_all}
     skills: set[str] = set()
     roles: set[str] = set()
     rules: set[str] = set()
@@ -346,12 +365,18 @@ def _read_cut(root: Path) -> Cut:
         if base in roles_all:
             roles.add(roles_all[base])
             continue
+        if base in package_roles_all:
+            roles.add(package_roles_all[base])
+            continue
+        if base.endswith("-high") and base[:-5] in role_names:  # the "-high" variant of a template or package role alone
+            roles.add(f"{role_names[base[:-5]]}-high")
+            continue
         base = lowered[len("topics/"):] if lowered.startswith("topics/") else lowered
         base = base[:-3] if base.endswith(".md") else base
         if base in topics_all:
             topics.add(topics_all[base])
             continue
-        warnings.append(f"exclude `{entry}`: not a template skill, role, rule file or topic — ignored")
+        warnings.append(f"exclude `{entry}`: not a template skill, role, rule file or topic, a package role, or a `-high` variant — ignored")
     return Cut(profile, entries_listed, frozenset(skills), frozenset(roles), frozenset(rules) | package_rules,
                frozenset(topics) | package_topics, tuple(warnings))
 

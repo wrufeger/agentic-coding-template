@@ -76,7 +76,9 @@ and roles (under `docs/ai/local/`) are never cut.
 
 `exclude`: `none`, or a comma-separated list of what to leave out on top of the profile — the name of a
 template skill (`act-seo`), of a template role (`test-writer`), of a rule file (`orchestrator/30-cost.md`)
-or of a topic (`logging`, or `topics/logging.md`). Rule files fall only by name, never by profile. A rule
+or of a topic (`logging`, or `topics/logging.md`). A name may also be a role a package brings, or a role's
+`-high` variant (also of a template role alone): its copy under `.claude/agents/` (for Copilot also under
+`.github/agents/`) is removed and not made again; a copy you edited is kept and named in the plan. Rule files fall only by name, never by profile. A rule
 file stays under `.act/`, but its line in `docs/ai/local/rules.md` loses the `@` and Claude Code stops loading
 it (so do the sub-agents); an excluded topic is no longer named at the session start. `shared/10-safety.md`
 cannot be excluded (a warning, the entry is ignored), and an unknown name only gives a warning. The checks under

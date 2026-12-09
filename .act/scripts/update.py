@@ -1967,10 +1967,11 @@ def _bridge_core(text: str, drop: tuple[str, ...] = (), copilot: bool = False) -
 
 def _bridge_edited(
     new_init, root: Path, dest_path: Path, role: str, source_path: Optional[Path], variant: bool,
-    tiers_data: dict, overrides: dict,
+    tiers_data: dict, overrides: dict, ignore_package_blocks: bool = False,
 ) -> bool:
     """Whether an existing role bridge differs from what init.py's write_agent_bridge_file() renders
     for it under `overrides` (the Roles table it was generated from), compared via _bridge_core().
+    With `ignore_package_blocks` the blocks a package appended (marked) do not count as an edit.
     Unreadable, or no source to render from, counts as edited — the safe side: it gets backed up
     before anything happens to it."""
     if source_path is None:
@@ -1982,6 +1983,9 @@ def _bridge_edited(
     copilot = new_init.bridge_target_parts(dest_rel)[0] == "copilot"
     try:
         current = dest_path.read_text(encoding="utf-8")
+        if ignore_package_blocks:
+            current = re.sub(r"\n<!-- act:package ([a-z][a-z0-9-]*) -->\n.*?\n<!-- /act:package \1 -->\n", "", current,
+                             flags=re.S)
         with actlib.scratch_dir("bridge-check", root) as tmp:
             if copilot:
                 # init.py picks the Copilot format from the destination's place under the project
@@ -2181,7 +2185,8 @@ def step_new_role_bridges(
         dest_rel for dest_rel in sorted(targets)
         if not _present(dest_rel) and dest_rel not in owned
         and not (_tool_of(dest_rel) in force_tools or _changed(_tool_of(dest_rel), _role_of(dest_rel))
-                 or _role_of(dest_rel) in returning_roles)
+                 or _role_of(dest_rel) in returning_roles
+                 or (dest_rel in variant_targets and f"{_role_of(dest_rel)}-high" in returning_roles))
         and dest_rel not in removed_by_user and dest_rel not in known
     ]
     _history_hits = _paths_in_git_history(root, _needs_git_check)
@@ -2202,7 +2207,8 @@ def step_new_role_bridges(
         elif follows_value:
             bucket = restored
         elif dest_rel in removed_by_user or (
-                role not in returning_roles and (dest_rel in known or dest_rel in _history_hits)):
+                role not in returning_roles and not (variant and f"{role}-high" in returning_roles)
+                and (dest_rel in known or dest_rel in _history_hits)):
             if dest_rel not in removed_by_user:
                 removed_by_user.append(dest_rel)
             left_deleted.append(dest_rel)
@@ -2360,12 +2366,12 @@ def _remove_cut_role_bridges(
         variant = dest_rel in variant_targets
         role = _role_of_dest(new_init, dest_rel, variant)
         dest_path = root / dest_rel
-        if role not in roles:
+        if role not in roles and not (variant and f"{role}-high" in roles):  # the role, or its variant alone
             continue
         if not dest_path.is_file():
             absent.append(dest_rel)
             continue
-        if _bridge_edited(new_init, root, dest_path, role, source_path, variant, tiers_data, old_roles):
+        if _bridge_edited(new_init, root, dest_path, role, source_path, variant, tiers_data, old_roles, True):
             kept.append(dest_rel)
             continue
         try:

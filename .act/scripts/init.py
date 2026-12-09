@@ -1856,8 +1856,11 @@ def agent_bridge_variant_targets(root: Path, tools: list[str], apply_cut: bool =
     scales = {tool: (tiers.tool_table(tiers_data, tool) or {}).get("reasoning_scale") or []
               for tool in ("claude-code", "copilot")}
     targets: dict[str, Path] = {}
+    cut_names = act_profile.read_cut(root).roles if apply_cut else frozenset()
     for dest_rel, bridge_src in base_targets.items():
         tool, role = bridge_target_parts(dest_rel)
+        if f"{role}-high" in cut_names:
+            continue  # the variant is excluded on its own (docs/ai/config.md § Scope)
         scale = scales[tool]
         tmpl_fields, _, _ = tiers.split_frontmatter(bridge_src.read_text(encoding="utf-8"))
         if "tier" not in tmpl_fields or not bridge_wants_variant(root, bridge_src, tmpl_fields):

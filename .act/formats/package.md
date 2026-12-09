@@ -103,7 +103,13 @@ A role is one `.md` file: frontmatter (`name`, `description`, and the tier field
 text. A new role is copied as a role file; a role in `pre-template/` with a template role's name replaces it; a role in
 `post-template/` extends it: its text is added after the template role's body between two marks
 `<!-- act:package <id> -->` and `<!-- /act:package <id> -->`. The role's `-high` variant follows its base role. A copy
-that a person edited is never overwritten or deleted, and the plan names it.
+that a person edited is never overwritten or deleted, and the plan names it. For a role copy, a change to the text or
+to any frontmatter line except `model` and `effort` (the template sets those itself from its tiers table) is an edit,
+measured against what the package last gave, not against the new version. This is the way to adapt a package role to a
+project (more `tools:` entries, a changed `description`): edit the copy under `.claude/agents/`. A package update then
+leaves it as it is and names it in the plan; the new version of the package role is not merged in. A project that does
+not want a package role (or only its `-high` variant) lists its name in `exclude` (`docs/ai/config.md` § Scope): the copy
+goes, an edited one stays and is named in the plan.
 
 Limit: roles reach Claude Code only (`.claude/agents/`). Role files for Copilot (`.github/agents/`) are not made from a
 package yet.

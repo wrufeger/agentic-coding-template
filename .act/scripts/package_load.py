@@ -241,6 +241,20 @@ def _same(a: bytes, b: bytes) -> bool:
     return actlib.fold_crlf(a) == actlib.fold_crlf(b)
 
 
+_TIER_LINE_RE = re.compile(rb"(?:model|effort):")
+
+
+_FRONT_UNKNOWN = "unknown"  # a `front` value that never equals a digest: the copy's frontmatter counts as edited
+
+
+def _front_digest(data: bytes) -> str:
+    """The hash of a role copy's frontmatter without its `model` and `effort` lines (the template sets those itself
+    from its tiers table, so they do not count as a person's edit); line endings and trailing blanks do not count."""
+    match = _FRONT_RE.match(data)
+    lines = actlib.fold_crlf(match.group(0)).split(b"\n") if match else []
+    return actlib.lock_hash(b"\n".join(line.rstrip() for line in lines if not _TIER_LINE_RE.match(line)))
+
+
 def _appendix(data: bytes, skill_md: bool) -> bytes:
     """The text of a package file appended to the template's: a SKILL.md without its frontmatter."""
     return (_body(data) if skill_md else data).strip(b"\r\n") + b"\n"
@@ -429,6 +443,8 @@ def _decide_copy(
     """Fill `plan` for one destination a package wants (see the module header for the rules)."""
     digest = (lambda data: actlib.lock_hash(_body(data) if want.kind == "role" else data))
     entry = {"package": want.package, "base": want.base, "kind": want.kind}
+    if want.kind == "role" and want.data is not None:
+        entry["front"] = _front_digest(want.data)  # what the package's file gave the frontmatter: the edit check's base
     path = root / dest
     if want.data is None:  # a template file a replacing package leaves out
         if current is None:
@@ -449,40 +465,64 @@ def _decide_copy(
             plan.writes[dest] = want.data
             plan.record[dest] = {**entry, "sha256": wanted}
         return  # a template copy that is not there (cut, removed, not made yet): the template's writer decides
-    if (_same(_body(current), _body(want.data)) if want.kind == "role" else _same(current, want.data)):
+    role = want.kind == "role"
+    # a role copy whose frontmatter (but `model`/`effort`) differs from what the package last gave was edited by a person
+    front_now = _front_digest(current) if role else ""
+    front_kept = (record or {}).get("front") if isinstance((record or {}).get("front"), str) else None
+    front_mine = not role or front_now == (front_kept if front_kept is not None else entry["front"])
+    if (_same(_body(current), _body(want.data)) if role else _same(current, want.data)):
+        if role and front_now != entry["front"]:
+            if front_mine and front_kept is not None:  # the package changed its frontmatter only: the copy follows
+                plan.writes[dest] = want.data
+            else:
+                plan.messages.append(f"{dest}: frontmatter differs from package {want.package}'s copy, edited, kept" + (
+                    f"; delete it to get package {want.package}'s version at the next session start or sync"
+                    if want.base == "new" and front_kept in (None, _FRONT_UNKNOWN) else ""))
+                entry["front"] = front_kept if front_kept is not None else _FRONT_UNKNOWN
         plan.record[dest] = {**entry, "sha256": wanted}
         return
-    mine = bool(record) and digest(current) == record.get("sha256") and not record.get("dropped")
+    mine = bool(record) and digest(current) == record.get("sha256") and not record.get("dropped") and front_mine
     original = template_bytes(dest) if want.base == "template" and not mine else None
     lock_hash = copies.get(dest, {}).get("sha256") if isinstance(copies.get(dest), dict) else None
     untouched = original is not None and (
-        _same(_body(current), _body(original)) if want.kind == "role" else
+        (_same(_body(current), _body(original)) and front_now == _front_digest(original)) if role else
         (_same(current, original) or actlib.matches_lock_hash(current, lock_hash)))
     if mine or untouched:
         plan.writes[dest] = want.data
         plan.record[dest] = {**entry, "sha256": wanted}
     else:
-        plan.messages.append(f"{dest}: differs from package {want.package}'s copy and was not written by it, kept")
+        plan.messages.append(f"{dest}: differs from package {want.package}'s copy and was not written by it, kept" + (
+            f"; delete it to get package {want.package}'s version at the next session start or sync"
+            if role and want.base == "new" and record and front_kept in (None, _FRONT_UNKNOWN) and front_now != entry["front"] else ""))
+        if role and record and front_kept is None:  # an old record: what its frontmatter was is unknown, so it counts as edited
+            plan.record[dest] = {**record, "front": entry["front"] if front_now == entry["front"] else _FRONT_UNKNOWN}
 
 
 def _restore_copy(
     root: Path, dest: str, record: dict, current: Optional[bytes], removed: set[str],
-    template_bytes: Callable[[str], Optional[bytes]], plan: Plan,
-) -> None:
-    """A recorded copy no package wants any more: back to the template's, or gone, if nobody edited it."""
+    template_bytes: Callable[[str], Optional[bytes]], plan: Plan, excluded: bool = False,
+) -> bool:
+    """A recorded copy no package wants any more: back to the template's, or gone, if nobody edited it. With
+    `excluded` (the project's `exclude` names the role) the reason is that. True: an edited copy was kept and named."""
     if record.get("dropped"):
         original = template_bytes(dest) if current is None and dest not in removed else None
         if original is not None:
             plan.writes[dest] = original  # the template file the replaced skill had lost
-        return
+        return False
     if current is None:
-        return
-    digest = actlib.lock_hash(_body(current) if record.get("kind") == "role" else current)
-    if digest != record.get("sha256"):
-        plan.messages.append(f"{dest}: edited, kept although package {record.get('package')} no longer wants it")
-        return
+        return False
+    role = record.get("kind") == "role"
+    digest = actlib.lock_hash(_body(current) if role else current)
+    front = record.get("front")
+    # a role record without a string `front` (an old one no sync has migrated) counts as edited, like `_FRONT_UNKNOWN`
+    if digest != record.get("sha256") or (role and (not isinstance(front, str) or front == _FRONT_UNKNOWN
+                                                    or _front_digest(current) != front)):
+        why = "excluded by `exclude` in docs/ai/config.md" if excluded else f"package {record.get('package')} no longer wants it"
+        plan.messages.append(f"{dest}: edited, kept although {why}")
+        return True
     original = template_bytes(dest) if record.get("base") == "template" else None
     plan.writes[dest] = original  # None: a new unit's copy goes
+    return False
 
 
 def _role_appendices(root: Path, packages: list[Package], active: set[str], frozen: set[str], plan: Plan,
@@ -500,7 +540,9 @@ def _role_appendices(root: Path, packages: list[Package], active: set[str], froz
             continue
         role = path.stem
         if role.endswith("-high") and role[: -len("-high")] in extend:  # the variant file of an extended role
-            if tiers.split_frontmatter(current.decode("utf-8", errors="replace"))[0].get("variant-of") == role[: -len("-high")]:
+            if role in cut_roles:  # excluded on its own: its blocks are cut out, so the template's cut finds it unedited
+                role = path.stem
+            elif tiers.split_frontmatter(current.decode("utf-8", errors="replace"))[0].get("variant-of") == role[: -len("-high")]:
                 role = role[: -len("-high")]
         wanted = extend.get(role, [])
         if b"<!-- act:package " not in current and not wanted:
@@ -662,6 +704,8 @@ def _plan_copies(root: Path, pkgs: dict[str, Package], intact: list[Package], lo
     def template_bytes(dest: str) -> Optional[bytes]:
         if dest.startswith(_CLAUDE_AGENTS + "/"):
             name = Path(dest).stem
+            if name in env.cut.roles or (name.endswith("-high") and name[: -len("-high")] in env.cut.roles):  # excluded: the template's copy does not come back for it either
+                return None
             if dest in env.template_variants:  # a "-high" variant file the template makes
                 return _bridge_bytes(root, init, name[: -len("-high")], env.template_variants[dest], tiers_data,
                                      overrides, True)
@@ -692,8 +736,12 @@ def _plan_copies(root: Path, pkgs: dict[str, Package], intact: list[Package], lo
             current = path.read_bytes() if path.is_file() else None
         except OSError:
             continue
-        _restore_copy(root, dest, entry, current, removed, template_bytes, plan)
-        plan.record.pop(dest, None)
+        stem = Path(dest).stem
+        excluded = dest.startswith(_CLAUDE_AGENTS + "/") and (
+            stem in env.cut.roles or (stem.endswith("-high") and stem[: -len("-high")] in env.cut.roles))
+        kept = _restore_copy(root, dest, entry, current, removed, template_bytes, plan, excluded)
+        if not (kept and excluded):  # an edited excluded copy stays recorded, so the plan keeps naming it
+            plan.record.pop(dest, None)
         if dest in plan.writes:
             plan.copies.add(dest)
         restored_data = plan.writes.get(dest)
@@ -722,6 +770,8 @@ def _role_wants(root: Path, env: _Env, intact: list[Package], wants: dict[str, _
                 real = env.template_roles.get(name.lower())
                 if real and (real in env.cut.roles or side == "post"):
                     continue  # cut, or an extension: handled by _role_appendices
+                if name in env.cut.roles:
+                    continue  # a package role the project's `exclude` names: no copy, and a recorded one goes
                 data = _bridge_bytes(root, init, name, package.path(rel), tiers_data, overrides)
                 if data is None:
                     continue
@@ -733,6 +783,8 @@ def _role_wants(root: Path, env: _Env, intact: list[Package], wants: dict[str, _
                 if (not real or _template_declares_variant(root, init, real)) \
                         and _variant_applies(init, fields, name, tiers_data, overrides):
                     variant = _bridge_bytes(root, init, name, package.path(rel), tiers_data, overrides, True)
+                if f"{name}-high" in env.cut.roles:
+                    variant = None  # the variant is excluded on its own
                 if variant is not None:
                     wants[high] = _Want(variant, package.id, base, "role")
                 elif real and high in env.template_variants:

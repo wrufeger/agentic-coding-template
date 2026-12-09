@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `exclude` also takes a role a package brings and a role's `-high` variant (also of a template role alone): the copy is removed and not made again; an edited copy is kept and named.
 - Rule `R-safe-access-refused`: a refused login or permission the work needs is reported at once with code and message, never retried with other values, hosts or encodings; no property of a secret value in a result, log or chat.
 - Coding set `nuxt5`: sporadic 404 and `ECONNRESET` in E2E from a keep-alive race at the dev proxy's idle limit; check the server log first and keep it as a CI artefact.
 - `AGENTS.md`: under Copilot CLI's autopilot the whole answer goes into the completion summary or a message without a tool call.
@@ -92,6 +93,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- A package role copy whose frontmatter the project changed (other than `model`/`effort`) counts as edited: a package update keeps it and names it in the plan instead of overwriting it.
 - The `/clear` hint (`context-hint`) and the `tips` reminders come in the same prompt: they run in the synchronous `UserPromptSubmit --act-check` hook, no longer one prompt late from the async one (after `/clear` in the new session).
 - `update.py` (also `--catch-up`) and `packages.py add|remove|install|update` stop before writing while a worker runs, instead of leaving `.act/` new and settings and bridges old; the first update to this version runs unchecked.
 - `act_local_tidy.py` keeps a folder whose registered test server's root process is gone while something still listens on its port (age run, `--folder`, `--task`), and says so.
