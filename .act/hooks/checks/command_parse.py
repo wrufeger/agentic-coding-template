@@ -266,13 +266,22 @@ class Parse:
         powershell_targets._read_call_words."""
         git_writes = frozenset(git_writes)
         if self._tool_name == "PowerShell":
-            key = ("write_targets", "PowerShell", base_cwd, git_writes, bool(broad), bool(reads_free))
+            # `reads_free` is no part of the key: the scan runs once and names the candidates that only a read
+            # call has (powershell_targets._PsTargets.read_only); `reads_free` takes those out of a copy.
+            key = ("write_targets", "PowerShell", base_cwd, git_writes, bool(broad))
 
             def read_ps() -> Any:
-                return _powershell_targets._powershell_write_targets(
-                    self._command, base_cwd, git_writes, broad=broad, reads_free=reads_free)
+                found = _powershell_targets._powershell_write_targets(
+                    self._command, base_cwd, git_writes, broad=broad)
+                if found is None:
+                    return None
+                return frozenset(found), frozenset(getattr(found, "read_only", ()))
 
-            return self._once(key, read_ps, lambda found: None if found is None else set(found))
+            stored = self._once(key, read_ps, lambda found: found)
+            if stored is None:
+                return None
+            targets, read_only = stored
+            return set(targets - read_only) if reads_free and broad else set(targets)
         return self.bash_write_targets(base_cwd, git_writes, inline)
 
     def bash_write_targets(self, base_cwd: Optional[str], git_writes: frozenset, inline: bool = True) -> list:

@@ -191,6 +191,10 @@ def _run_index_lookup(root: Path) -> None:
     `fetch` takes it. Stored are the id, the version and the start of the text `contents`. Nothing is
     written when no source could be read, so an earlier answer stays. Never raises."""
     try:
+        import sys
+        # this detached worker imports late; `.act-local` may have become a link since the process chose its
+        # bytecode place, so the late imports write no bytecode at all
+        sys.dont_write_bytecode = True
         import packages  # deferred like update: a broken packages.py must not stop the other lookups
         found: dict[str, dict] = {}
         read_any = False

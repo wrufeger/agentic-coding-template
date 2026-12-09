@@ -77,7 +77,8 @@ refused in every mode; the plan, the diff and your yes apply in every mode. Deta
 
 `packages-sources`: a comma-separated list of places `packages.py fetch <id>` looks in, in this order: an `https://`
 address or a local folder, each holding an `index.json`; a pipe character inside the value gets a backslash in front
-of it.
+of it. The daily background check (`update-check`) also reads each `index.json` once a day for the package list on
+the board; `update-check: off` stops that too.
 
 `packages-update`: `ask` \| `off`. `ask` (the default): after a template update `act-update` shows the diff of every
 installed package whose source has a newer version and asks; `off` leaves packages alone.
