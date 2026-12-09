@@ -25,7 +25,7 @@ picking a sensible default. A decision the human makes in chat goes into the inb
 
 A step goes to the human for missing access or knowledge only after the ways the project already has are
 tried — `docs/project/integrations.md`, the MCP servers and tools at hand, other projects' running sessions
-the tool can reach; the todo lists them and why each fell short.
+the tool can reach; the todo has one short line "Checked: …" naming them, without a reason for each.
 
 Where an open decision waits follows `inbox-decisions` (`docs/ai/config.md`): with `immediate` (the
 default) it goes into the inbox in the same step as booking the finding, backlog item or task, together with every step only the

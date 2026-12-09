@@ -50,7 +50,7 @@ summary: versioned naming, idempotent, reversible, one tool
 
 ## `CR-sql-mariadb` — MySQL and MariaDB (InnoDB) pitfalls
 
-summary: gap locks on range writes, error 1020 under snapshot isolation, `LOCK IN SHARE MODE` instead of `FOR SHARE`, `ALTER` and ENUM changes on versioned tables, `CONVERT_TZ` without zone tables, cascade plus `SET NULL` on one row of a versioned table
+summary: gap locks on range writes, error 1020 under snapshot isolation, `LOCK IN SHARE MODE` instead of `FOR SHARE`, `ALTER` and ENUM changes on versioned tables, `CONVERT_TZ` without zone tables, cascade plus `SET NULL` on one row of a versioned table, a dump with history loaded into 11.5 or later
 
 - InnoDB (default isolation level `REPEATABLE READ`): a range `UPDATE` or `DELETE` on a table that others insert into
   takes gap locks and can deadlock with a concurrent `INSERT`. Read the ids first without a lock, then change by `WHERE
@@ -82,3 +82,7 @@ summary: gap locks on range writes, error 1020 under snapshot isolation, `LOCK I
   (reported; the affected versions are not known, so test on the one you run). Avoid it: within one transaction, a
   first statement removes the child rows, a second one removes the parent. A test builds a chain of at least two
   linked rows, because a single row does not trigger it.
+- MariaDB, system-versioned table: a dump with history from MariaDB below 11.5, loaded into 11.5 or later (wider
+  `TIMESTAMP` range), can break the end marker of the current rows: every row lands in the history and queries
+  return nothing, without an error (reported 10.11 to 13.0; not verified here). Check the target version before the
+  load, and afterwards that every versioned table with history has current rows.

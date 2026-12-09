@@ -51,6 +51,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ### Changed
 - The daily background check also reads each `packages-sources` index, so the board can show what is available.
 - `packages.py update` leaves out a package refused at staging (bad signature, unreadable zip, unverified under `block`, `requires-template`) and updates the rest.
+- `R-role-worker`: a writing script or worker checks its target files against the `Write scope:` before writing and `git status --short` before its result; every git probe is isolated, whoever starts it; a bash probe script runs with strict options.
+- `R-human-ask` and `R-work-record-now`: a todo names the ways tried in one "Checked:" line, a partly done todo is cut to the rest, a new one holds only steps; package `homenet` `R-homenet-handoff` matches.
+- `CR-sql-mariadb`: reported pitfall of a dump with history from MariaDB below 11.5 loaded into 11.5 or later (current rows land in the history); check the target version and current rows afterwards.
 - `R-safe-dev-server` and `CR-nuxt-*` test rules point to `test_env.py` (`topics/test-env.md`) for projects with the test-env section.
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
 - Feedback with scope `c` also sends the checks' refusal counts (`refusals` per role, `refusal_classes` per class) as growth since the last send, kept per day so that pruned days are not counted twice.
