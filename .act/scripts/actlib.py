@@ -1369,7 +1369,7 @@ def _build_config_schema() -> dict[str, ConfigKey]:
     add("inbox-decisions", "Inbox", values=("immediate", "at-start"), default="immediate", effect=nxt)
     add("quick-capture", "Inbox", values=_ON_OFF, default="on")
     add("output-depth", "Output depth", values=("verbose", "normal", "sparse"), default="normal", effect=nxt)
-    add("context-hint", "Session length", values=("off",), pattern=r"\d+", default="180000")
+    add("context-hint", "Session length", values=("off",), pattern=r"\d+", default="250000")
     add("task-wait-hours", "Session length", pattern=r"`?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`?", default="12")
     add("board-at-start", "Session length", values=_ON_OFF, default="on", effect=nxt)
     add("session-name", "Session length", default="project", effect=nxt)

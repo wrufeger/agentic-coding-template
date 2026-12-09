@@ -145,6 +145,13 @@ import actlib
 import config
 import package_load
 import package_scan
+import worker_block
+
+# Subcommands that write into .act/, .claude/, .github/, docs/ai/local/ or the bridges (also their run without
+# --yes: the plan view stays one command with the install). They stop while a worker runs (worker_block).
+# `plan`, `fetch`, `index`, `list` write nothing there; `settings` writes only docs/ai/config.md, which
+# protected-watch does not guard, so it stays free.
+_WRITING_COMMANDS = frozenset({"add", "remove", "install", "update"})
 
 # Template units that moved into a package keep their name: a new unit with one of these names needs no prefix.
 OUTSOURCED_UNITS = {"act-teach", "act-slides"}
@@ -3537,6 +3544,11 @@ def main(argv: list[str]) -> int:
     except RuntimeError as error:
         print(f"packages: {error}", file=sys.stderr)
         return 2
+    if args.command in _WRITING_COMMANDS:
+        blocked = worker_block.refusal(root, f"packages.py {args.command}")
+        if blocked:
+            print(blocked, file=sys.stderr)
+            return 1
     if args.command == "plan":
         return cmd_plan(Path(args.source), root)
     if args.command == "fetch":

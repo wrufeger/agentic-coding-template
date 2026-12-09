@@ -20,7 +20,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `board_sections.py` | The parts of the board that describe the project's setup rather than its work, read by board.py: the template line under "Status", the… | library |
 | `compact_check.py` | Check the sections of the archive collection files (`entries.py compact`) against their full text, and the monthly overview against the ids… | skill `act-compact` |
 | `config.py` | Show and set the settings in docs/ai/config.md without a model: the overview of every setting, one setting with its allowed values… | direct (also answers `/act-config` through dispatch.py) |
-| `context_size.py` | Context size of the running Claude Code session, for the status line ("ctx 127k/180k": size and `context-hint` limit) and for the one-time… | direct (also imported by the status line and the context hint) |
+| `context_size.py` | Context size of the running Claude Code session, for the status line ("ctx 127k/250k": size and `context-hint` limit) and for the one-time… | direct (also imported by the status line and the context hint) |
 | `doctor.py` | Mechanical half of the reconcile skill `act-doctor` — the cheap checks that run after every update and on demand, without a model in the… | direct (judging the findings: skill `act-doctor`) |
 | `entries.py` | Create and account for the project's short-lived entry files — tasks, backlog items, journal entries, and docs/ai/inbox/ entries (question… | direct |
 | `feedback.py` | Voluntary feedback from a derived project to the template author — so real work in real projects turns into better default rules, scripts… | skill `act-feedback` (`--status`/`--due` alone are direct) |
@@ -60,6 +60,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `usage.py` | Local usage counter — how often each role starts, at which tier/model; how often each skill, slash command, script and checklist is used… | direct |
 | `watch_run.py` | Watches a test or probe run while it is still going and reports the first red line at once, instead of leaving the failure unnoticed until… | direct (for a test or probe run expected to take longer than about five minutes; `R-cost-wait`) |
 | `whiteboard.py` | The per-person whiteboard `docs/ai/whiteboard-<identity>.md` — one versioned file for every person on a project, written by that person as… | direct (session start and init call it; run by hand to record entries as processed) |
+| `worker_block.py` | one test, shared by update.py and packages.py, for "a worker is running in this project". | library |
 | `worker_scopes.py` | Free the recorded write scope of a worker of THIS session that demonstrably ended. The orchestrator's Agent/Task start records an entry… | direct (the overlap refusal names it; `--free` only with a transcript proof that the worker ended) |
 
 ## Libraries (no CLI, imported only)
@@ -73,6 +74,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 - `package_load.py` — Loading of the active packages (the lock's `packages` record, folders under .act-local/packages/): what a package brings takes effect in…
 - `settings_format.py` — Data model, parser and serializer for the settings file ("settings.md") — the portable snapshot of a project's own rule deviations (and, in…
 - `tiers.py` — Resolve a role's tier/reasoning -- never a real model name anywhere else under .act/ -- into a concrete model alias/effort pair for one…
+- `worker_block.py` — one test, shared by update.py and packages.py, for "a worker is running in this project".
 
 ## `act_local_tidy.py`
 

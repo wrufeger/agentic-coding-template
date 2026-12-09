@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Purpose: Context size of the running Claude Code session, for the status line ("ctx 127k/180k": size
+# Purpose: Context size of the running Claude Code session, for the status line ("ctx 127k/250k": size
 #          and `context-hint` limit) and for the one-time /clear hint (checks/context_hint.py). Every model call of the main
 #          session is recorded in its transcript (~/.claude/projects/<project>/<session>.jsonl;
 #          ~ is %USERPROFILE% on Windows) with `usage`: fresh input, cache creation and cache read
@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
-DEFAULT_THRESHOLD = 180_000
+DEFAULT_THRESHOLD = 250_000
 _TAIL_SIZES = (256_000, 1_000_000, 4_000_000)  # grow only when the smaller tail holds no main-session call
 _RECENT_SECONDS = 600  # a second transcript this fresh means a parallel session
 _USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
@@ -151,7 +151,7 @@ def format_tokens(tokens: int) -> str:
 
 
 def status_segment(payload: dict, limit: Optional[int] = None) -> Optional[str]:
-    """`ctx 127k` for the status line from stdin, `ctx 127k/180k` when `limit` (the `context-hint`
+    """`ctx 127k` for the status line from stdin, `ctx 127k/250k` when `limit` (the `context-hint`
     threshold, see hint_threshold()) is given; the transcript is read only when the stdin JSON has no
     `context_window` at all (older Claude Code) or when it carries Copilot fields but no live size. A reported
     window size caps the limit at 80 % of it. `context_window` with a null `current_usage` (session
@@ -176,7 +176,7 @@ def status_segment(payload: dict, limit: Optional[int] = None) -> Optional[str]:
 
 
 def hint_threshold(root: Path) -> Optional[int]:
-    """`context-hint` from docs/ai/config.md: a token count, default 180000; `off` -> None; malformed -> default."""
+    """`context-hint` from docs/ai/config.md: a token count, default 250000; `off` -> None; malformed -> default."""
     try:
         import actlib
         value = str(actlib.read_config(Path(root)).get("context-hint", "")).strip().strip("`").lower()

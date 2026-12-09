@@ -18,12 +18,12 @@
 #          echo '{"cwd": "."}' | python .act/hooks/statusline.py
 #
 # Output format: exactly one line on stdout, e.g.
-#   "act · new: 1 question, 2 todos, /act-update · ctx 220k/180k"
+#   "act · new: 1 question, 2 todos, /act-update · ctx 260k/250k"
 #                       -- the field "new:" lists, in this order and joined by ", ", only the parts
 #                          that exist: open questions for this identity or "all" (any age), todos
 #                          for them created less than 24 hours ago, "/act-update" while a template
 #                          update waits to be installed; then the context size and its limit
-#   "act · new: 1 todo · ctx 127k/180k"   -- singular for one; the limit is `context-hint`
+#   "act · new: 1 todo · ctx 127k/250k"   -- singular for one; the limit is `context-hint`
 #   "act · ctx 127k"                      -- `context-hint` is `off`: no limit
 #   "act · ⚠ A1 · new: 1 question"        -- a critical template advisory applies and is not
 #                                            acknowledged (advisory.py): first field, right after "act"
@@ -203,7 +203,7 @@ def _new_text(root: Path, now: Optional[datetime] = None) -> Optional[str]:
 
 
 def _context_text(data: Optional[dict], root: Path) -> Optional[str]:
-    """"ctx 127k/180k" -- the session's context size from the stdin JSON (or its transcript) and the
+    """"ctx 127k/250k" -- the session's context size from the stdin JSON (or its transcript) and the
     `context-hint` limit ("ctx 127k" when that is `off`), else None."""
     if not data or context_size is None:
         return None

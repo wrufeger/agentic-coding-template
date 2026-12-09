@@ -108,6 +108,7 @@ SCRIPT_INFO: dict[str, dict[str, str]] = {
     "unit_copies.py": {"kind": "direct", "note": "session start and update.py call it; run by hand to create the copies at once"},
     "usage.py": {"kind": "direct"},
     "watch_run.py": {"kind": "direct", "note": "for a test or probe run expected to take longer than about five minutes; `R-cost-wait`"},
+    "worker_block.py": {"kind": "library"},
     "worker_scopes.py": {"kind": "direct", "note": "the overlap refusal names it; `--free` only with a transcript proof that the worker ended"},
 }
 

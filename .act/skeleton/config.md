@@ -99,7 +99,7 @@ copies and import lines back.
 ## Status line
 
 Claude Code's status line (`statusLine` in `.claude/settings.json`) shows only what is new, for
-example `act · new: 1 question, 2 todos, /act-update · ctx 220k/180k`: every open question for you
+example `act · new: 1 question, 2 todos, /act-update · ctx 260k/250k`: every open question for you
 until it is answered, an open todo during its first 24 hours, `/act-update` while a template update
 waits, and the context size with the `context-hint` limit. The template sets it the first time
 there is none yet; the board keeps the full list. To turn it off for good: set your own
@@ -187,7 +187,7 @@ means its text. The prefix keeps them apart from the settings on this page.
 
 | Key | Value |
 | :--- | :--- |
-| `context-hint` | 180000 |
+| `context-hint` | 250000 |
 | `task-wait-hours` | 12 |
 | `board-at-start` | on |
 | `session-name` | project |

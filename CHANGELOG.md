@@ -50,6 +50,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- The default of `context-hint` is 250000 (was 180000); migration 019 moves a project that still has `180000` and leaves any other value or `off`.
+- `act-doctor`'s repeated-rework question recommends a boundary-case catalogue in the assignment instead of a check when every reason is `edge-case`; mixed reasons get one hint sentence.
 - The daily background check also reads each `packages-sources` index, so the board can show what is available.
 - `packages.py update` leaves out a package refused at staging (bad signature, unreadable zip, unverified under `block`, `requires-template`) and updates the rest.
 - `R-role-worker`: a writing script or worker checks its target files against the `Write scope:` before writing and `git status --short` before its result; every git probe is isolated, whoever starts it; a bash probe script runs with strict options.
@@ -81,6 +83,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `update.py` (also `--catch-up`) and `packages.py add|remove|install|update` stop before writing while a worker runs, instead of leaving `.act/` new and settings and bridges old; the first update to this version runs unchecked.
 - `act_local_tidy.py` keeps a folder whose registered test server's root process is gone while something still listens on its port (age run, `--folder`, `--task`), and says so.
 - `worker-scope-overlap`: `SessionEnd` with a reason other than `clear` ends that session's entries, so its workers stop blocking a start in a new session before the 15-minute rule; `/clear` ends nothing.
 - `packages.py`: install date of a package named like a lock key; a damaged `fetched.json` no longer turns zips local; the list time limit covers name resolution; `list --source <folder>` says `local`; old check values show as `legacy (…)`.

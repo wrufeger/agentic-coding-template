@@ -61,6 +61,8 @@ same sha256 counts as local, and so does a zip fetched from a source folder you 
 
 ## `install <id>`
 
+`add`, `remove`, `install` and `update` refuse while a worker runs (the same reason as `act-update`): wait for it, then start again.
+
 The usual way to get a package: fetch and add in one flow. `python .act/scripts/packages.py install <id> >
 .act-local/tmp/<YYYYMMDD>-act-packages/<id>-install.txt 2>&1`. A local source wins over the release: a folder
 `.act-local/packages/<id>/` or a zip `<id>-X.Y.Z.zip` there that `fetch` did not write, or a zip or folder the human names with

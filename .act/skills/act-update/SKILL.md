@@ -17,7 +17,8 @@ already past the newest release keeps its state.
 
 ## Steps
 
-1. Clean working tree first; an unfinished task closes via `act-commit`. A project older than `v2.2.0` is refused
+1. Clean working tree first, and no worker running (the script refuses while one runs: its writes to settings and
+   bridges would be undone); an unfinished task closes via `act-commit`. A project older than `v2.2.0` is refused
    with a message naming the way: set it up again with `act-adopt`.
 2. `python .act/scripts/update.py --plan` and share its summary with the human. It changes nothing. Show the
    migration lines (one `<id>: <effect>` line each under `[8/10]`) as they stand before asking for consent;

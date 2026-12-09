@@ -3373,7 +3373,8 @@ def _split_text(counts: dict[str, dict[str, int]]) -> str:
 
 def rework_question_text(pairs: dict[str, dict[str, int]], language: str) -> tuple[str, str]:
     """(title, body) of the question for roles whose work was reworked or escalated for the same reason again and
-    again. Only numbers, role names and reason words; options: a check first, a rule, nothing."""
+    again. Only numbers, role names and reason words; options: a check first (a boundary-case catalogue in the
+    assignment when every pair is `edge-case`), a rule, nothing."""
     def loc(en: str, de: str) -> str:
         return actlib.localized(language, en, de)
 
@@ -3387,12 +3388,34 @@ def rework_question_text(pairs: dict[str, dict[str, int]], language: str) -> tup
                f"In den letzten {_REFUSAL_WINDOW_DAYS} Tagen wurde Arbeit mindestens {_REFUSAL_THRESHOLD}-mal aus "
                f"demselben Grund nachgearbeitet oder eskaliert, je Rolle und Grund: {split}. Gezählt wird nur, "
                "nie ein Inhalt. Ein Fehler, der wiederkehrt, wird besser von der Mechanik gestoppt als durch Erinnern.")
+    reasons = {word for words in pairs.values() for word in words}
+    edge_only = reasons == {"edge-case"}
+    option_a = loc("(Recommended) Turn the recurring fault into a check first: it stops the fault mechanically "
+                   "before the work is handed back. Effort: one check, an assignment.",
+                   "(Empfehlung) Den wiederkehrenden Fehler zuerst zu einer Prüfung machen: sie hält den Fehler "
+                   "mechanisch auf, bevor die Arbeit zurückgegeben wird. Aufwand: eine Prüfung, ein Auftrag.")
+    if edge_only:
+        title = loc(f"The same reason for rework {total} times in {_REFUSAL_WINDOW_DAYS} days: boundary-case catalogue or rule?",
+                    f"Nacharbeit aus demselben Grund {total}-mal in {_REFUSAL_WINDOW_DAYS} Tagen: Grenzfall-Katalog oder Regel?")
+        hint = loc(f"Within the last {_REFUSAL_WINDOW_DAYS} days work was reworked or escalated for the same reason at "
+                   f"least {_REFUSAL_THRESHOLD} times by role and reason: {split}. Only the counts are kept, no content. "
+                   "The boundary cases behind `edge-case` differ from case to case, so no single check stops them.",
+                   f"In den letzten {_REFUSAL_WINDOW_DAYS} Tagen wurde Arbeit mindestens {_REFUSAL_THRESHOLD}-mal aus "
+                   f"demselben Grund nachgearbeitet oder eskaliert, je Rolle und Grund: {split}. Gezählt wird nur, "
+                   "nie ein Inhalt. Die Grenzfälle hinter `edge-case` sind von Fall zu Fall verschieden, deshalb hält "
+                   "keine einzelne Prüfung sie auf.")
+        option_a = loc("(Recommended) A boundary-case catalogue in the assignment: before an assignment is handed "
+                       "out, name its boundary cases (empty values, variables per shell, foreign processes, order of "
+                       "marks). Effort: a few lines per assignment.",
+                       "(Empfehlung) Ein Grenzfall-Katalog im Auftrag: vor dem Vergeben eines Auftrags dessen Grenzfälle "
+                       "nennen (leere Werte, Variablen je Shell, fremde Prozesse, Reihenfolge von Marken). Aufwand: "
+                       "ein paar Zeilen je Auftrag.")
+    elif "edge-case" in reasons:
+        hint += loc(" For `edge-case` a boundary-case catalogue in the assignment fits better than a check.",
+                    " Für `edge-case` passt ein Grenzfall-Katalog im Auftrag besser als eine Prüfung.")
     lines = [
         hint, "",
-        "- **a)** " + loc("(Recommended) Turn the recurring fault into a check first: it stops the fault mechanically "
-                          "before the work is handed back. Effort: one check, an assignment.",
-                          "(Empfehlung) Den wiederkehrenden Fehler zuerst zu einer Prüfung machen: sie hält den Fehler "
-                          "mechanisch auf, bevor die Arbeit zurückgegeben wird. Aufwand: eine Prüfung, ein Auftrag."),
+        "- **a)** " + option_a,
         "",
         "- **b)** " + loc("Turn it into a rule: a sentence in the rules or the assignment header that names the fault "
                           "beforehand. Effort: one sentence, a few minutes.",

@@ -97,6 +97,7 @@ import entries
 import manifest
 import rules
 import tiers
+import worker_block
 
 
 # ---------------------------------------------------------------------------
@@ -4855,6 +4856,19 @@ def main(argv: list[str]) -> int:
                 lines.append(note)
         print("\n".join(lines))
         return code
+
+    # Every mode from here on writes (--plan only its plan file under .act-local/, refreshed below): stop before
+    # the first write while a worker runs, because protected-watch would restore the settings and bridges this run
+    # writes and leave the project half updated. --versions (above) and --plan write nothing into the project.
+    # Only the --catch-up child that a run relaunches after replacing its own scripts (guard set by the parent) is
+    # not asked again: its parent passed this check at the start, and stopping the child would leave a half state.
+    # The guard counts for --catch-up alone; in any other mode it opens nothing. Note: the first update to a version
+    # that has this check runs under the old update.py, which has none, so that one update is unprotected.
+    if not args.plan and not (args.catch_up and os.environ.get(_SELF_RELAUNCH_GUARD_ENV) == "1"):
+        blocked = worker_block.refusal(actlib.repo_root(), "update.py")
+        if blocked:
+            print(blocked, file=sys.stderr)
+            return 1
 
     if args.plan:  # a --plan that fails must leave no plan behind
         _drop_plan(actlib.repo_root())
