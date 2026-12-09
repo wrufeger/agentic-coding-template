@@ -26,6 +26,7 @@ never writes to stderr, swallows every error of its own.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -72,6 +73,20 @@ def _started_background(payload: dict) -> bool:
     return isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
 
 
+def _project_root() -> Optional[Path]:
+    """The project whose dispatcher runs this hook, as it was started: dispatch.py two levels up, no link resolved,
+    like the dispatcher's own queue folder. Never from this file's path: dispatch.py imports this module through
+    the resolved hooks folder, so a linked .act would put the file beside the link target. None when no dispatcher
+    runs: nothing is written."""
+    main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+    if not isinstance(main_file, str):
+        return None
+    script = Path(os.path.abspath(main_file))
+    if script.name != "dispatch.py" or script.parent.name != "hooks" or script.parent.parent.name != ".act":
+        return None
+    return script.parents[2]
+
+
 def _record(event: str, payload: dict, root: Optional[Path] = None) -> None:
     if event in _RUN_EVENTS or event == "UserPromptSubmit":
         kind = "run"
@@ -87,7 +102,9 @@ def _record(event: str, payload: dict, root: Optional[Path] = None) -> None:
     if not isinstance(session_id, str) or _ID_RE.fullmatch(session_id) is None:
         return
     if root is None:
-        root = Path(__file__).resolve().parents[3]
+        root = _project_root()
+        if root is None:
+            return
     path = root / ".act-local" / "session-state" / f"{session_id}.json"
     existing = _read(path)
     old_background = existing.get("background") if isinstance(existing.get("background"), dict) else None
