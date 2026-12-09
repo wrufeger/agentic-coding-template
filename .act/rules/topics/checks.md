@@ -861,7 +861,12 @@ script (under `.act/hooks/checks/`, named in each bullet); this section keeps wh
   the command, so the check does not see it; a later write through the variable that holds the name is refused.
 - Patterns: relative to the project root, `/` as the separator, `*` crossing `/` (`src/*` reaches any depth); a whole
   directory as `dir/**` or `dir/`. Brackets in a path are literal (`server/api/[id]/**` names the folder `[id]`; quote such
-  a path in a shell command); a shell target whose wildcard expansion reaches outside the scope is refused. An absolute path
+  a path in a shell command); a shell target whose wildcard expansion reaches outside the scope is refused (the text says to
+  quote the path in Bash, and in PowerShell to use `-LiteralPath` where the cmdlet has it). The argument of `-LiteralPath` of the nine
+  cmdlets that read one target from `-Path`/`-LiteralPath` (`Set-Content`, `Add-Content`, `Clear-Content`, `Set-Item`,
+  `Rename-Item`, `Export-Csv`, `Export-Clixml`, `Out-File`, `Tee-Object`) and a path string literal of the code given to
+  `python`/`py`/`node` (`-c`/`-e`, or by pipe or here-string) are compared as written, with no wildcard; `Remove-Item`,
+  `Copy-Item` and `Move-Item` keep the wildcard reading. An absolute path
   inside the project root is read as if relative; one outside is refused, unless it lies in a directory listed in
   `permissions.additionalDirectories` (a sibling checkout: `../other/.act/**` or its absolute path).
 - A bare folder: an entry of `Write scope:` or `Tests:` with no `*`/`?`/`[`, no trailing `/` and naming an existing folder
@@ -1047,7 +1052,9 @@ character, `[` is literal, `dir/**` also names `dir`): `src/lib/alpha/**` and `s
   transcript counts as grown no earlier than the entry's time); in its first 15 minutes it always counts as running (its
   transcript appears seconds after the entry). A missing session folder counts as ended only when that session's own transcript exists in the project folder; one whose
   transcript, folder or `meta.json` cannot be read or parsed counts as running, and the refusal says so. An entry without a
-  stored session counts for three hours.
+  stored session counts for three hours. `SessionEnd` with a reason other than `clear` marks every entry whose stored session
+  equals the event's `session_id` as ended; `/clear` (`SessionEnd` reason `clear`, `SessionStart` source `clear`) ends
+  nothing; a session that ends without the event (a closed console) keeps the 15-minute rule.
 - An entry that cannot be written (any start, `unrestricted` and `none` included, because the overlap check needs every
   entry; the reasons: `.act-local` is a link or junction, `… cannot be examined`, `… resolves outside the project`, a folder
   or locked file where the entry belongs, a full disk) is no silent loss: `worker-write-scope` and `worker-scope-overlap`

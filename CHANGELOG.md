@@ -80,6 +80,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `worker-scope-overlap`: `SessionEnd` with a reason other than `clear` ends that session's entries, so its workers stop blocking a start in a new session before the 15-minute rule; `/clear` ends nothing.
 - `packages.py`: install date of a package named like a lock key; a damaged `fetched.json` no longer turns zips local; the list time limit covers name resolution; `list --source <folder>` says `local`; old check values show as `legacy (…)`.
 - `packages.py`: a changed `fetched.json` between plan and `--yes` stops the run (partial: a record deleted entirely is not caught).
 - The `config-scaffold` todo names the value that applies while a key is missing and marks where the scaffold differs (`outside-root`); act-update enters such a row with that value and asks once, never changing a check silently.
@@ -99,6 +100,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `outside-root` judges a word that starts with an environment variable by its value in the shell's own form: Bash `$NAME` (capitals on Windows, never `$_`), PowerShell `$env:NAME`, `%NAME%` in `cmd /c`; a PowerShell `$path` passes.
 - `git-metadata-guard` lets a read of a protected file with `Select-String`, `Get-Content`, `cat`, `grep` and the like pass, also behind `$var =` or in a script block; its refusal names `git config --get`; a write stays refused.
 - `secret-scan` no longer takes the target of a redirection (`git add a 2> b`, `2>/dev/null`) behind `git add` or `git commit` for a pathspec.
+- `worker-write-scope`: `-LiteralPath` of nine cmdlets (`Set-Content`, `Out-File` …), path literals in `python`/`node` inline code are no wildcard; `Remove-Item`, `Copy-Item`, `Move-Item` stay. Glob refusal: quote (Bash), `-LiteralPath` (PS).
 
 ## [2.8.0] - 2026-12-05
 

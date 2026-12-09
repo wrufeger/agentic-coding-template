@@ -1151,6 +1151,23 @@ def _cmdlet_targets(name: str, args: list[str]) -> list[str]:
     return []  # pragma: no cover — every _ALIASES value has a branch above
 
 
+def _literal_path_argument(name: str, args: list[str]) -> Optional[str]:
+    """The argument of `-LiteralPath` (written in full, as `-LiteralPath X` or `-LiteralPath:X`) of a cmdlet that
+    takes its one target from `-Path`/`-LiteralPath` (the `path_target` and `outfile` kinds of _ALIASES: Set-Content,
+    Add-Content, Clear-Content, Set-Item, Rename-Item, Export-Csv, Export-Clixml, Out-File, Tee-Object), which
+    PowerShell reads as that one path with no wildcard; None for any other cmdlet or form, and where `-Path` or
+    `-FilePath` is given too (_target_from_flags then names that one). An abbreviation of the parameter is no
+    `-LiteralPath` here."""
+    kind = _ALIASES.get(name)
+    if kind not in ("path_target", "outfile"):
+        return None
+    positionals, values = _ps_split_args(args)
+    if any(values.get(key) for key in (("filepath", "path") if kind == "outfile" else ("path",))):
+        return None
+    given = values.get("literalpath")
+    return given[0] if given else None
+
+
 def _extract_dash_c(args: list[str]) -> Optional[str]:
     for index, arg in enumerate(args):
         if arg == "-c" and index + 1 < len(args):
@@ -2326,28 +2343,70 @@ class _PsTargets(set):
     """A set of write targets that also knows which of its members come only from a call of a read-only program
     (`read_only`, see _read_call_words): the over-inclusive `broad` candidates `reads_free` takes out. A member is
     read-only while every source that added it is such a call; any other add (add, update, |=) makes it an ordinary
-    member for good, whatever the order. update() keeps the marks of another _PsTargets (a nested scan)."""
+    member for good, whatever the order. update() keeps the marks of another _PsTargets (a nested scan).
+
+    `literal` names the members that come only from a path the cmdlet takes literally: the argument of `-LiteralPath`
+    (_literal_path_argument) and a string literal of `python -c` / `node -e` code (_inline_sink_targets). A
+    member stays literal while every source that added it is such a path; any other add (a `-Path` word, a
+    redirection, a native program) makes it an ordinary member for good, whatever the order. The worker write
+    scope reads a literal member as the one path it names, no wildcard (checks/write_scope.py).
+
+    `via_path_cmdlet` names the members that come only from the `-Path` or positional target of a cmdlet that also
+    takes `-LiteralPath` (_literal_path_argument): the refusal text may point to `-LiteralPath` for those and for
+    no other member. It follows the same rule as `literal`."""
 
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self.read_only: set[str] = set()
+        self.literal: set[str] = set()
+        self.via_path_cmdlet: set[str] = set()
 
     def add(self, item: str) -> None:
         self.read_only.discard(item)
+        self.literal.discard(item)
+        self.via_path_cmdlet.discard(item)
         super().add(item)
 
     def add_read_only(self, item: str) -> None:
         """Add `item` as a candidate that only a read call names; it stays as it is when another source has it."""
+        self.literal.discard(item)
+        self.via_path_cmdlet.discard(item)
         if item not in self:
             self.read_only.add(item)
+            super().add(item)
+
+    def add_literal(self, item: str) -> None:
+        """Add `item` as a path a call names literally; a member another source already has stays as it is, except
+        that a read-only mark goes: a literal source writes, so the member is no longer one only a read call names."""
+        was_read_only = item in self.read_only
+        self.read_only.discard(item)
+        if item not in self or was_read_only:
+            self.literal.add(item)
+            super().add(item)
+
+    def add_via_path_cmdlet(self, item: str) -> None:
+        """Add `item` as the `-Path` or positional target of a cmdlet that takes `-LiteralPath` too; a member another
+        source already has stays as it is, except that a read-only mark goes (this source writes) and a literal mark
+        goes (a `-Path` word is read as a wildcard)."""
+        reopened = item in self.read_only or item in self.literal
+        self.read_only.discard(item)
+        self.literal.discard(item)
+        if item not in self or reopened:
+            self.via_path_cmdlet.add(item)
             super().add(item)
 
     def update(self, *others: Any) -> None:
         for other in others:
             marks = getattr(other, "read_only", ())
+            literal = getattr(other, "literal", ())
+            via = getattr(other, "via_path_cmdlet", ())
             for item in other:
                 if item in marks:
                     self.add_read_only(item)
+                elif item in literal:
+                    self.add_literal(item)
+                elif item in via:
+                    self.add_via_path_cmdlet(item)
                 else:
                     self.add(item)
 
@@ -2434,12 +2493,27 @@ def _flush_ps_statement(
             creation = _ps_directory_creation(name, args)
             kind = _ALIASES.get(name)
             destination = _target_destination(*_ps_split_args(args)) if kind == "move" else None
+            literal_raw = _literal_path_argument(name, args)
+            path_cmdlet = kind in ("path_target", "outfile")
             for raw in _cmdlet_targets(name, args):
                 if creation is not None and raw in creation[0]:
                     result.update(_resolve_ps_targets(raw, tracked, note=False))  # making a directory takes nothing away
                 else:
                     resolved_targets = _resolve_ps_targets(raw, tracked)
-                    result.update(resolved_targets)
+                    if raw == literal_raw and not _is_dynamic_target(raw):
+                        for item in resolved_targets:  # the argument of -LiteralPath: no wildcard (_PsTargets.literal)
+                            if _is_dynamic_target(item) or _is_unplaced_target(item):
+                                result.add(item)
+                            else:
+                                result.add_literal(item)
+                    elif path_cmdlet:
+                        for item in resolved_targets:  # the -Path target of a cmdlet that has -LiteralPath too
+                            if _is_dynamic_target(item) or _is_unplaced_target(item):
+                                result.add(item)
+                            else:
+                                result.add_via_path_cmdlet(item)
+                    else:
+                        result.update(resolved_targets)
                     # What the statement may have made a file at, and what it took away (a move takes its sources).
                     tracked.note_filed(resolved_targets, removal=kind == "all_operands" or (kind == "move" and raw != destination))
             if creation is not None and creation_certain:
@@ -2831,7 +2905,13 @@ def _powershell_write_targets(
         sink = _InlineSink(swallow=True) if _inline_code.mentions_interpreter(command) else None
         result = _scan_ps_tokens(tokens, base_cwd, git_writes, broad, depth, tracked, sink)
         if sink is not None:
-            result |= _inline_sink_targets(sink, base_cwd, command, tracked)
+            for item in _inline_sink_targets(sink, base_cwd, command, tracked):
+                # A string literal of `python -c` / `node -e` code is the one path it names (_PsTargets.literal);
+                # a failed reader, a dynamic or an unplaced target stays an ordinary member.
+                if sink.failed or _is_dynamic_target(item) or _is_unplaced_target(item):
+                    result.add(item)
+                else:
+                    result.add_literal(item)
         # The candidates of a read call stay marked only where `reads_free` may apply to this command; a command
         # it is off for (_ps_reads_free_off) hands its read-call candidates on as ordinary targets.
         if result.read_only and not (broad and not _ps_reads_free_off(command, tokens)):

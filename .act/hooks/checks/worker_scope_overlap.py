@@ -75,8 +75,11 @@
 # `Write scope:` line says that it counts as everything until its worker demonstrably ends or the time limit passes,
 # and that a reading worker with `Write scope: none` and no `Tests:` line never blocks.
 #
-# A session that ends takes its workers with it, but their entries stay, and TaskStop of a later session does not
-# know them. An entry stores the session id of its start ("session"). In another session an entry counts as ended
+# A session that ends takes its workers with it: SessionEnd with any reason but "clear" marks every entry whose stored
+# session equals the event's session_id as ended (observe), the same mark SubagentStop sets. A /clear (SessionEnd
+# reason "clear", SessionStart source "clear") ends nothing: background workers may go on after it. A session
+# that dies without that event (a closed console, a restart of the machine) leaves its entries, and TaskStop of a later
+# session does not know them. An entry stores the session id of its start ("session"). In another session an entry counts as ended
 # when its worker's transcript (<project folder>/<session>/subagents/agent-<id>.jsonl, the worker found through
 # its meta.json "toolUseId") does not exist or has not grown for _OTHER_SESSION_QUIET; a folder or file that
 # cannot be read counts as still running (fail closed) and the refusal says so. An entry of the current session,
@@ -954,6 +957,25 @@ def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
     return False
 
 
+def _end_session_scopes(session: object) -> None:
+    """SessionEnd with a reason other than "clear": the session's workers end with it, so mark every entry that
+    stores exactly this session id as ended (_mark_worker_scope, as SubagentStop does). An entry that stores another
+    session, none, or whose "session" is not a string equal to `session`, is left alone, and so is an empty or
+    missing `session`: it matches nothing."""
+    if not isinstance(session, str) or not session:
+        return
+    root = actlib.repo_root()
+    try:
+        files = sorted(_worker_scopes_dir(root).glob("*.json"))
+    except OSError:
+        return
+    for path in files:
+        entry = _read_json_object(path)
+        if entry is None or entry.get("session") != session:
+            continue
+        _mark_worker_scope(root, path.stem, True, entry.get("agent_id"))
+
+
 def _mark_claimed_scope(agent_id: object, session: object = None) -> None:
     """SubagentStop of a worker whose end the meta.json mapping could not find (Copilot writes none): mark the entry
     that carries this `agent_id` (written by write_scope._claim_worker_entry) as ended. Entries of other workers,
@@ -1030,6 +1052,8 @@ def _end_foreground_worker(payload: dict) -> None:
 
 def observe(event: str, payload: dict) -> None:
     """SubagentStop and the orchestrator's TaskStop (PostToolUse): mark the stopped worker's entry ended.
+    SessionEnd with a reason other than "clear" (a missing reason too): mark every entry stored with that event's
+    session id ended (_end_session_scopes); SessionEnd "clear" and every SessionStart change nothing.
     SubagentStart: clear that mark when a stopped worker is continued. PostToolUse of an Agent/Task call: mark
     the entry ended when that worker ran in the foreground and has finished (_end_foreground_worker; a
     background agent gets the same PostToolUse right at its start and keeps its entry). PostToolUseFailure of an
@@ -1058,5 +1082,8 @@ def observe(event: str, payload: dict) -> None:
             found = _mark_agent_scope(payload, payload.get("agent_id"), event == "SubagentStop")
             if event == "SubagentStop" and not found:
                 _mark_claimed_scope(payload.get("agent_id"), payload.get("session_id"))
+            return
+        if event == "SessionEnd" and payload.get("reason") != "clear":
+            _end_session_scopes(payload.get("session_id"))
     except Exception:  # noqa: BLE001 — an observer must never break the event
         return

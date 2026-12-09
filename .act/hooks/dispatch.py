@@ -767,7 +767,7 @@ _OBSERVERS = (
                                  # lost — only a hookSpecificOutput.additionalContext JSON object
                                  # on stdout reaches the model (checks/tips.py's observe() prints
                                  # exactly that, never bare text)
-    ("worker_scope_overlap", "observe"),  # SubagentStop marks the finished worker's write-scope entry ended (under Copilot via its claimed agent_id)
+    ("worker_scope_overlap", "observe"),  # SubagentStop marks the finished worker's write-scope entry ended (under Copilot via its claimed agent_id); SessionEnd (not reason "clear") ends the session's entries
     ("context_hint", "observe"),  # one-time /clear hint per context-size step on UserPromptSubmit;
                                   # prints the same kind of object as tips — main() merges both
 )

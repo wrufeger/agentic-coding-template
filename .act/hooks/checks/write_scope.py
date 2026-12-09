@@ -71,7 +71,12 @@
 # character bash takes literally - quoted or escaped - expands nothing, so `mkdir -p 'server/api/[id]'`
 # is the folder `[id]` and is not refused for a neighbour the unquoted word would hit; the unquoted
 # word, and a word whose quoting is not known (a nested shell, `eval`, `$(...)`,
-# PowerShell), is expanded as before (_live_glob_pattern, _shell_expansion_escapes).
+# PowerShell), is expanded as before (_live_glob_pattern, _shell_expansion_escapes). Two PowerShell forms
+# are the exception: the argument of `-LiteralPath` of a cmdlet that reads its one target from `-Path` or
+# `-LiteralPath`, and a string literal of `python -c` / `node -e` code, name one path each and expand
+# nothing (powershell_targets._PsTargets.literal; a Bash call's inline code is judged literally apart,
+# _inline_target_offends). A refusal for an expanding glob character says to quote the path or use
+# -LiteralPath.
 
 from __future__ import annotations
 
@@ -1336,7 +1341,8 @@ def _shell_expansion_escapes(raw: str, base: Optional[str], root: Path, patterns
     exists - but only where the word is unquoted: a quoted or escaped glob character is literal to
     bash and expands nothing (_live_glob_pattern). Python's glob understands the same classes as bash;
     PowerShell's `-Path` wildcards are approximated the same way (quoted or not, as `-Path` reads
-    them). No existing match leaves the literal reading standing (bash without nullglob keeps the word
+    them); the caller does not ask for a `-LiteralPath` argument or the string literal of inline code,
+    which name one path. No existing match leaves the literal reading standing (bash without nullglob keeps the word
     as typed). Limit: only paths existing when the hook runs are seen; a match created earlier in the
     same command is not."""
     pattern = _live_glob_pattern(raw)
@@ -1409,6 +1415,18 @@ def _names_throwaway_place(
 
 
 _THROWAWAY_FOLDER = ".act-local/tmp/<task-id>-<slug>/"
+# The way out of a refusal for a glob character that expands, at run time, to a path outside the scope.
+_GLOB_HIT_HINT = "a `[`, `*` or `?` in the path matches an existing path outside the scope when the shell expands it"
+
+
+def _glob_hit_hint(tool_name: str, via_path_cmdlet: bool) -> str:
+    """The text for a refused glob character: Bash is told to quote the path; PowerShell is pointed to `-LiteralPath`
+    only where the target comes from a cmdlet that has that parameter (`via_path_cmdlet`), else nothing is added."""
+    if tool_name == "Bash":
+        return f"{_GLOB_HIT_HINT}: quote the path"
+    if via_path_cmdlet:
+        return f"{_GLOB_HIT_HINT}: use -LiteralPath"
+    return _GLOB_HIT_HINT
 # The end of a block text for a worker with no bound write scope (a worker-only message): no other way, say so.
 _UNBOUND_WAY_OUT = "; do not retry another way: say so in your result and name the file and the change it needs"
 _THROWAWAY_ROOT = ".act-local/tmp"
@@ -1687,6 +1705,8 @@ def check_worker_write_scope(payload: dict) -> int:
         return 0
 
     write_targets: list[tuple[str, Optional[str]]] = []
+    literal_targets: frozenset = frozenset()  # PowerShell: targets read as one literal path, no wildcard
+    path_cmdlet_targets: frozenset = frozenset()  # PowerShell: targets of a cmdlet that has -LiteralPath too
     # A Bash or PowerShell command whose inline interpreter code is read further down, once the
     # worker's scope is known to be restricted (an unrestricted worker runs none of that reading):
     # (tool, command, directory it runs in).
@@ -1709,9 +1729,17 @@ def check_worker_write_scope(payload: dict) -> int:
         if isinstance(command, str):
             cwd_raw = payload.get("cwd")
             base_cwd = cwd_raw if isinstance(cwd_raw, str) and cwd_raw else str(root)
-            ps_targets = parse_for(payload, command).write_targets(base_cwd, _GIT_WRITES_WORKER_SCOPE)
+            # One parse for the three readings: without the dispatcher's parse each parse_for call is a fresh
+            # one, which would read the command again for the literal and path-cmdlet marks.
+            ps_parse = parse_for(payload, command)
+            ps_targets = ps_parse.write_targets(base_cwd, _GIT_WRITES_WORKER_SCOPE)
             if ps_targets is None:
-                ps_targets = parse_for(payload, command).ps_raw_redirects()
+                ps_targets = ps_parse.ps_raw_redirects()
+            else:
+                # The targets that only a `-LiteralPath` argument or a string literal of `python -c` / `node -e`
+                # code names: one path each, no wildcard (powershell_targets._PsTargets.literal).
+                literal_targets = ps_parse.literal_write_targets(base_cwd, _GIT_WRITES_WORKER_SCOPE)
+                path_cmdlet_targets = ps_parse.path_cmdlet_write_targets(base_cwd, _GIT_WRITES_WORKER_SCOPE)
             # powershell_targets already resolves what it can to an absolute path itself (a
             # PowerShell script has exactly one current directory at any point, unlike Bash's
             # possibly-several); pairing every target with base=None below still resolves
@@ -1819,6 +1847,7 @@ def check_worker_write_scope(payload: dict) -> int:
     command_text = inline_source[1] if inline_source is not None and tool_name == "Bash" else ""
     for raw_target, base, literal_brace in checked_targets:
         offending = raw_target
+        glob_hit = False
         # `~` shows the home directory; a UNC share path (`\\host\share\...`, not the `\\?\` form) is a shown
         # target that is no project path as written: refused without a lookup, whatever the scope says.
         if not str(raw_target).startswith("~") and not _UNC_SHARE_RE.match(str(raw_target)):
@@ -1831,18 +1860,21 @@ def check_worker_write_scope(payload: dict) -> int:
             patterns = scope.get("patterns") or []
             if _is_throwaway_target(rel) and not (".." in judged and _GLOB_CHAR_RE.search(judged)):
                 continue  # the throwaway place is open to every worker
-            if scope.get("mode") != "none" and rel is not None and _matches_scope(rel, patterns) and not (
-                tool_name in ("Bash", "PowerShell")
-                and _shell_expansion_escapes(judged, base, root, patterns)
-            ):
+            in_scope = scope.get("mode") != "none" and rel is not None and _matches_scope(rel, patterns)
+            # Inside the scope as written, but a glob character may expand to a path outside it. A PowerShell
+            # target only a `-LiteralPath` argument or inline interpreter code names is that one path.
+            glob_hit = in_scope and tool_name in ("Bash", "PowerShell") and not (
+                tool_name == "PowerShell" and str(raw_target) in literal_targets
+            ) and _shell_expansion_escapes(judged, base, root, patterns)
+            if in_scope and not glob_hit:
                 continue
             offending = judged
         in_throwaway_place = _names_throwaway_place(offending, base, root, scratchpad_dir, literal_brace)
-        message = _write_scope_message(
-            offending,
-            scope,
-            _offending_hint(offending, checked_targets, scope, literal_brace, in_throwaway_place),
-        )
+        hint = _offending_hint(offending, checked_targets, scope, literal_brace, in_throwaway_place)
+        if glob_hit:
+            glob_hint = _glob_hit_hint(tool_name, str(raw_target) in path_cmdlet_targets)
+            hint = "; ".join(part for part in (hint, glob_hint) if part)
+        message = _write_scope_message(offending, scope, hint)
         if mode == "warn":
             print(message)
             return 0
