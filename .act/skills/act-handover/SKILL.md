@@ -1,6 +1,6 @@
 ---
 name: act-handover
-description: Use when the human wants to hand over or leave the session - "hand over", "can I close the session", "is it safe to /clear", "new session". Checks that nothing is lost, fixes what it can, and ends ready for a bare "continue" in the new session. Never clears on its own.
+description: Use when the human wants to hand over or leave the session - "hand over", "can I close the session", "is it safe to /clear", "new session". Ends ready for a bare "continue". Never clears on its own.
 ---
 
 # Hand over the session

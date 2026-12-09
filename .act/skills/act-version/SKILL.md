@@ -1,6 +1,6 @@
 ---
 name: act-version
-description: Use when asked which template version is installed or which releases the source offers ("act-version", "is there a newer release"). Writes only the local update note. Not for applying an update - use act-update.
+description: Use when asked which template version is installed or which releases the source offers ("act-version", "is there a newer release"). Not for applying an update - use act-update.
 disable-model-invocation: true
 ---
 

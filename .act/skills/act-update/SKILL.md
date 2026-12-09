@@ -1,6 +1,6 @@
 ---
 name: act-update
-description: Use to check for or apply a newer template version, or when asked which template version is installed or newest ("update the template", "act-update"). Brings in the new version only after you have seen the diff and agreed. Not for checking local drift - use act-doctor.
+description: Use to check for or apply a newer template version, or when asked which template version is installed or newest ("update the template", "act-update"). Not for checking local drift - use act-doctor.
 ---
 
 # Update the template

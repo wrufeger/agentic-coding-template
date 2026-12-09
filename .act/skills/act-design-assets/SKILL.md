@@ -1,6 +1,6 @@
 ---
 name: act-design-assets
-description: Use when asked to design a logo, icons, a favicon set, an illustration or a product image that should stay in the project. Delivers hand-written SVG or image-model output, checked and placed in the repo. Not for throwaway drafts - use act-design-ideas.
+description: Use when asked to design a logo, icons, a favicon set, an illustration or a product image that stays in the project. Not for throwaway drafts - use act-design-ideas.
 ---
 
 # Produce graphics

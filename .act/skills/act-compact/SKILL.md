@@ -1,6 +1,6 @@
 ---
 name: act-compact
-description: Use when the session start says archive compaction is due, or when asked to compact or merge the archive or the journal. Merges old archived entries and journal entries word for word into one file per kind and month with a monthly overview, checks nothing was lost, and commits that run on its own. Never run by a sub-agent.
+description: Use when the session start says archive compaction is due, or when asked to compact or merge the archive or the journal. Never run by a sub-agent.
 ---
 
 # Compact the archive and the journal

@@ -1,6 +1,6 @@
 ---
 name: act-check-translations
-description: Use when asked to check translations or i18n, whether all languages are complete, or after adding a language or new UI text. Gives a per-language report of missing, unused or mismatched keys and fixes the approved ones.
+description: Use when asked to check translations or i18n, whether all languages are complete, or after adding a language or new UI text. Reports missing, unused or mismatched keys.
 ---
 
 # Check translations

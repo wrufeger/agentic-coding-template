@@ -1,6 +1,6 @@
 ---
 name: act-config
-description: Use when asked to show or change a setting in docs/ai/config.md ("act-config", "set feedback to manual"). Answered by a script without the model. Not for the Roles table.
+description: Use when asked to show or change a setting in docs/ai/config.md ("act-config", "set feedback to manual"). Not for the Roles table.
 disable-model-invocation: true
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: act-refactor
-description: Use when asked to refactor, clean up or restructure existing code without changing what it does. Works in small steps with tests after each one, after stating goal and scope and checking the test net. Not for making code faster - use act-perf.
+description: Use when asked to refactor, clean up or restructure existing code without changing what it does. Not for making code faster - use act-perf.
 ---
 
 # Restructure without changing behavior

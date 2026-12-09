@@ -1,6 +1,6 @@
 ---
 name: act-a11y
-description: Use when asked to check accessibility, whether something is usable with keyboard or screen reader, or against WCAG, for one page or component. Gives a severity-ranked list of findings and fixes the ones you approve. Not for checking a build against its design - use act-design-build.
+description: Use when asked to check accessibility, keyboard or screen reader use, or WCAG for a page or component. Not for checking a build against its design - use act-design-build.
 ---
 
 # Check accessibility

@@ -1,6 +1,6 @@
 ---
 name: act-audit-docs
-description: Use after a feature wave, before a handover, or when docs/project might be stale or contradict the code (architecture, coding rules, testing, features, decisions). Brings outdated entries in line with the actual code. Not for template drift - use act-doctor.
+description: Use after a feature wave, before a handover, or when docs/project might be stale or contradict the code. Not for template drift - use act-doctor.
 ---
 
 # Audit docs/project against the code

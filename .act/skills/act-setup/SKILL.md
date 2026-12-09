@@ -1,6 +1,6 @@
 ---
 name: act-setup
-description: Use when setting up a project in a fresh template clone, or when the owner asks to set up, initialize or install one (triggers "setup", "initialize", "install", "richte … ein", "neues Projekt"). Docks this checkout onto a project. Not for taking over existing docs - use act-adopt.
+description: Use when setting up a project in a fresh template clone ("setup", "initialize", "install", "richte … ein", "neues Projekt"). Not for taking over existing docs - use act-adopt.
 ---
 
 # Set up a project

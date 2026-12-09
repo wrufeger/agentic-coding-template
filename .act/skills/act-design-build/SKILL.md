@@ -1,6 +1,6 @@
 ---
 name: act-design-build
-description: Use when asked to build a component from a screenshot, implement a variant chosen via act-design-ideas, or turn a page design into code. Implements it in the project code and checks it in the browser in up to three rounds. Not for exploring options - use act-design-ideas.
+description: Use when asked to build a component from a screenshot, implement a variant chosen via act-design-ideas, or turn a page design into code. Not for exploring options - use act-design-ideas.
 ---
 
 # Implement an interface and check it yourself

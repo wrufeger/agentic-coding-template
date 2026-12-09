@@ -1,6 +1,6 @@
 ---
 name: act-prepare
-description: Use when planning a larger feature or block, asked to "plan this out", before work that should run unattended, or when the human says they will be away. Ends with ready, sized tasks and every open question asked in one bundle. Not for a first idea still lacking a decision - use act-idea.
+description: Use when planning a larger feature or block, asked to "plan this out", before unattended work, or when the human will be away. Not for a first idea still lacking a decision - use act-idea.
 ---
 
 # Prepare a block

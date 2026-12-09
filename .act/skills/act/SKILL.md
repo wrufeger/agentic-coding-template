@@ -1,6 +1,6 @@
 ---
 name: act
-description: Use when asked what skills or commands exist, for a skill list or one skill's instructions, for the project's settings, state or template version, or on a bare /act, /act-config, /act-info or /act-version prompt. Prints the skill table, one skill in full, or a script's output. Does not run any skill.
+description: Use when asked what skills or commands exist, for a skill list or one skill's instructions, for settings, state or template version, or on a bare /act, /act-config, /act-info or /act-version prompt. Does not run any skill.
 ---
 
 # Skill list, settings, project state, template version

@@ -1,6 +1,6 @@
 ---
 name: act-packages
-description: Use when asked to list, look at, fetch, install, update or remove a package (a bundle of rules, skills, roles and checks from outside the template), on "/act-packages", or after act-update when an installed package has a newer version. Shows the plan and diff first and waits for your yes.
+description: Use when asked to list, fetch, install, update or remove a package (rules, skills, roles, checks from outside the template), on "/act-packages", or when an installed package has a newer version. Waits for your yes.
 ---
 
 # Packages

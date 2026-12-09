@@ -57,6 +57,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- Skill descriptions are about a third shorter (trigger first, `Not for` pointer kept), so the skill list in every session's start context is smaller.
 - `act-commit` step 7 compares the index with this commit's paths before committing, stops on anything staged outside them, and commits with `-- <paths>` (both sides of a rename).
 - `context-hint` is capped at 80 % of the model's context window under Claude Code too, never raised; the status line shows a larger window in brackets (`ctx 125k/250k(1M)`), the session start names a smaller value to set.
 - CI rules: only a fast pre-stage (critical tests, changed specs) aborts at the first failure; dependent Playwright projects run separately; clone depth keeps the comparison state. `CR-nuxt-tests`: seeding in `beforeAll` under `fullyParallel`.

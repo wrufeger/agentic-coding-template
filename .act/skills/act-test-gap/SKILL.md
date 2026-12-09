@@ -1,6 +1,6 @@
 ---
 name: act-test-gap
-description: Use when asked to find test gaps, check test coverage for an area, backfill tests for existing code, or thin out a test suite that has grown redundant. Ends with a risk-ranked list of the real gaps and, after approval, targeted tests rather than coverage percentages; thinning out ends with a proposal list.
+description: Use when asked to find test gaps, check test coverage for an area, backfill tests for existing code, or thin out a redundant test suite. Ends with a risk-ranked list of the real gaps.
 ---
 
 # Find and close test gaps, or thin the suite out

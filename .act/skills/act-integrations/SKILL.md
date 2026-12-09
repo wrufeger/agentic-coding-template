@@ -1,6 +1,6 @@
 ---
 name: act-integrations
-description: Use when asked what GitHub or GitLab access exists, before act-pr or act-issue when docs/project/integrations.md is missing or older than 30 days, after a token or MCP server changed, or when asked which MCP servers or tools fit the project. Records access read-only; sets up a catalog server only after a yes.
+description: Use when asked what GitHub or GitLab access exists or which MCP servers or tools fit the project, before act-pr or act-issue without a current integrations file, or after a token or MCP server changed. Records read-only; sets up an MCP server only after a yes.
 ---
 
 # Check and record the integrations

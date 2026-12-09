@@ -1,6 +1,6 @@
 ---
 name: act-seo
-description: Use when asked to check SEO, why pages are poorly found in search, Lighthouse scores, page speed, or before launching a site. Default is a code check (metadata, headings, links, hreflang, structured data, duplicates, robots.txt, sitemap); on request also a crawl and Lighthouse run against the production build (--live) or the public URL. Fixes only what is approved.
+description: Use when asked to check SEO, why pages are poorly found in search, Lighthouse scores, page speed, or before launching a site. Code check by default; crawl and Lighthouse only on request.
 ---
 
 # Check SEO
