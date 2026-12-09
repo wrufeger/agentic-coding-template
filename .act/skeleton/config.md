@@ -121,7 +121,8 @@ its own from the start, so the two never overlap — a one-line note says so at 
 `board`: `docs` (default) \| `shared` \| `local` — where the generated board goes. `docs`:
 `docs/ai/board.md`, gitignored, one per checkout; its heading names the branch. `shared`: keeps the
 local view in `docs/ai/board.md` and writes the versioned per-person board
-`docs/ai/board-<identity>.md` (no last commit, no working tree, no timestamp) at commit time, by
+`docs/ai/board-<identity>.md` (no last commit, no working tree, no timestamp, no feedback counters, no check dates,
+no Update column, no About text, no not-installed packages) at commit time, by
 `act-commit`. `local`: `.act-local/board-<branch>.md`. The local view is regenerated at session
 start and after git commands in the session that change the checked-out state (merge, pull,
 rebase, switch, checkout …); a versioned file is never rewritten by that. `board-others`: `on` \| `off` — a

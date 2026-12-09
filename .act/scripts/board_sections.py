@@ -10,7 +10,7 @@
 # Never shown: the value of a key that holds free text (a path, an address, a command, a name) -- the board lists
 #          such a key only as "set". Whatever the cache or a package text delivers is data: cut to one short line.
 # Shared:  the versioned board (`board: shared`) drops what differs from machine to machine: feedback counters, the
-#          day a cache was checked and the packages' update column.
+#          day a cache was checked, the packages' update column and About text, and the not-installed list.
 
 from __future__ import annotations
 
@@ -277,21 +277,31 @@ def _package_about(root: Path, package_id: str) -> str:
     return _first_sentence(found.group(1)) if found and found.group(1).strip() else "-"
 
 
+def _red_mark(item: object) -> str:
+    """" RED <first line>" for an index row that carries the `red` mark (as `packages.py index` shows it), else ""."""
+    red = item.get("red") if isinstance(item, dict) else None
+    if not isinstance(red, str) or not red.strip():
+        return ""
+    first = next(line for line in red.splitlines() if line.strip())
+    return f" RED {_one_line(first, ABOUT_LIMIT)}"
+
+
 def _packages_lines(root: Path, shared: bool) -> list[str]:
     installed = actlib.read_packages(root)
     indexes = _cache_part(root, "indexes")
     listed = indexes.get("packages") if indexes and isinstance(indexes.get("packages"), dict) else {}
     lines: list[str] = []
     if installed:
-        header = ["Package", "About", "Installed", "Since"] + ([] if shared else ["Update"])
+        # the versioned board drops what comes from this machine: the package texts and the update column
+        header = ["Package"] + ([] if shared else ["About"]) + ["Installed", "Since"] + ([] if shared else ["Update"])
         lines.append("| " + " | ".join(header) + " |")
         lines.append("| " + " | ".join([":---"] * len(header)) + " |")
         for package_id in sorted(installed):
             entry = installed[package_id]
             version = str(entry.get("version") or "-")
             since = entry.get("installed")
-            row = [_one_line(package_id, 31), _package_about(root, package_id), _one_line(version, 20),
-                   since if isinstance(since, str) and _DAY_RE.match(since) else "?"]
+            row = [_one_line(package_id, 31)] + ([] if shared else [_package_about(root, package_id)]) + [
+                _one_line(version, 20), since if isinstance(since, str) and _DAY_RE.match(since) else "?"]
             if not shared:
                 offered = listed.get(package_id) if isinstance(listed.get(package_id), dict) else None
                 newer = str(offered.get("version")) if offered else ""
@@ -299,21 +309,24 @@ def _packages_lines(root: Path, shared: bool) -> list[str]:
                 if indexes is None:
                     row.append("not checked yet")
                 else:
-                    row.append(newer if have is not None and want is not None and want > have else "-")
+                    row.append((newer if have is not None and want is not None and want > have else "-")
+                               + _red_mark(offered))
             lines.append("| " + " | ".join(row) + " |")
     else:
         lines.append("- Installed: none")
+    if shared:
+        return lines
     if indexes is None:
         lines.append("- Not installed: not checked yet")
         return lines
     rest = sorted(pid for pid in listed if pid not in installed and _PLAIN_ID_RE.match(pid)
                   and isinstance(listed[pid], dict) and _VERSION_RE.match(str(listed[pid].get("version"))))
     shown = [f"{pid} {listed[pid]['version']} — {_first_sentence(listed[pid].get('contents') or '') or '-'}"
-             for pid in rest[:NOT_INSTALLED_SHOWN]]
+             + _red_mark(listed[pid]) for pid in rest[:NOT_INSTALLED_SHOWN]]
     text = "; ".join(shown) if shown else "none"
     if len(rest) > NOT_INSTALLED_SHOWN:
         text += f"; +{len(rest) - NOT_INSTALLED_SHOWN} more"
-    lines.append(f"- Not installed: {text}" + ("" if shared else f" (index checked {_day(indexes.get('checked'))})"))
+    lines.append(f"- Not installed: {text} (index checked {_day(indexes.get('checked'))})")
     return lines
 
 

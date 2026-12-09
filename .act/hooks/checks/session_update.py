@@ -188,7 +188,7 @@ def _store_cache_part(root: Path, key: str, value: dict) -> None:
 def _run_index_lookup(root: Path) -> None:
     """The package half of the cache: the index.json of every source in `packages-sources` (packages.py's own
     reader: https or a local folder, its size and time limits), the first source that lists an id wins, as
-    `fetch` takes it. Stored are the id, the version and the start of the text `contents`. Nothing is
+    `fetch` takes it. Stored are the id, the version, the start of the text `contents` and the `red` mark. Nothing is
     written when no source could be read, so an earlier answer stays. Never raises."""
     try:
         import sys
@@ -211,7 +211,10 @@ def _run_index_lookup(root: Path) -> None:
             read_any = True
             for row in rows:
                 if len(found) < _CACHE_PACKAGES_MAX:
-                    found.setdefault(row.id, {"version": row.version, "contents": row.contents[:_CACHE_TEXT_MAX]})
+                    item: dict = {"version": row.version, "contents": row.contents[:_CACHE_TEXT_MAX]}
+                    if row.red is not None:
+                        item["red"] = row.red[:_CACHE_TEXT_MAX]
+                    found.setdefault(row.id, item)
         if read_any:
             _store_cache_part(root, "indexes", {"checked": datetime.now().date().isoformat(), "packages": found})
     except Exception:

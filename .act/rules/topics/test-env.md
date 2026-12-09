@@ -108,6 +108,10 @@ ends with its holder, so it never goes stale; leave the file alone.
 - `act_local_tidy.py` leaves a folder standing that is or contains the folder of a live entry, with a line saying
   so (the age run, `--task` and `--folder <YYYYMMDD>-<slug>` alike). `--task <id>` stops that task's servers first. The
   daily run (`act-local-tidy: block`) drops dead entries but ends nothing. Without a readable registry a folder stays.
+  The folder also stays when the registered process is gone but something still listens on the entry's port (a child
+  of the root); the line says so. That holds for the age run and `--folder` (the entry is read as it is) and for
+  `--task` (the entries dead with a listening port are noted before its own tidy drops them, and their folders stay
+  while the port listens). Only when nothing listens on the port any more does the folder go.
 - The session start prints a `[act] note:` for live entries (a PID check only).
 - When a worker ends while its server runs (`SubagentStop`, `TaskStop`), the orchestrator gets a note: entries whose
   `--worker` is the worker's agent id or role, or, with no `--worker`, those created since the worker started.

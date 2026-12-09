@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- The shared board (`board: shared`) drops the not-installed packages and the About text; an index row marked `red` shows `RED <text>` on the board (not-installed list, Update column).
 - The board shows the template version, channel and newer tags in `## Status`, and gets a `## Feedback` and a `## Configuration` section (paths, addresses and commands appear only as "set").
 - `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started (registered root or its newer descendant); ports `run` names count as the owner's.
 - `act_local_tidy.py --folder <YYYYMMDD>-<slug>` removes a dated throwaway folder; `--task` stops that task's and every expired test server first, and a folder with a live registered test server stays.
@@ -80,6 +81,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `act_local_tidy.py` keeps a folder whose registered test server's root process is gone while something still listens on its port (age run, `--folder`, `--task`), and says so.
 - `worker-scope-overlap`: `SessionEnd` with a reason other than `clear` ends that session's entries, so its workers stop blocking a start in a new session before the 15-minute rule; `/clear` ends nothing.
 - `packages.py`: install date of a package named like a lock key; a damaged `fetched.json` no longer turns zips local; the list time limit covers name resolution; `list --source <folder>` says `local`; old check values show as `legacy (…)`.
 - `packages.py`: a changed `fetched.json` between plan and `--yes` stops the run (partial: a record deleted entirely is not caught).

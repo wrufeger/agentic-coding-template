@@ -25,7 +25,11 @@
 #          `assign`) protects no folder.
 #          A folder under `.act-local/tmp/` that is, or contains, the `dir` of a live test server registered by
 #          test_env.py (`.act-local/test-env/`) is never removed, whatever the age and whichever way it is asked for:
-#          a line names the folder, the port and the command that stops the server. Only when `.act-local/test-env/`
+#          a line names the folder, the port and the command that stops the server. The same holds when the registered
+#          process is gone but something still listens on the entry's port (the line says so; only that port is asked).
+#          `--task` also keeps the folder of an entry that was dead with a listening port before its own tidy dropped
+#          the entry; `--folder` runs no tidy, so it needs no such memory.
+#          Only when `.act-local/test-env/`
 #          exists is test_env imported; if that fails, a line says so and every folder stays (its state is unknown),
 #          the run itself goes on.
 #          The session start runs this once a day in a detached process (hooks/checks/session.py); that run also drops
@@ -420,12 +424,14 @@ class _LiveServers:
     Only when that folder exists is test_env imported. A failure there is told once and from then on every folder
     counts as held: its state is unknown, so it stays. Lines go into `notes` (dropped when it is None)."""
 
-    def __init__(self, root: Path, notes: Optional[list[str]]) -> None:
+    def __init__(self, root: Path, notes: Optional[list[str]],
+                 earlier: Optional[list[tuple[str, int]]] = None) -> None:
         self._root = root
         self._notes = notes
+        self._earlier = earlier or []  # (dir, port) of entries found orphaned before a tidy dropped them
         self._loaded = False
         self._unknown = False
-        self._dirs: list[tuple[str, int]] = []
+        self._dirs: list[tuple[str, int, bool]] = []  # (dir, port, registered process gone but port in use)
 
     def _say(self, line: str) -> None:
         if self._notes is not None:
@@ -439,10 +445,22 @@ class _LiveServers:
             return
         try:
             import test_env
-            for entry in test_env.live_entries(self._root):
-                if entry.dir.strip():
-                    path = Path(entry.dir)
-                    self._dirs.append((_real(path if path.is_absolute() else self._root / path), entry.port))
+            for entry in test_env.load_entries(self._root):
+                if not entry.dir.strip():
+                    continue
+                orphan = False
+                if not test_env.entry_alive(entry):
+                    # the registered process is gone: the folder still stays while something listens on the
+                    # entry's port (a child of the root may serve on); only that one port is asked
+                    if not test_env.port_listening(entry.port):
+                        continue
+                    orphan = True
+                path = Path(entry.dir)
+                self._dirs.append((_real(path if path.is_absolute() else self._root / path), entry.port, orphan))
+            for directory, port in self._earlier:
+                # the entry is gone (a tidy dropped it), the port may still be served by a child of its root
+                if test_env.port_listening(port) and all(d != directory or p != port for d, p, _ in self._dirs):
+                    self._dirs.append((directory, port, True))
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - whatever goes wrong there must not stop the run
             self._unknown = True
             self._say(f"act-local-tidy: .act-local/{TEST_ENV_FOLDER} cannot be read ({exc.__class__.__name__}: {exc}): "
@@ -456,10 +474,12 @@ class _LiveServers:
             return True
         here = _real(folder)
         held = False
-        for directory, port in self._dirs:
+        for directory, port, orphan in self._dirs:
             if directory == here or directory.startswith(here + os.sep):
                 held = True
-                self._say(f"act-local-tidy: kept {label}: a registered test server runs from it (port {port}); "
+                what = ("the registered process is gone, but the port is still in use" if orphan
+                        else "a registered test server runs from it")
+                self._say(f"act-local-tidy: kept {label}: {what} (port {port}); "
                           f"stop it with: {STOP_COMMAND} {port}")
         return held
 
@@ -475,6 +495,25 @@ def _tidy_servers(root: Path, task: Optional[str], stop: bool) -> list[str]:
         return [f"act-local-tidy: test-env: {line}" for line in test_env.tidy(root, task=task, stop=stop)]
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - see _LiveServers._load
         return [f"act-local-tidy: .act-local/{TEST_ENV_FOLDER} could not be tidied ({exc.__class__.__name__}: {exc})"]
+
+
+def _orphans_before_tidy(root: Path) -> list[tuple[str, int]]:
+    """(real dir, port) of the registered entries whose process is gone while their port still listens. Taken before
+    a tidy drops such entries: a child of a dead root is no longer provably the script's own, so it is not stopped,
+    yet it still serves from the entry's `dir`. Empty when nothing is registered or the entries cannot be read."""
+    if not (root / ".act-local" / TEST_ENV_FOLDER).is_dir():
+        return []
+    found: list[tuple[str, int]] = []
+    try:
+        import test_env
+        for entry in test_env.load_entries(root):
+            if not entry.dir.strip() or test_env.entry_alive(entry) or not test_env.port_listening(entry.port):
+                continue
+            path = Path(entry.dir)
+            found.append((_real(path if path.is_absolute() else root / path), entry.port))
+    except (Exception, SystemExit):  # noqa: BLE001 - the later read says so when the entries cannot be read
+        return []
+    return found
 
 
 def _kept(rel: str, patterns: Iterable[str]) -> bool:
@@ -770,7 +809,8 @@ def apply(root: Path, items: list[TidyItem]) -> tuple[int, int, list[str]]:
     return len(removed), freed, failures
 
 
-def _remove_tmp(root: Path, matches: Callable[[str], bool], notes: Optional[list[str]]) -> list[Path]:
+def _remove_tmp(root: Path, matches: Callable[[str], bool], notes: Optional[list[str]],
+                earlier: Optional[list[tuple[str, int]]] = None) -> list[Path]:
     """Removes the folders of `.act-local/tmp/` whose name `matches`, any age, except one that holds the `dir` of a
     live registered test server (a line in `notes`)."""
     folder = root / ".act-local" / "tmp"
@@ -784,7 +824,7 @@ def _remove_tmp(root: Path, matches: Callable[[str], bool], notes: Optional[list
         children = sorted(os.scandir(_fs(folder)), key=lambda e: e.name)
     except OSError:
         return removed
-    servers = _LiveServers(root, notes)
+    servers = _LiveServers(root, notes, earlier)
     for child in children:
         if matches(child.name):
             target = folder / child.name
@@ -800,13 +840,16 @@ def _remove_tmp(root: Path, matches: Callable[[str], bool], notes: Optional[list
     return removed
 
 
-def remove_task(root: Path, task_id: str, notes: Optional[list[str]] = None) -> list[Path]:
+def remove_task(root: Path, task_id: str, notes: Optional[list[str]] = None,
+                earlier: Optional[list[tuple[str, int]]] = None) -> list[Path]:
     """Removes .act-local/tmp/<id> and .act-local/tmp/<id>-*, any age; never the folders of a longer id
-    (`<id>0-x`). A folder that holds the `dir` of a live test server stays (a line in `notes`)."""
+    (`<id>0-x`). A folder that holds the `dir` of a live test server stays (a line in `notes`); so does one whose
+    server entry a tidy dropped while its port still listens (`earlier`, from `_orphans_before_tidy`)."""
     if not _TASK_ID_RE.match(task_id.strip()):
         raise ValueError(f"not a task id: {task_id!r}")
     wanted = task_id.strip().lower()
-    return _remove_tmp(root, lambda name: name.lower() == wanted or name.lower().startswith(wanted + "-"), notes)
+    return _remove_tmp(root, lambda name: name.lower() == wanted or name.lower().startswith(wanted + "-"), notes,
+                       earlier)
 
 
 def remove_folder(root: Path, name: str, notes: Optional[list[str]] = None) -> list[Path]:
@@ -990,9 +1033,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         notes: list[str] = []
         try:
             if args.task is not None:
+                earlier: list[tuple[str, int]] = []
                 if _TASK_ID_RE.match(args.task.strip()):
+                    earlier = _orphans_before_tidy(root)
                     notes += _tidy_servers(root, args.task.strip(), True)
-                removed = remove_task(root, args.task, notes)
+                removed = remove_task(root, args.task, notes, earlier)
             else:
                 removed = remove_folder(root, args.folder, notes)
         except ValueError as exc:
