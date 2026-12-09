@@ -70,7 +70,8 @@ outside the repo (second checkout, worktree) goes into the task with its full pa
 confirm this holds and run `act-handover`.
 
 At a task boundary (task done and committed, no worker running, nothing left only in chat), once the
-context has reached `context-hint` (`docs/ai/config.md`): run `python .act/scripts/handover.py`, fix
+context has reached `context-hint` (`docs/ai/config.md`; capped at 80 % of the model's context window when that
+is known, never raised by a larger one): run `python .act/scripts/handover.py`, fix
 what it finds, and leave every open task's state line so the board alone names its next step. Only
 then does the closing line say "now `/clear`" with the context size as `ctx <n>k` (`python
 .act/scripts/context_size.py`), no sentence to copy: after `/clear` a bare "continue" picks up from the

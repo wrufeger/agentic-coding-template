@@ -87,6 +87,7 @@ KNOWN_ENTRIES: tuple[str, ...] = (
     "packages",                 # packages.py: package folders resting before they are installed
     "package-notes",            # hooks/dispatch.py: once-per-session marker folder of the package notes (it prunes it itself)
     "usage",                    # hooks/checks/usage.py: event files
+    "session-state",            # hooks/statusline.py: <session id>.json per session (window; it prunes old ones itself)
     "incidents.*",              # incidents.py: the incident log (events and the delivered offset)
     "update-channel-hint",      # update.py: marker for the release-channel hint
     "update-plan.json",         # update.py: what --plan showed (commit), read by the next real run, removed after it

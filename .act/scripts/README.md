@@ -20,7 +20,7 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `board_sections.py` | The parts of the board that describe the project's setup rather than its work, read by board.py: the template line under "Status", the… | library |
 | `compact_check.py` | Check the sections of the archive collection files (`entries.py compact`) against their full text, and the monthly overview against the ids… | skill `act-compact` |
 | `config.py` | Show and set the settings in docs/ai/config.md without a model: the overview of every setting, one setting with its allowed values… | direct (also answers `/act-config` through dispatch.py) |
-| `context_size.py` | Context size of the running Claude Code session, for the status line ("ctx 127k/250k": size and `context-hint` limit) and for the one-time… | direct (also imported by the status line and the context hint) |
+| `context_size.py` | Context size of the running Claude Code session, for the status line ("ctx 127k/250k": size and `context-hint` limit; "ctx 127k/250k(1M)"… | direct (also imported by the status line and the context hint) |
 | `doctor.py` | Mechanical half of the reconcile skill `act-doctor` — the cheap checks that run after every update and on demand, without a model in the… | direct (judging the findings: skill `act-doctor`) |
 | `entries.py` | Create and account for the project's short-lived entry files — tasks, backlog items, journal entries, and docs/ai/inbox/ entries (question… | direct |
 | `feedback.py` | Voluntary feedback from a derived project to the template author — so real work in real projects turns into better default rules, scripts… | skill `act-feedback` (`--status`/`--due` alone are direct) |
@@ -461,7 +461,7 @@ options:
 Call: direct (also imported by the status line and the context hint)
 
 ```text
-usage: context_size.py [-h] [--transcript TRANSCRIPT] [--report] [--json]
+usage: context_size.py [-h] [--transcript TRANSCRIPT] [--report] [--json] [--suggest-hint]
 
 Context size of the running session, from its transcript.
 
@@ -472,6 +472,8 @@ options:
                         (CLAUDE_CODE_SESSION_ID), else the newest of this project
   --report              whole-session report: base load, cache hit rate, cache breaks
   --json                print the whole-session report as JSON (implies --report)
+  --suggest-hint        print min(250000, 80 % of this session's window) rounded down to 1000;
+                        exit 1 and print nothing when the window is unknown
 ```
 
 ## `doctor.py`

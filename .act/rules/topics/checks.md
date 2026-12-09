@@ -89,7 +89,8 @@ cannot be imported; `warn` does not soften it). A tool they never look at stays 
 into; the owner starts `.act/scripts/doctor.py` with the `!` prefix. If the
 dispatcher cannot import its own helpers, every tool is refused (PreToolUse). Every other check that can refuse
 (`secret-scan`, the danger and dependency scans of `security-check`, `git-discard`, `commit-hashes`, `cd-git`,
-`commit-pathspec`, `recursive-delete`, the `worker-*` checks, `status-poll`) refuses the call it was to look at as well:
+`inline-substitution`, `commit-pathspec`, `recursive-delete`, the `worker-*` checks, `status-poll`)
+refuses the call it was to look at as well:
 the tools and callers it judges are listed in `_REFUSING_SCOPE` of `dispatch.py` (the shell checks only Bash and
 PowerShell; `commit-hashes` only a `git commit` of the main session; `worker-cap` every call of a worker but its
 `SubagentHandback`, which always goes through). The text names the check, the exception class, the row that switches
@@ -583,8 +584,8 @@ the wsl line counts as `--cd` for the git calls of that line. The commands of th
 (`Parse.wsl_lines`, options dropped, `/mnt/<x>/…` the drive) by four more checks, Bash and PowerShell: `recursive-delete`
 (`wsl rm -rf build`), `secret-read` (`wsl cat .env`), `worker-run-watch` (`wsl python x.py` is a script run) and
 `worker-git-write` for a program `git-<name>` (`wsl git-lfs pull`, the wsl words in its prefix). Limits: `outside-root` and
-`write-guard` read the line themselves, `secret-scan`, `danger-scan`, `deps-scan` and `cd-git` do not follow it (`cd-git`
-sees a command `wsl`).
+`write-guard` read the line themselves, `secret-scan`, `danger-scan`, `deps-scan`, `cd-git` and `inline-substitution`
+do not follow it (`cd-git` sees a command `wsl`).
 
 `worker-run-watch` (`warn` default, `off` skips it, `block` counts as `warn`; it never refuses and never resets)
 reports what a worker's script or program changed, because the other checks read the text of a call and cannot see what
@@ -816,6 +817,30 @@ the call runs in (the project root, `cd .`, `cd sub/..`) does not count; a `cd` 
 `cd` elsewhere. Subshells and the text of `bash -c` are read. Limits: Bash calls only (not PowerShell), a `cd` or `git`
 made inside a program is not seen. A crash of the check refuses the Bash call it was to look at, by the dispatcher,
 naming the check, the exception class, `cd-git: off` and `.act/scripts/doctor.py`.
+
+## `inline-substitution` — a backtick or `$(` in the code of `python -c` / `node -e` (no rule of its own)
+
+The shell runs a backtick or `$(...)` that stands in a double-quoted or unquoted word before the program it belongs to
+starts. In the code argument of `python -c "…"` or `node -e "…"` that means the text between the backticks runs as a
+command and Python or Node gets the code without it: Markdown backticks in a journal text once ran a file list that
+way. `inline-substitution` (switch in `docs/ai/config.md` § Checks; `block`, the default, refuses; `warn` names the way
+and lets the call pass; `off`) refuses such a call, for the main session and for workers, and names the way out: write
+the code to a file and pass its path. It looks at the code word of `python`,
+`python3`, `py` (path forms, `python3.12`, `python.exe`, `py -3`) behind `-c` (also after other options and in a
+combined flag such as `-Ic`) and of `node` behind `-e`, `-p`, `--eval`, `--print` and `-pe`, in a chain, a subshell and
+behind a prefix such as `env` or an assignment. The code counts when it holds a backtick or `$(` outside single quotes
+and not escaped with a backslash; `\$(` and a backslash-escaped backtick, `$((1+2))`, `$name`, `${name}` and anything
+inside single quotes do not. The code word is read as it was written (quotes and escapes), from the offsets of the word
+in the command text; a code word without quotes that carries a substitution counts too. A call that stands inside an
+active `$(…)` or backtick span of any word (`v="$(python -c "…")"`, a call in backticks) is read the same way, the
+inner text as a command of its own, down to four levels. Limits: Bash calls only (in PowerShell the backtick is an
+escape); a substitution in a later argument (`python -c "…" "$(pwd)"`), the text of `bash -c` or `sh -c`, `eval`, code
+read from standard input (`python - <<'EOF'`) and any other program are not looked at; a substitution nested deeper
+than four levels is not read; a command that does not tokenize passes. Text a heredoc carries (`cat <<EOF` with
+`python -c "$(date)"` in its body) is no call; where the reader's quote scan cannot place the heredocs of a command that
+also holds a string over several lines (arithmetic, a `$'` in an unquoted body), a body that shows the form may be read
+as a command and refuse the call. A crash of the check refuses the Bash call it was to look at, by the
+dispatcher, naming the check, the exception class, `inline-substitution: off` and `.act/scripts/doctor.py`.
 
 ## `R-cost-delegate` — Delegate where it pays off; the assignment header
 

@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- New check `inline-substitution`: a Bash call whose `python -c`/`node -e` code holds a backtick or `$(` outside single quotes is refused, since the shell runs it first; write the code to a file and pass its path.
 - The shared board (`board: shared`) drops the not-installed packages and the About text; an index row marked `red` shows `RED <text>` on the board (not-installed list, Update column).
 - The board shows the template version, channel and newer tags in `## Status`, and gets a `## Feedback` and a `## Configuration` section (paths, addresses and commands appear only as "set").
 - `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started (registered root or its newer descendant); ports `run` names count as the owner's.
@@ -50,6 +51,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `context-hint` is capped at 80 % of the model's context window under Claude Code too, never raised; the status line shows a larger window in brackets (`ctx 125k/250k(1M)`), the session start names a smaller value to set.
+- CI rules: only a fast pre-stage (critical tests, changed specs) aborts at the first failure; dependent Playwright projects run separately; clone depth keeps the comparison state. `CR-nuxt-tests`: seeding in `beforeAll` under `fullyParallel`.
 - The default of `context-hint` is 250000 (was 180000); migration 019 moves a project that still has `180000` and leaves any other value or `off`.
 - `act-doctor`'s repeated-rework question recommends a boundary-case catalogue in the assignment instead of a check when every reason is `edge-case`; mixed reasons get one hint sentence.
 - The daily background check also reads each `packages-sources` index, so the board can show what is available.

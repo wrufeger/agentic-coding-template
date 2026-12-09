@@ -486,6 +486,26 @@ def _with_limit_notes(line: Optional[str]) -> Optional[str]:
     return "\n".join(parts) if parts else None
 
 
+def context_hint_line(root: Path) -> Optional[str]:
+    """The extra `[act] tip:` line at session start when `context-hint` (a number) is above 80 % of the context
+    window the status line last recorded for any session of this project, with the command that sets the capped
+    value (rounded down to 1000). Never suggests raising the value. None without a recorded window, with `off`,
+    or when the value is not above the cap. Never raises."""
+    try:
+        import context_size
+        limit = context_size.hint_threshold(root)
+        window = context_size.newest_session_window(root)
+        if limit is None or not window:
+            return None
+        capped = context_size.effective_limit(limit, window)
+        if capped is None or capped >= limit:
+            return None
+        return (f"[act] tip: context-hint {limit} is above 80 % of the model's context window "
+                f"({context_size.format_window(window)}): python .act/scripts/config.py context-hint {capped // 1000 * 1000}")
+    except Exception:
+        return None
+
+
 def session_line(payload: dict, root: Path, config: dict, waiting: int) -> Optional[str]:
     """The one line session.py's refresh_session() prints under the status line, or None. Never
     raises — every failure mode falls back to None; session.py also wraps this in its own

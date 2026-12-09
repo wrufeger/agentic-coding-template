@@ -24,10 +24,16 @@
 #                          for them created less than 24 hours ago, "/act-update" while a template
 #                          update waits to be installed; then the context size and its limit
 #   "act · new: 1 todo · ctx 127k/250k"   -- singular for one; the limit is `context-hint`
+#   "act · ctx 125k/250k(1M)"             -- the model's window (1M) is larger than the limit
+#   "act · ctx 125k/160k"                 -- `context-hint` 250000 capped at 80 % of a 200k window (no bracket)
 #   "act · ctx 127k"                      -- `context-hint` is `off`: no limit
 #   "act · ⚠ A1 · new: 1 question"        -- a critical template advisory applies and is not
 #                                            acknowledged (advisory.py): first field, right after "act"
 #   "act"                                 -- nothing new and no context size known
+# The one thing it writes: the model's context window per session, to .act-local/session-state/<session_id>.json
+# ({"window": 1000000, "at": <time>}, only when it changed; other keys of that file are kept), for the session
+# start, the /clear hint and context_size.py. Nothing is written for a session id that is not plain letters,
+# digits, "-" and "_", nor when .act-local is a link or leaves the project.
 # Never writes to stderr, never a non-zero exit: any failure (malformed stdin JSON, no project
 # found from cwd, an unreadable inbox/tasks directory, ...) prints an empty line and exits 0 — a
 # broken status line must never show an error banner in Claude Code, per Claude Code's own
@@ -43,6 +49,7 @@ import json
 import os
 import stat
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -202,11 +209,49 @@ def _new_text(root: Path, now: Optional[datetime] = None) -> Optional[str]:
     return "new: " + ", ".join(parts) if parts else None
 
 
+_SESSION_STATE_MAX_AGE = 30 * 24 * 3600  # session files older than this are removed when a new one is written
+
+
+def _record_window(data: dict, root: Path) -> None:
+    """Write the context window of this session to .act-local/session-state/<session_id>.json when it
+    differs from what the file says. Keys other than `window` and `at` stay. Never raises."""
+    try:
+        session_id = data.get("session_id")
+        window = context_size.window_limit(data)
+        if not window or not context_size.valid_session_id(session_id):
+            return
+        path = context_size.session_state_path(root, session_id)
+        existing: dict = {}
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            existing = loaded if isinstance(loaded, dict) else {}
+        except (OSError, ValueError):
+            pass
+        if existing.get("window") == window or not actlib.local_write_ok(root, path):
+            return
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from checks.state_files import write_json_atomic  # noqa: E402
+        fresh = not path.exists()
+        write_json_atomic(path, {**existing, "window": window, "at": time.time()}, prefix=".session-", sort_keys=True)
+        if fresh:
+            for old in path.parent.glob("*.json"):
+                try:
+                    if old.is_symlink() or not old.is_file():
+                        continue  # a link, a folder named *.json: never followed, never removed
+                    if time.time() - old.stat().st_mtime > _SESSION_STATE_MAX_AGE:
+                        old.unlink()
+                except OSError:
+                    continue  # one broken entry must not end the loop
+    except Exception:
+        pass
+
+
 def _context_text(data: Optional[dict], root: Path) -> Optional[str]:
     """"ctx 127k/250k" -- the session's context size from the stdin JSON (or its transcript) and the
-    `context-hint` limit ("ctx 127k" when that is `off`), else None."""
+    `context-hint` limit ("ctx 127k" when that is `off`), else None. Also records the window (_record_window)."""
     if not data or context_size is None:
         return None
+    _record_window(data, root)
     try:
         return context_size.status_segment(data, context_size.hint_threshold(root))
     except Exception:

@@ -101,7 +101,8 @@ copies and import lines back.
 Claude Code's status line (`statusLine` in `.claude/settings.json`) shows only what is new, for
 example `act · new: 1 question, 2 todos, /act-update · ctx 260k/250k`: every open question for you
 until it is answered, an open todo during its first 24 hours, `/act-update` while a template update
-waits, and the context size with the `context-hint` limit. The template sets it the first time
+waits, and the context size with its limit (`context-hint`; with the model's context window in brackets
+when that is larger, `ctx 125k/250k(1M)`). The template sets it the first time
 there is none yet; the board keeps the full list. To turn it off for good: set your own
 `statusLine` command, even a trivial one — the template only ever replaces its own previously
 generated entry, never a different one, so yours then stays untouched by every later update.
@@ -220,8 +221,11 @@ overwritten; one that contradicts `off` is reported once. The session start appl
 `context-hint`: a token count, or `off`. Once the session's context (the input of its last model call,
 read from the transcript) reaches this value, and again at each further multiple of it, the assistant
 gets a one-time note to suggest `/clear` or a new session at the next task boundary
-(`R-work-handover`); the status line shows the size as `ctx <n>k/<limit>k`, with `off` as
-`ctx <n>k`. Every step of a long session re-sends the whole context, so a fresh session after a
+(`R-work-handover`). Where the model's context window is known (Claude Code and Copilot alike), the
+limit is `min(context-hint, 80 % of the window)`: a larger window never raises it, and the session start
+names a smaller value to set when `context-hint` lies above 80 % of it. The status line shows the size as
+`ctx <n>k/<limit>k`, the window in brackets when it is larger than the limit (`ctx 125k/250k(1M)`), a
+capped limit without (`ctx 125k/160k`), with `off` as `ctx <n>k`. Every step of a long session re-sends the whole context, so a fresh session after a
 finished task is the largest saving there is. `task-wait-hours`: a started task counts as *waiting*
 rather than *running* on the board when any one of these holds: its last state line was written with
 `entries.py state <id> --wait`; that line is older than this many hours (without a dated state line,
@@ -337,6 +341,7 @@ refuses") treats `block` as `warn`.
 | `commit-hashes` | warn | `git commit` only, never refuses: a commit hash in backticks (7 to 40 hex characters, with a digit and a letter) in the commit message or in a line added to a staged journal file (`docs/ai/work/ledger/`) that no repository knows (`git cat-file -e <hash>^{commit}`) and that starts no template commit recorded in `.act-lock.json` (working tree, staged or in its history) is named in a note; `block` counts as `warn`, `off` skips it (`R-work-evidence`, details in `topics/checks.md`) |
 | `commit-hashes-repos` | none | further repositories `commit-hashes` looks in: `none`, or a comma-separated list of paths, each relative to the project root or absolute, e.g. `../agentic-coding-template`; a journal can name commits of another repository; a pipe character inside the value gets a backslash in front of it |
 | `cd-git` | block | a Bash call with `cd`/`pushd` and `git` in one chain is refused and `git -C <folder> <command>` in a call of its own named, because Claude Code asks the owner for approval each time for that combination; runs only when `tools` holds `claude-code`; a `cd` into the folder the call runs in does not count; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
+| `inline-substitution` | block | a Bash call whose `python -c` / `node -e` code holds a backtick or `$(` outside single quotes and not escaped is refused and the way named (write the code to a file and pass its path), because the shell runs that part as a command before Python or Node sees the code; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
 | `update-branch-hint` | warn | update or settings import on a branch other than the default one: one note that the others get it only with the merge — never refuses, `block` counts as `warn`, `off` drops the note |
 | `update-check` | block | at session start: a note if `.act/` was pulled in without `update.py`, and — checked at most once a day — a note that the template has moved on, repeated at every start and shown on the board and in the status line until the update is installed; the same daily run notes the newer template tags and reads the `index.json` of each `packages-sources` entry for the board; never refuses, `off` skips all of it |
 | `docs-order` | warn | `act-doctor` only, never refuses: a folder under `docs/project/` with five or more entries and no `README.md`, a file its `README.md` does not name, an index line without a file, a dead relative link, a concept whose questions are all answered; `block` counts as `warn`, `off` skips it (`R-docs-order`) |

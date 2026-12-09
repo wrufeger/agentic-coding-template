@@ -158,7 +158,7 @@ summary: ESLint with `@nuxt/eslint` plus Prettier, whichever the project has set
 
 ## `CR-nuxt-tests` — Unit and end-to-end tests
 
-summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, closed browser contexts, the local typecheck that leaves `.nuxt/` alone
+summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, seeding under `fullyParallel`, closed browser contexts, the local typecheck that leaves `.nuxt/` alone
 
 - `vitest` (`vitest.config.ts`) for unit and component tests, `@playwright/test`
   (`playwright.config.ts`) for end-to-end tests — the template's usual choice; if the project has a
@@ -169,6 +169,10 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   everything. Tests that depend on another group (a setup or login project) must not drop silently after a failure:
   run the dependent group once more without the dependency and merge the reports. Stop after N failures (Playwright
   `--max-failures`/`-x`, Vitest `--bail`) only where the project wants it; it hides every further failure.
+- With Playwright `fullyParallel`, `beforeAll` runs once per worker, not per file, so a seed there runs several times
+  at once against the same test database. Seed in `beforeAll` only when all tests of the file share one worker
+  (`fullyParallel` off, or `test.describe.configure({ mode: 'serial' })`); otherwise seed per test or idempotently, and
+  give new specs their own test accounts. A green run proves nothing here (timing; CI often runs one worker).
 - Watch a long run (past about five minutes) with `.act/scripts/watch_run.py --runner playwright|vitest`, so the
   first red test is seen while the run goes on.
 - Anchor a role-and-name locator fully: a required field may carry `*` in its accessible name, so `/^Name/` matches

@@ -711,6 +711,7 @@ _PRE_TOOL_USE_CHECKS = (
     ("worker_docs_ai", "check_worker_docs_ai"),           # worker writes under docs/ai/ (R-role-worker)
     ("worker_git_write", "check_worker_git_write"),       # worker runs a mutating git command (R-role-worker)
     ("cd_git", "check_cd_git"),                           # cd/pushd and git in one Bash call, Claude Code only (Claude Code asks the owner each time)
+    ("inline_substitution", "check_inline_substitution"),  # a backtick or $( the shell runs in the code of python -c / node -e
     ("mcp_ide", "check_mcp_ide"),                          # IDE MCP tool calls, classified and reused
     ("commit_pathspec", "check_commit_pathspec"),         # git add -A / . / commit -a (R-code-commit)
     ("git_discard", "check_git_discard"),                 # git that discards work: reset --hard, clean -f, folder checkout/restore, stash drop, force push to the default branch, branch -D (R-safe-git-reset, R-safe-git-discard)
@@ -821,6 +822,7 @@ _REFUSING_SCOPE: "dict[str, _Scope]" = {
     "check_worker_docs_ai": _Scope(_WRITE_TOOLS | _SHELL_TOOLS, "worker"),
     "check_worker_git_write": _Scope(frozenset(_SHELL_TOOLS), "worker"),
     "check_cd_git": _Scope(frozenset({"Bash"})),
+    "check_inline_substitution": _Scope(frozenset({"Bash"})),
     "check_commit_pathspec": _Scope(frozenset(_SHELL_TOOLS)),
     "check_git_discard": _Scope(frozenset(_SHELL_TOOLS)),
     "check_recursive_delete": _Scope(frozenset(_SHELL_TOOLS)),
@@ -838,7 +840,8 @@ _CHECK_KEYS = {
     "write_guard": "template-write-guard", "git_metadata_guard": "git-metadata-guard",
     "nesting_guard": "worker-nesting-guard", "write_scope": "worker-write-scope", "mcp_ide": "ide-mcp",
     "secret_read": "secret-read", "outside_root": "outside-root", "worker_docs_ai": "worker-docs-ai",
-    "worker_git_write": "worker-git-write", "cd_git": "cd-git", "commit_pathspec": "commit-pathspec",
+    "worker_git_write": "worker-git-write", "cd_git": "cd-git", "inline_substitution": "inline-substitution",
+    "commit_pathspec": "commit-pathspec",
     "git_discard": "git-discard", "recursive_delete": "recursive-delete", "secret_scan": "secret-scan",
     "danger_scan": "security-check", "deps_scan": "security-check", "encoding_hint": "encoding-hint",
     "throwaway_place": "throwaway-place", "commit_hashes": "commit-hashes",

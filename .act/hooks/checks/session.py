@@ -953,6 +953,15 @@ def _collect_session(payload: dict, state: dict, rules_text: dict) -> bool:
     if skipped:
         more = f" (+{len(skipped) - 1} more)" if len(skipped) > 1 else ""
         print(f"{_LOCAL_SKIP_NOTE} ({skipped[0]}{more})")
+    # context-hint above 80 % of the window last seen: its own line, ahead of the rotating tip, cut first like it
+    # when the output is tight (_fit_context drops every "[act] tip" line); not silenced by open points.
+    try:
+        from . import tips as _tips
+        hint_line = _tips.context_hint_line(root)
+    except Exception:
+        hint_line = None
+    if hint_line:
+        print(hint_line)
     if tip_line:
         print(tip_line)
     return True

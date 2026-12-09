@@ -42,6 +42,13 @@ through the `U<n>-init-notes.md` inbox entry with the owner and enter the answer
 **Way 2:** with a missing or empty folder, `init.py --target <path> --plan`, then without `--plan`. A folder
 with content goes to `.act/skills/act-adopt/SKILL.md` instead.
 
+**Fit `context-hint` to the model.** After `init.py`, run `python .act/scripts/context_size.py --suggest-hint`. It
+prints `min(250000, 80 % of the model's context window)` when the status line has recorded the window of this
+session, and nothing (exit 1) otherwise. If it prints a value, run `python .act/scripts/config.py context-hint <value>`
+(200k window: `160000`; 1M: `250000`). For way 2 (another folder) add `--root <path>` to `config.py`; `--suggest-hint`
+takes no `--root`: the window is that of this session's own status line, not of the target. Without a value the default `250000` stays; the session start names a better
+one once a window is known.
+
 **Translate the scaffold in this same run.** With a `language-docs` other than `en`, `init.py` files
 `docs/ai/inbox/U<n>-translate-scaffold.md` listing the files still in English (`<!-- act:default -->` on line 1);
 it has no model to translate with, so the todo is only the fallback, never something to hand to the owner.

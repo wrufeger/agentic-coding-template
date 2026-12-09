@@ -58,7 +58,7 @@ summary: secrets via secret store and environment, masked, never echoed, never i
 
 ## `CR-ci-runtime` — Caching, concurrency, timeouts
 
-summary: lockfile-keyed caches, concurrency groups, job timeouts, the same checks as local
+summary: lockfile-keyed caches, concurrency groups, a fast pre-stage that aborts early, job timeouts, the same checks as local
 
 - Key a cache on the lockfile hash (`hashFiles('**/package-lock.json')`, GitLab `cache:key:files`),
   never on a fixed string; cache downloaded dependencies, not build output of untrusted branches.
@@ -67,10 +67,14 @@ summary: lockfile-keyed caches, concurrency groups, job timeouts, the same check
   deploys.
 - GitLab: mark the jobs of branch pipelines `interruptible: true`, so a newer commit on the same ref cancels the
   superseded run; never a deploy job.
-- Run the tests marked critical in a fast stage first, so a red there ends the pipeline early; stop after N
-  failures (`--max-failures`/`-x`, `--maxfail`, `--bail`) only where the project wants it: it hides further failures.
-- Watch a long test job (past about five minutes) with `.act/scripts/watch_run.py`: GitLab `glab ci trace <job> |
-  python .act/scripts/watch_run.py --runner <runner>`; GitHub has no documented live log stream.
+- A fast pre-stage runs the tests marked critical and the changed specs (against the last green state) and aborts at
+  the first failure (`--max-failures`/`-x`, `--maxfail`, `--bail`), and a red there ends the pipeline; the full run never
+  aborts early: it hides further failures.
+- Run dependent Playwright projects in separate invocations (each its own `--project`, the dependent one with
+  `--no-deps`) and merge their reports; the job is red when any invocation is red.
+- A shallow clone needs a depth that still contains the comparison state (the last green commit).
+- Watch a long test job as `R-cost-wait` says: GitLab `glab ci trace <job> | python .act/scripts/watch_run.py --runner
+  <runner>`; GitHub has no documented live log stream.
 - Set `timeout-minutes:` (GitLab `timeout:`) on every job; the platform default is hours.
 - CI runs the same commands the project documents for local use (`docs/ai/config.md`, `R-code-tools`)
   — no check that exists only in the pipeline. A failing check is fixed in the code, not skipped or

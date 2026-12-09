@@ -6,7 +6,7 @@ token counts, but every one carries `transcript_path`), compares step = tokens /
 already noted for this session and, when higher, prints one hookSpecificOutput.additionalContext JSON
 object (dispatch.py merges it with other observers' output for the same event). The noted step per
 session lives in .act-local/context-hint.json. Threshold: `context-hint` in docs/ai/config.md (`off`
-disables). Silent on any error, never blocks.
+disables), capped at 80 % of the session's context window when the status line has recorded it. Silent on any error, never blocks.
 """
 from __future__ import annotations
 
@@ -68,8 +68,9 @@ def observe(event: str, payload: dict) -> None:
             return
         import context_size
         root = actlib.repo_root()
-        threshold = context_size.hint_threshold(root)
-        if threshold is None:
+        configured = context_size.hint_threshold(root)
+        threshold = context_size.session_limit(root, session_id)  # context-hint capped at 80 % of the session's window
+        if threshold is None or configured is None:
             return
         tokens = context_size.last_context_tokens(Path(transcript))
         if tokens is None:
@@ -83,7 +84,9 @@ def observe(event: str, payload: dict) -> None:
         state["sessions"][session_id] = {"step": step, "at": time.time()}
         state["sessions"] = _prune(state["sessions"])
         saved = _write_state(root, state)
-        line = (f"[act] context ~{round(tokens / 1000)}k tokens (context-hint {threshold}): at the next task "
+        hint_text = (f"context-hint {configured}" if threshold == configured else
+                     f"context-hint {configured}, capped to {threshold} by the context window")
+        line = (f"[act] context ~{round(tokens / 1000)}k tokens ({hint_text}): at the next task "
                 "boundary — task done and committed, no worker running, nothing left only in chat — run "
                 "python .act/scripts/handover.py, fix what it finds and leave each open task's state line, "
                 "then say \"now /clear\" in the closing line "
