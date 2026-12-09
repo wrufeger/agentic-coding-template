@@ -88,6 +88,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- The `/clear` hint (`context-hint`) and the `tips` reminders come in the same prompt: they run in the synchronous `UserPromptSubmit --act-check` hook, no longer one prompt late from the async one (after `/clear` in the new session).
 - `update.py` (also `--catch-up`) and `packages.py add|remove|install|update` stop before writing while a worker runs, instead of leaving `.act/` new and settings and bridges old; the first update to this version runs unchecked.
 - `act_local_tidy.py` keeps a folder whose registered test server's root process is gone while something still listens on its port (age run, `--folder`, `--task`), and says so.
 - `worker-scope-overlap`: `SessionEnd` with a reason other than `clear` ends that session's entries, so its workers stop blocking a start in a new session before the 15-minute rule; `/clear` ends nothing.

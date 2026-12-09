@@ -1,10 +1,12 @@
 """Observer: a one-time note per threshold step to suggest /clear at the next task boundary.
 
-Registered in dispatch.py's _OBSERVERS as ("context_hint", "observe"). On UserPromptSubmit only, it
+Listed in dispatch.py's _OBSERVERS as ("context_hint", "observe"); for UserPromptSubmit it is called from the
+synchronous `UserPromptSubmit --act-check` invocation (so the hint comes with the prompt it is about, never with
+the next one in another session), only for a prompt that goes on to the model. On UserPromptSubmit only, it
 reads the context size of the session's last model call from the transcript (hook payloads carry no
 token counts, but every one carries `transcript_path`), compares step = tokens // threshold with the step
 already noted for this session and, when higher, prints one hookSpecificOutput.additionalContext JSON
-object (dispatch.py merges it with other observers' output for the same event). The noted step per
+object (dispatch.py merges it with tips' output for the same prompt). The noted step per
 session lives in .act-local/context-hint.json. Threshold: `context-hint` in docs/ai/config.md (`off`
 disables), capped at 80 % of the session's context window when the status line has recorded it. Silent on any error, never blocks.
 """
