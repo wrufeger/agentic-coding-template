@@ -1105,11 +1105,16 @@ def _feedback_text_positions(name: str, args: list[str], at_root: bool) -> set[i
 # over as the script. `-i` (its suffix is glued on, so `-ie` is no `-e`), `-f` and `-l` (they take a value) are left out.
 _SED_SCRIPT_BUNDLE_RE = re.compile(r"^-[EnrsuzbN]+e$")
 _SED_VALUE_OPTIONS = frozenset({"-f", "--file", "-l", "--line-length"})
+# A script glued to its `-e` (`-ep`, `-nep`): no word after it is the script, so the first operand is a file and not a
+# skipped script. A script file glued to its option (`-fs.sed`, `--file=s.sed`) is no script text: the word stays
+# judged as a path (see _non_path_positions, where it only counts as a script given).
+_SED_GLUED_SCRIPT_RE = re.compile(r"^-[EnrsuzbN]*e.+$")
 
 
 def _sed_script_positions(args: list[str]) -> set[int]:
     """Indexes of the words of a `sed` call that are a script: the word after a bundle of short options that ends in
-    `e` (`-ne`, `-Ee`), and the word `--expression=<script>` itself. Stops at `--`, and does not read the word after
+    `e` (`-ne`, `-Ee`), and the word `--expression=<script>` itself; a script glued to its option (`-ep`) marks
+    that word, so the first operand after it stays a file. Stops at `--`, and does not read the word after
     an option that takes a value (`-f`, `-l`) as an option. The plain `-e` and `--expression` are read in
     _non_path_positions; every other word stays a file operand and is judged as a path."""
     found: set[int] = set()
@@ -1123,7 +1128,7 @@ def _sed_script_positions(args: list[str]) -> set[int]:
         elif _SED_SCRIPT_BUNDLE_RE.match(arg):
             found.add(index + 1)
             index += 1
-        elif arg.startswith("--expression="):
+        elif arg.startswith("--expression=") or _SED_GLUED_SCRIPT_RE.match(arg):
             found.add(index)
         index += 1
     return found
@@ -1174,7 +1179,11 @@ def _non_path_positions(name: str, args: list[str], feedback_at_root: bool = Fal
                 skip.add(index + 1)
     sed_scripts = _sed_script_positions(args) if name == "sed" else set()
     skip |= sed_scripts
-    if name in _SCRIPT_COMMANDS and not sed_scripts and not any(arg in _SCRIPT_FLAGS for arg in args):
+    script_given = bool(sed_scripts) or any(
+        arg in _SCRIPT_FLAGS or (name == "sed" and (arg.startswith("--file=") or (arg.startswith("-f") and len(arg) > 2)))
+        for arg in args
+    )
+    if name in _SCRIPT_COMMANDS and not script_given:
         # No script option: the first word that is no option is the script (`sed -n p f`). A script given as
         # `--expression=<s>` or behind `-ne` is the script, so that word is a file operand.
         first = _positional_after(args)
@@ -1825,6 +1834,8 @@ def _read_candidates(
         ):
             continue  # a URL route for a script: text it works on, no place it reads
         inline_code = _is_inline_code_word(name, args, index)
+        if name == "sed" and word.startswith("-f") and not word.startswith("--") and len(word) > 2:
+            word = word[2:]  # `-f<file>`: the script file glued to its option is judged as a path
         for position, candidate in enumerate(_candidate_words(word)):
             if inline_code and _is_pattern_text(candidate.strip().strip("'\"")):
                 continue  # the code is only a literal, or `x='/usr/(bin|lib)/'`: the text of a pattern
@@ -2689,6 +2700,52 @@ def _without_url_loop_words(command: str) -> str:
     return command
 
 
+_EVAL_LINE_RE = re.compile(r"(?<![\w.-])(?:eval|source)(?![\w.-])|(?:^|[\s;&|(])\.\s+<\(")
+_ANY_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\s]+)'|\"([^\"\s]+)\"|\\?([A-Za-z_]\w*))")
+
+
+_MAX_EVAL_BODY_LINES = 500  # the most body lines read from eval heredocs; no real command line holds more
+
+
+class _EvalBodiesTooLarge(Exception):
+    """The heredoc bodies run by eval hold more lines than _MAX_EVAL_BODY_LINES."""
+
+
+def _bodies_run_by_eval(command: str) -> str:
+    """The body lines of every heredoc that is opened on a line with `eval`, `source` or `. <(`, as extra lines (each
+    starting a new line): `eval "$(cat <<EOF` and `source <(cat <<EOF` print the body and the shell then runs it, so
+    its words are commands, quoted delimiter or not. A heredoc without a terminator line adds nothing (the lexer reads
+    the rest as commands already). The scan goes on after the end of a body, and a second heredoc opened on the same
+    line is read after it; more than _MAX_EVAL_BODY_LINES body lines raise _EvalBodiesTooLarge."""
+    if "<<" not in command:
+        return ""
+    lines = command.split("\n")
+    extra: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if "<<" not in line or not _EVAL_LINE_RE.search(line):
+            continue
+        for match in _ANY_HEREDOC_RE.finditer(line):
+            delimiter = match.group(2) or match.group(3) or match.group(4)
+            strip_tabs = bool(match.group(1))
+            end = next(
+                (
+                    at for at in range(index, len(lines))
+                    if (lines[at].lstrip("\t") if strip_tabs else lines[at]).rstrip("\r") == delimiter
+                ),
+                None,
+            )
+            if end is None:
+                continue
+            extra.extend(lines[index:end])
+            if len(extra) > _MAX_EVAL_BODY_LINES:
+                raise _EvalBodiesTooLarge(len(extra))
+            index = end + 1  # a second heredoc of this line starts after the body just read
+    return "".join("\n" + body for body in extra)
+
+
 def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Parse) -> None:
     powershell = tool == "PowerShell"
     whole = command  # the write scan below reads the program a quoted heredoc feeds to an interpreter, like `-c`/`-e`
@@ -2701,6 +2758,15 @@ def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Par
             if not _heredoc_may_feed_shell(command):
                 command = _without_quoted_heredocs(command)
         except Exception:  # noqa: BLE001 - the whole command is scanned then
+            pass
+        try:
+            command += _bodies_run_by_eval(whole)
+        except _EvalBodiesTooLarge:
+            judge.unchecked.append(
+                f"it holds more than {_MAX_EVAL_BODY_LINES} lines of heredoc bodies run by eval or source, "
+                "more than can be read; split the command"
+            )
+        except Exception:  # noqa: BLE001 - the command stays as it is
             pass
     # Writes first: a word that is also a write target is reported as the write.
     try:

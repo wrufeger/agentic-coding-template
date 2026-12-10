@@ -1354,6 +1354,7 @@ class _Command(list):
     one does not move the directory of the commands around it (_git_commit_invocations)."""
 
     scope: tuple = ()
+    stdin_files: tuple = ()  # the files of its `<` redirections: `git commit -F - < msg.txt` reads its message from one
 
 
 _SCOPE_IDS = itertools.count(1)
@@ -1409,16 +1410,21 @@ def _simple_commands(tokens: list, source: Optional[str] = None) -> list[list[st
     scope: list[int] = []  # the substitutions being read, outermost first
     tokens = _join_substitutions(tokens, source, inner_first=True, respan=source is not None)
 
+    stdin_files: list[str] = []
+
     def flush() -> None:
-        nonlocal words
+        nonlocal words, stdin_files
         if words:
             command = _Command(words)
             command.scope = tuple(scope)
+            command.stdin_files = tuple(stdin_files)
             commands.append(command)
         words = []
+        stdin_files = []
 
     fd_digits = _fd_digit_indexes(tokens, source)
     redirect_file = False  # the next word is the file of a redirection
+    stdin_next = False  # ... and that redirection is a `<`
     for index, (text, is_op) in enumerate(tokens):
         if is_op:
             redirect_file = False
@@ -1435,9 +1441,12 @@ def _simple_commands(tokens: list, source: Optional[str] = None) -> list[list[st
             if index in fd_digits and words and words[-1] is tokens[index - 1][0]:
                 words.pop()
             redirect_file = True
+            stdin_next = text == "<"
         elif not is_op:
             if redirect_file:
                 redirect_file = False
+                if stdin_next:
+                    stdin_files.append(str(text))
             else:
                 words.append(text)
     flush()
@@ -1475,6 +1484,7 @@ def _in_scope(command: list[str], outer: tuple) -> list[str]:
         return command
     scoped = _Command(command)
     scoped.scope = outer + getattr(command, "scope", ())
+    scoped.stdin_files = getattr(command, "stdin_files", ())
     return scoped
 
 
@@ -1660,7 +1670,10 @@ def _git_commit_invocations(
                 resolved_path = _resolve_pathspec(raw_path, call_cwd)
                 if resolved_path is not None:
                     extra_paths.append({"path": resolved_path, "forced": False})
-            invocations.append({"cwd": call_cwd, "all": all_flag, "add_paths": extra_paths})
+            invocations.append({
+                "cwd": call_cwd, "all": all_flag, "add_paths": extra_paths,
+                "message_files": _commit_message_files(args, getattr(words, "stdin_files", ()), call_cwd),
+            })
             pending_add_paths = []
             pending_all = False
 
@@ -1672,6 +1685,20 @@ def _git_commit_invocations(
     if "$'" in command and len(_GIT_COMMIT_FALLBACK_RE.findall(command)) > len(invocations):
         invocations.append({"cwd": base_cwd, "all": True, "add_paths": []})
     return invocations
+
+
+def _commit_message_files(args: list[str], stdin_files: tuple, cwd: str) -> list[str]:
+    """The files a `git commit` takes its message from (`-F file`, `--file=file`; `-F -` reads standard input, so
+    the files of the call's own `<` redirections stand for it): the message is committed too, so it is scanned like
+    a new file. A word with no literal place (`-F "$f"`) stays out, as a pathspec does."""
+    _operands_unused, values = _operands(args, _COMMIT_VALUE_FLAGS | {"--file"})
+    found: list[str] = []
+    for given in values.get("-F", []) + values.get("--file", []):
+        for name in (stdin_files if given == "-" else (given,)):
+            resolved = _resolve_pathspec(name, cwd)
+            if resolved is not None and resolved not in found:
+                found.append(resolved)
+    return found
 
 
 def _scan_commit(invocation: dict, deadline: float) -> tuple[list[dict], bool, list[str], bool]:
@@ -1730,6 +1757,12 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
         else:
             _scan_diff_text(unstaged, findings, oversized, accepted)
 
+    for message_file in invocation.get("message_files", ()):
+        if len(findings) >= _MAX_COLLECTED:
+            break
+        message_path = Path(message_file) if os.path.isabs(message_file) else Path(cwd) / message_file
+        if message_path.is_file():
+            _scan_new_file(message_path, message_path.name, findings, oversized, accepted)
     for entry in invocation["add_paths"]:
         if len(findings) >= _MAX_COLLECTED:
             break

@@ -47,7 +47,7 @@ Details (splitting, brief note, the `warn` variant, Cap defaults): `topics/deleg
 
 ## `R-cost-wait` — Let a started worker finish
 
-summary: letting a started worker finish; checking in only past the estimate; reading a worker's long run
+summary: letting a started worker finish; checking in only past the estimate or when it waits on ended work; reading a worker's long run
 
 A worker reports back on its own; polling does not speed it up. Check in only once clearly past the estimate. Checked
 mechanically by `status-poll`. A human addition does not wait (`R-cost-amend`). A worker that only announced waiting

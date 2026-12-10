@@ -4036,22 +4036,37 @@ def check_config_scaffold(root: Path) -> list[Finding]:
 _PLACEHOLDER_RE = re.compile(r"<[A-Za-z][A-Za-z0-9-]*>")
 
 
+# Keys whose value while the row is missing is not one fixed value: `language-docs` and `language-chat` fall
+# back to the old `language` key (then auto), `board-others` follows `mode` (on with team, else off).
+_NO_FIXED_DEFAULT = frozenset({"language-docs", "language-chat", "board-others"})
+
+
+def _effective_value(key: str, scaffold_value: str) -> Optional[str]:
+    """The one place that says what applies while the row of `key` is missing: the code's default
+    (actlib.config_default), else the scaffold's value for a key the code does not know. None where no
+    fixed value exists: the keys in _NO_FIXED_DEFAULT, and a placeholder row whose key has no default."""
+    if key in _NO_FIXED_DEFAULT:
+        return None
+    applies = actlib.config_default(key)
+    if _PLACEHOLDER_RE.search(scaffold_value):
+        return applies or None
+    return scaffold_value if applies is None else applies
+
+
 def _todo_row(key: str, value: str, language: str) -> str:
     """`key` [applies now: <value>], and `key` [applies now: <value> · scaffold: <value>] where the
-    scaffold's value differs from what the code uses while the row is missing (actlib.config_default;
-    a key it does not know shows the scaffold's value). A scaffold value that holds a `<name>`
-    placeholder is no value to copy, so the todo says there is no fixed default instead of showing it."""
-    if _PLACEHOLDER_RE.search(value):
-        value = actlib.localized(
+    scaffold's value differs from what the code uses while the row is missing (_effective_value). A
+    scaffold value that holds a `<name>` placeholder is no value to copy and is never shown; the row
+    shows the value that applies, or says there is no fixed default where _effective_value has none."""
+    applies = _effective_value(key, value)
+    if applies is None:
+        text = actlib.localized(
             language,
             "no fixed default: the value that applies while the key is missing (see the scaffold's explanation)",
             "kein fester Standard: der Wert, der gilt, solange der Schlüssel fehlt (siehe Erklärung im Gerüst)")
-        return f"`{key}` [{value}]"
-    applies = actlib.config_default(key)
-    if applies is None:
-        applies = value
+        return f"`{key}` [{text}]"
     label = actlib.localized(language, "applies now", "gilt jetzt")
-    if applies == value:
+    if applies == value or _PLACEHOLDER_RE.search(value):
         return f"`{key}` [{label}: {applies or '-'}]"
     scaffold = actlib.localized(language, "scaffold", "Gerüst")
     return f"`{key}` [{label}: {applies or '-'} · {scaffold}: {value or '-'}]"

@@ -5,7 +5,8 @@
 #          (key `chat:...`), in a project whose section has no such row. The section is the one under the mark
 #          `<!-- act:chat-shortcuts -->`, from the mark to the next line starting with `## ` (or the end of the
 #          file); its heading may be in any language. It acts only when the mark is in the file exactly once and
-#          the section has no table row whose key (cell 1, backticks stripped) is exactly `chat:...`; the row is
+#          the section has no table row (a line starting and ending with `|`) whose key (cell 1, backticks stripped,
+#          letter case ignored) is `chat:...`; the row is
 #          written exactly as the scaffold has it, whatever the project's language:
 #            | `chat:...` | continue (evaluate questions, tasks and whiteboard) |
 #          It goes directly under the separator line of the section's table, above any other row; the project's own
@@ -61,7 +62,7 @@ def _body(line: bytes) -> bytes:
 def _key(line: bytes) -> bytes | None:
     """Cell 1 of a table row (backticks and blanks stripped), None for a line that is no table row."""
     text = _body(line).strip()
-    if not text.startswith(b"|"):
+    if not text.startswith(b"|") or not text.endswith(b"|") or len(text) < 2:
         return None
     return text[1:].split(b"|", 1)[0].strip().strip(b"`").strip()
 
@@ -103,7 +104,7 @@ def _decide(data: bytes | None) -> tuple[bytes, str]:
         return data, f"the mark `<!-- act:chat-shortcuts -->` is in {CONFIG} {len(marks)} times — nothing to add"
     start = marks[0]
     end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith(b"## ")), len(lines))
-    if any(_key(line) == b"chat:..." for line in lines[start + 1:end]):
+    if any((_key(line) or b"").lower() == b"chat:..." for line in lines[start + 1:end]):
         return data, "the chat shortcuts section already has a `chat:...` row — nothing to add"
     eol = _ending(lines[start]) or next((_ending(line) for line in lines if _ending(line)), b"\n")
     sep = next((n for n in range(start + 1, end) if _body(lines[n]).strip().startswith(b"|")

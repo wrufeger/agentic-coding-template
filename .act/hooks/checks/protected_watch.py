@@ -1453,6 +1453,11 @@ def _shown(root: str, path: str) -> str:
     return path[len(prefix):] if path.startswith(prefix) else path
 
 
+# What a file below `.claude/` or `.github/agents|instructions/` is called in the messages; `_KIND_WORDS` groups the
+# incident log by this text, so both read it from here.
+_CLAUDE_FILES = "Claude settings, role, skill, rule or instruction file"
+
+
 def _what(root: str, path: str) -> str:
     shown = _shown(root, path).lower()
     if shown == _LOCK_FILE:
@@ -1464,7 +1469,7 @@ def _what(root: str, path: str) -> str:
     if shown.endswith("config") or shown.endswith("config.worktree"):
         return "git config"
     if "/.claude/" in "/" + shown or "/.github/agents/" in "/" + shown or "/.github/instructions/" in "/" + shown:
-        return "Claude settings/role/skill"
+        return _CLAUDE_FILES
     return "file that starts code when the folder is opened"
 
 
@@ -1651,7 +1656,7 @@ def watch(event: str, payload: dict, root: str | None = None) -> dict | None:
 
 
 _KIND_WORDS = (("pointer to the git directory", "git-pointer"), ("git hook", "git-hook"), ("git config", "git-config"),
-               ("Claude settings/role/skill", "claude-files"), ("package record in the lock", "package-record"))
+               (_CLAUDE_FILES, "claude-files"), ("package record in the lock", "package-record"))
 
 
 def _log_restores(root: str, payload: dict, changes: list, results: list, restoring: bool) -> None:

@@ -96,6 +96,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import time
 from contextlib import contextmanager
@@ -571,6 +573,34 @@ def _note_cap(payload: dict) -> Optional[str]:
     return message
 
 
+def _claim_mark(mark: Path) -> bool:
+    """Create `mark` with its full content, exclusively; False when it already exists. The content goes to a temp file
+    first and is linked into place, so a concurrent cleanup never sees the mark empty and removes it as broken. Where
+    hard links are unavailable the mark is created exclusively instead."""
+    content = json.dumps({"ts": datetime.now(timezone.utc).isoformat()})
+    tmp = mark.with_name(f"{mark.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        try:
+            os.link(tmp, mark)
+            return True
+        except FileExistsError:
+            return False
+        except OSError:
+            pass  # no hard links here: fall back to the exclusive create
+        try:
+            with open(mark, "x", encoding="utf-8") as handle:
+                handle.write(content)
+            return True
+        except FileExistsError:
+            return False
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def note_scope_bracket_hint(payload: dict) -> Optional[str]:
     """One hint per assignment about a `Write scope:`/`Tests:` entry that escapes brackets (write_scope._bracket_hint;
     no verdict anywhere changes). A worker gets it once, at its first PostToolUse (a mark file
@@ -591,9 +621,12 @@ def note_scope_bracket_hint(payload: dict) -> Optional[str]:
             mark = _worker_caps_dir(root) / f"bracket-{agent_id}.json"
             if not actlib.local_write_ok(root, mark) or mark.exists():
                 return None
-            mark.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write_json(mark, {"ts": datetime.now(timezone.utc).isoformat()})
             prompt = _transcript_first_prompt(payload.get("transcript_path"), agent_id)
+            if not isinstance(prompt, str) or not prompt:
+                return None  # no prompt read yet: no mark, the next call tries again
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            if not _claim_mark(mark):
+                return None  # another call claimed it first: one hint per assignment
         else:
             tool_input = payload.get("tool_input")
             if payload.get("tool_name") not in _WORKER_TOOL_NAMES or not isinstance(tool_input, dict):

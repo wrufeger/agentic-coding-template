@@ -143,6 +143,7 @@ from __future__ import annotations
 
 import fnmatch
 import glob as globlib
+import itertools
 import os
 import re
 import sys
@@ -173,13 +174,23 @@ _GIT_NAMES = frozenset({".git", "git~1"})
 _GITHUB_LOCKED = frozenset({(".github", "agents"), (".github", "instructions")})
 # The Windows 8.3 short name of `instructions` (12 characters, so it has one), like `git~1` for `.git`.
 _INSTRUCTIONS_SHORT_RE = re.compile(r"instru~\d+")
+# The 8.3 short names of the protected folders that have one (`.claude`, `.github`, `instructions`; `agents`, `skills`,
+# `commands` and `rules` are short enough to have none) and the name each stands for.
+_SHORT_PROTECTED_RE = re.compile(r"(claude|github|instru)~\d+")
+_SHORT_TO_LONG = {"claude": ".claude", "github": ".github", "instru": "instructions"}
 _CONFIG_NAMES = frozenset({"config", "config.worktree"})
 
+# The text of a separator between two names that the file system reads as one: doubled separators and `./`
+# (`.claude//rules`, `.claude/./rules`).
+_SEP = r"[\\/]+(?:\.[\\/]+)*"
+# A name followed by a dot and no name character (`rules.$x`, `rules./`, `rules.`) is that name: Windows drops the
+# trailing dot, and a variable behind the dot can be empty.
+_NAME_END = r"(?![\w-]|\.+[\w-])"
 # Raw-text fallback for a target that cannot be placed (dynamic, unknown base, scanner failure).
-_RAW_GIT_RE = re.compile(r"\.git(?::[^\\/]*)?[\\/](?:hooks|config|modules|worktrees)", re.IGNORECASE)
+_RAW_GIT_RE = re.compile(rf"\.git(?::[^\\/]*)?{_SEP}(?:hooks|config|modules|worktrees)", re.IGNORECASE)
 _RAW_CLAUDE_RE = re.compile(
-    r"\.claude[\\/](?:settings[^\\/]*\.json|agents|skills|commands|rules(?![\w.-]))"
-    r"|\.github[\\/](?:(?:agents|instructions)(?![\w.-])|instru~\d)",
+    rf"(?:\.claude|claude~\d+){_SEP}(?:settings[^\\/]*\.json|agents|skills|commands|rules{_NAME_END})"
+    rf"|(?:\.github|github~\d+){_SEP}(?:(?:agents|instructions){_NAME_END}|instru~\d)",
     re.IGNORECASE,
 )
 _RAW_LAUNCH_RE = re.compile(r"\.vscode[\\/]tasks\.json|\.devcontainer|\.envrc|\.mcp\.json", re.IGNORECASE)
@@ -380,6 +391,13 @@ def _path_reason(
             below = _under(resolved, claude_dir.parent)  # the short name of `instructions` (`INSTRU~1`)
             if below and _INSTRUCTIONS_SHORT_RE.fullmatch(below[0]):
                 return "the Claude settings, roles, skills or rule files (workers may not change them)"
+    if claude_dirs:
+        long_parts = [
+            _SHORT_TO_LONG[match.group(1)] if (match := _SHORT_PROTECTED_RE.fullmatch(norm)) else part
+            for part, norm in zip(resolved.parts, parts)
+        ]
+        if any(long != part for long, part in zip(long_parts, resolved.parts)):
+            return _path_reason(Path(*long_parts), gitdirs, claude_dirs, worker, shell)
     return _launch_reason(parts, worker, shell)
 
 
@@ -783,12 +801,32 @@ def _substitution_reason(raw: str, words: list[tuple[str, bool]], worker: bool) 
 _GLOB_NAMES = (
     ".git", "git~1", "hooks", "config", "config.worktree", "modules", "worktrees", ".claude", "agents", "skills",
     "commands", "rules", "instructions", "instru~1", "settings.json", "settings.local.json", ".github", ".vscode",
-    "tasks.json", ".devcontainer", ".envrc", ".mcp.json",
+    "tasks.json", ".devcontainer", ".envrc", ".mcp.json", "claude~1", "github~1",
 )
+# Of those, the names only a worker's protected places hold; for everyone else they cannot make a path refused
+# (the git names, `hooks`/`config`..., `.vscode` and `tasks.json` are the rest), so they are not tried.
+_GLOB_WORKER_ONLY = frozenset({
+    ".claude", "claude~1", "agents", "skills", "commands", "rules", "instructions", "instru~1", "settings.json",
+    "settings.local.json", ".github", "github~1", ".devcontainer", ".envrc", ".mcp.json",
+})
 # The paths kept after each glob segment: every name for each of two segments, so a protected folder and the name
 # below it (`.claude/*/*`) are never cut, however many names the list holds. Three or more glob segments in a row
-# can still exceed it. Cost: at most this many path judgments for one target (a few milliseconds).
+# can exceed it; then the target is refused (`_GLOB_CUT_REASON`), never judged on what is left. Cost: at most this
+# many path judgments for one target (a few milliseconds), and the time budget is read between them.
 _GLOB_COMBINATIONS = len(_GLOB_NAMES) ** 2
+# The names in the list that open a protected place: a path with none of them in it, below a folder that is no
+# protected place itself, can only be made protected by a glob segment that can stand for one of them.
+_GLOB_CONTAINERS = frozenset({
+    ".git", "git~1", ".claude", "claude~1", ".github", "github~1", ".vscode", ".devcontainer", ".envrc", ".mcp.json",
+})
+_GLOB_CUT_REASON = (
+    "a glob target with more possible expansions than can be checked ({raw}), so it cannot be told whether it "
+    "reaches a protected path (spell the folders out)"
+)
+_GLOB_LATE_REASON = (
+    "a glob target that could not be checked within the time budget ({raw}), so it cannot be told whether it "
+    "reaches a protected path (spell the folders out)"
+)
 
 
 def _glob_name_matches(name: str, pattern: str) -> bool:
@@ -802,11 +840,15 @@ def _glob_name_matches(name: str, pattern: str) -> bool:
 
 def _glob_reason(
     raw: str, base: str, gitdirs: list[Path], claude_dirs: list[Path], worker: bool, shell: bool,
+    deadline: Optional[float] = None,
 ) -> Optional[str]:
     """Why a write to the glob target `raw` is refused: the folder before its first glob segment is resolved
     against `base` like any target; each glob segment is replaced by the protected names it matches (_GLOB_NAMES)
     and every path made that way is judged as a resolved path (_path_reason), so only the protected folders of
-    this project count, never a folder of the same name elsewhere. At most `_GLOB_COMBINATIONS` paths."""
+    this project count, never a folder of the same name elsewhere. At most `_GLOB_COMBINATIONS` paths are kept
+    after a segment (`itertools.islice` stops the product there); when some were cut and none of the rest is
+    refused, the target is refused for that. Past `deadline` (a monotonic instant) it is refused as well: a cut-off
+    or a time-out is never a pass."""
     parts = re.split(r"[\\/]+", raw)
     first = next((number for number, part in enumerate(parts) if _GLOB_CHAR_RE.search(part)), None)
     if first is None:
@@ -817,36 +859,65 @@ def _glob_reason(
     folder = _resolve_path(prefix, base)
     if folder is None:
         return None
+    shown = " ".join(raw.split())[:80]
+    known = [name for name in _GLOB_NAMES if worker or name not in _GLOB_WORKER_ONLY]
+    rest = [part for part in parts[first:] if part]
+    if not (
+        any(_norm_part(part) in _GLOB_CONTAINERS for part in folder.parts)
+        or any(_under(folder, place) is not None for place in (*gitdirs, *(claude_dirs if worker else [])))
+        or any(  # a protected place below the folder whose own path names no container: a glob can lead to it
+            below is not None and not any(part in _GLOB_CONTAINERS for part in below)
+            for below in (_under(place, folder) for place in (*gitdirs, *(claude_dirs if worker else [])))
+        )
+        or any(
+            any(_glob_name_matches(name, part) for name in known if name in _GLOB_CONTAINERS)
+            if _GLOB_CHAR_RE.search(part) else _norm_part(part) in _GLOB_CONTAINERS
+            for part in rest
+        )
+    ):
+        return None  # no segment can stand for a protected folder: nothing to expand, nothing to cut
     candidates = [folder]
-    for part in (part for part in parts[first:] if part):
+    cut = False
+    for part in rest:
+        if deadline is not None and time.monotonic() > deadline:
+            return _GLOB_LATE_REASON.format(raw=shown)
         if _GLOB_CHAR_RE.search(part):
-            names = [name for name in _GLOB_NAMES if _glob_name_matches(name, part)]
+            # a segment that matches no name stays as written: a pattern is judged as a path, never dropped
+            names = [name for name in known if _glob_name_matches(name, part)] or [part]
         else:
             names = [part]
-        candidates = [candidate / name for candidate in candidates for name in names][:_GLOB_COMBINATIONS]
+        made = list(itertools.islice(
+            (candidate / name for candidate in candidates for name in names), _GLOB_COMBINATIONS + 1,
+        ))
+        if len(made) > _GLOB_COMBINATIONS:
+            cut = True
+            del made[_GLOB_COMBINATIONS:]
+        candidates = made
         if not candidates:
             return None
     for candidate in candidates:
+        if deadline is not None and time.monotonic() > deadline:
+            return _GLOB_LATE_REASON.format(raw=shown)
         reason = _path_reason(candidate, gitdirs, claude_dirs if worker else [], worker, shell)
         if reason:
             return reason
-    return None
+    return _GLOB_CUT_REASON.format(raw=shown) if cut else None
 
 
 def _target_reason(
     raw: str, base: Optional[str], gitdirs: list[Path], claude_dirs: list[Path], worker: bool,
-    literal: bool = False, shell: bool = False, parents: Optional[dict] = None,
+    literal: bool = False, shell: bool = False, parents: Optional[dict] = None, deadline: Optional[float] = None,
 ) -> Optional[str]:
     """Why a write to the (possibly relative or dynamic) target `raw` is refused, or None. A file
     tool's path is `literal`: `$` and `~` in it are ordinary characters, not shell syntax. With
     `parents` (a dict kept for one call) the directory part of `raw` is resolved once for all the
     files of a copy (`_resolve_below_parent`). A target with a glob character is read as well by the
-    protected names its glob segments can stand for (`_glob_reason`); when none is protected the path is
-    resolved as before."""
+    protected names its glob segments can stand for (`_glob_reason`, which stops at `deadline`); when none is
+    protected the path is resolved as before."""
     if base is None or (not literal and _is_dynamic_target(raw)):
         return _raw_reason(raw, worker, shell)
     if not literal and _GLOB_CHAR_RE.search(raw):
-        glob_reason = _glob_reason(raw, base, gitdirs, claude_dirs, worker, shell)
+        glob_reason = _glob_reason(raw, base, gitdirs, claude_dirs, worker, shell, deadline)
         if glob_reason:
             return glob_reason
     resolved = _resolve_below_parent(raw, base, parents) if parents is not None else _resolve_path(raw, base)
@@ -1588,7 +1659,7 @@ def _shell_command_reason(
     ]
     substitutions: Optional[list[tuple[str, bool]]] = None  # read once, for the first target cut at a `$(`
     for raw, base in targets:
-        reason = _target_reason(raw, base, gitdirs, claude_dirs, worker, shell=True)
+        reason = _target_reason(raw, base, gitdirs, claude_dirs, worker, shell=True, deadline=deadline)
         if reason:
             return f"writes {reason}", shell_command
         if not powershell and raw.endswith("$"):
@@ -1600,7 +1671,7 @@ def _shell_command_reason(
                 return f"writes {reason}", shell_command
     parents: dict = {}
     for count, (raw, base) in enumerate(copy_targets, 1):
-        reason = _target_reason(raw, base, gitdirs, claude_dirs, worker, shell=True, parents=parents)
+        reason = _target_reason(raw, base, gitdirs, claude_dirs, worker, shell=True, parents=parents, deadline=deadline)
         if reason:
             return f"writes {reason}", shell_command
         if count % 256 == 0 and time.monotonic() > deadline:

@@ -61,6 +61,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `protected-watch` calls a file below `.claude/` or `.github/agents|instructions/` a "Claude settings, role, skill, rule or instruction file" in its messages and incident log.
+- Rule `R-cost-wait`: the summary line also names checking the result of a worker that only announced waiting for background work that has ended.
 - `CR-nuxt5-*`: `nitroContextDetection: false` also with the i18n release for Nuxt 5 (sharper exit check); typed locale targets; `useKV` from `nitro/kv`; keep-alive patch recipe. `CR-nuxt-tests`: prove once that the type check reads own types.
 - `git-metadata-guard` and `protected-watch` also protect `.claude/rules/` (project and home) and `.github/instructions/` like the agents folders: workers never write them; the glob limit no longer cuts two-segment candidates.
 - `R-safe-approval`: a target from an environment or credentials file is not shown to be local; name host and database before the first write, free only loopback (no tunnel) or a test target from `testing.md`.
@@ -106,6 +108,13 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `git-metadata-guard`: a path built with a substitution or variable (`$(echo .claude/./rules)/a.md`), an 8.3 short name (`CLAUDE~1`) or a glob of three or more segments is judged like the written path; a glob too large to expand is refused.
+- `outside-root`: after `sed -ep`/`-nep` the next word is a file, a script file in `--file=<f>` or `-f<f>` is judged as a path, and `rg --pre` counts as starting a program.
+- `outside-root`: heredoc bodies that `eval "$(cat <<EOF` or `source <(...)` run are read as commands; more than 500 such lines are refused instead of slowing the hook past its time limit.
+- `secret-scan`: `git commit -F - < file` scans the message file the redirection feeds in.
+- Migration 017 adds the `chat:...` row only when no table row (with its closing `|`) has that key, in any letter case.
+- `worker-cap`: the scope bracket hint reads the assignment first and sets its mark only for a non-empty prompt, created exclusively, so parallel calls give one hint.
+- `act-doctor` `config-scaffold`: names the value that applies for each missing key, placeholder rows included; `language-docs`, `language-chat` and `board-others` show no fixed default.
 - The `update.py` plan lists group IDs only for rule, coding and method sets; topic pages, coding references and READMEs show the file diff, and a set changed only in its header shows its diff instead of nothing.
 - A package role copy whose frontmatter the project changed (other than `model`/`effort`) counts as edited: a package update keeps it and names it in the plan instead of overwriting it.
 - The `/clear` hint (`context-hint`) and the `tips` reminders come in the same prompt: they run in the synchronous `UserPromptSubmit --act-check` hook, no longer one prompt late from the async one (after `/clear` in the new session).
