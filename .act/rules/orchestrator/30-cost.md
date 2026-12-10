@@ -64,14 +64,14 @@ a second failure is red; the full checks follow the last builder.
 
 ## `R-cost-wait` — Let a started worker finish
 
-summary: letting a started worker finish; checking in only past the estimate; no waiting on background work that has ended
+summary: letting a started worker finish; checking in only past the estimate; reading a worker's long run
 
-A worker reports back on its own; polling does not speed it up. Work on something independent or wait; check in
-only once clearly past the estimate. Checked mechanically by `status-poll`. A human addition to the running
-assignment does not wait (`R-cost-amend`). A worker whose last message only announces waiting for its own background
-work that has ended will not report again: check its result directly. A test or probe run expected to take over about
-five minutes (local or CI) is watched with `.act/scripts/watch_run.py`: the first red attempt is reported at once
-(retries pending) and the run goes on. Details: `topics/checks.md`.
+A worker reports back on its own; polling does not speed it up. Check in only once clearly past the estimate. Checked
+mechanically by `status-poll`. A human addition does not wait (`R-cost-amend`). A worker that only announced waiting
+for background work that has ended will not report again: check its result. A run over about five minutes is watched
+with `watch_run.py`; its first red attempt, an abort, a stall or an overrun is reported at once. When a worker drives
+it, the main session reads the log the assignment names with the tool's watch (`Monitor`); a tool without one runs it
+in the main session or splits it. Details: `topics/checks.md`.
 
 ## `R-cost-amend` — Amend a running assignment instead of queuing a second
 

@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `update.py` ends with a `reload:` line: after changed rules the session reads them only after `/clear` or a new session; otherwise no restart is needed (hooks, roles and skills reload live).
 - `exclude` also takes a role a package brings and a role's `-high` variant (also of a template role alone): the copy is removed and not made again; an edited copy is kept and named.
 - Rule `R-safe-access-refused`: a refused login or permission the work needs is reported at once with code and message, never retried with other values, hosts or encodings; no property of a secret value in a result, log or chat.
 - Coding set `nuxt5`: sporadic 404 and `ECONNRESET` in E2E from a keep-alive race at the dev proxy's idle limit; check the server log first and keep it as a CI artefact.
@@ -57,6 +58,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- Rule `R-cost-wait`: when a worker drives a long run, the main session reads its log with the tool's watch (`Monitor`) and reports a red attempt, an abort, a stall or an overrun at once.
 - Skill descriptions are about a third shorter (trigger first, `Not for` pointer kept), so the skill list in every session's start context is smaller.
 - `act-commit` step 7 compares the index with this commit's paths before committing, stops on anything staged outside them, and commits with `-- <paths>` (both sides of a rename).
 - `context-hint` is capped at 80 % of the model's context window under Claude Code too, never raised; the status line shows a larger window in brackets (`ctx 125k/250k(1M)`), the session start names a smaller value to set.

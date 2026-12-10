@@ -4262,7 +4262,7 @@ def _relaunch_after_replace(
     root: Path, args, source: str,
     fetched_commit: Optional[str], rescue_active: bool, notes: list[str], ref: Optional[str] = None,
     scaffold_changes: Optional[list[dict[str, str]]] = None,
-    scaffold_replace: Optional[list[dict[str, str]]] = None,
+    scaffold_replace: Optional[list[dict[str, str]]] = None, rules_before: Optional[str] = None,
 ) -> int:
     """--catch-up, not a plain re-run: the fetch/diff this process already did (steps 1-3) must
     not happen twice, and step 4's consent already covers this continuation, not a second
@@ -4290,8 +4290,10 @@ def _relaunch_after_replace(
     # A value of these variables in this process's own environment is never the child's: each is removed first and set
     # only from what this run holds.
     for stale in (_SELF_RELAUNCH_RESCUE_ENV, _SELF_RELAUNCH_REF_ENV, _SELF_RELAUNCH_NOTES_ENV,
-                  _SELF_RELAUNCH_SCAFFOLD_ENV, _SELF_RELAUNCH_FETCHED_COMMIT_ENV):
+                  _SELF_RELAUNCH_SCAFFOLD_ENV, _SELF_RELAUNCH_FETCHED_COMMIT_ENV, _SELF_RELAUNCH_RULES_ENV):
         env.pop(stale, None)
+    if rules_before:
+        env[_SELF_RELAUNCH_RULES_ENV] = rules_before
     if fetched_commit:
         env[_SELF_RELAUNCH_FETCHED_COMMIT_ENV] = fetched_commit
     if rescue_active:
@@ -4340,6 +4342,7 @@ _DOCS_INDEX_BRIDGES = {
 }
 _SCAFFOLD_DIFF_MAX_LINES = 150
 _SELF_RELAUNCH_SCAFFOLD_ENV = "ACT_UPDATE_SCAFFOLD"
+_SELF_RELAUNCH_RULES_ENV = "ACT_UPDATE_RULES_BEFORE"
 
 
 def _scaffold_candidates(old_act: Path, new_act: Path) -> list[tuple[str, str, Path, Path]]:
@@ -4579,12 +4582,67 @@ def _skill_changed_notes(old: dict[str, str], new: dict[str, str]) -> list[str]:
             "the run from there; the session still follows the version it loaded before the update"]
 
 
+_RULE_FILE_PATTERNS = (".act/rules/**/*.md", ".act/coding/**/*.md")
+_RULE_BRIDGE_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/CLAUDE.md", "docs/ai/local/rules.md",
+                      "docs/ai/rules.md")
+
+
+def _rules_fingerprint(root: Path) -> str:
+    """A record (JSON: file -> digest) of the files the session loads as its rules: what the `@` imports from
+    CLAUDE.md reach, plus the bridge files and the project's rule files. Where the imports cannot be resolved it
+    falls back to every rule text and coding set (the safe direction: a reload is announced)."""
+    found: set[str] = {rel for rel in _RULE_BRIDGE_FILES if (root / rel).is_file()}
+    try:
+        reached, _unresolved = rules.resolve_imports(root)
+        found.update(reached)
+        if not reached:
+            raise ValueError("no import reached")
+    except Exception:  # noqa: BLE001 -- any failure here only widens the set
+        for pattern in _RULE_FILE_PATTERNS:
+            found.update(path.relative_to(root).as_posix() for path in root.glob(pattern) if path.is_file())
+    record: dict[str, str] = {}
+    for rel in sorted(found):
+        path = Path(rel) if Path(rel).is_absolute() else root / rel
+        try:
+            record[rel] = actlib.sha256_file(path) if path.is_file() else ""
+        except OSError:
+            record[rel] = "?"
+    return json.dumps(record, sort_keys=True, separators=(",", ":"))
+
+
+def _rules_changed(before: str, after: str) -> bool:
+    """Whether a file of the union of both sets differs; a record that cannot be read counts as changed."""
+    try:
+        old, new = json.loads(before), json.loads(after)
+        return any(old.get(rel) != new.get(rel) for rel in set(old) | set(new))
+    except (ValueError, AttributeError):
+        return before != after
+
+
+def _reload_line(rules_before: Optional[str], rules_after: str, catch_up_start: Optional[str] = None) -> str:
+    """The closing line on whether the running session must start over. Claude Code reloads hook entries, roles and
+    skills itself; the rule texts (CLAUDE.md and its imports) only at session start. `rules_before` None: unknown
+    (a plain --catch-up has no record of what an earlier step changed); `catch_up_start` is then what this run
+    itself found at its start."""
+    changed = ("reload: this update changed rule files; the session reads the new rules only after the follow-up work, "
+               "via `/clear` at the task boundary or in a new session")
+    if rules_before is None:
+        if catch_up_start is not None and _rules_changed(catch_up_start, rules_after):
+            return changed
+        return ("reload: if rule texts changed before this step, the session reads them only after `/clear` at the "
+                "task boundary or in a new session; hooks, roles and skills Claude Code reloads itself")
+    if _rules_changed(rules_before, rules_after):
+        return changed
+    return "reload: no restart needed (Claude Code reloads hooks, roles and skills itself)"
+
+
 def _finish_update(
     root: Path, no_commit: bool, source: str, notes: list[str],
     fetched_commit: Optional[str], rescue_active: bool, keep_commit: bool = False,
     ref: Optional[str] = None, scaffold_changes: Optional[list[dict[str, str]]] = None,
-    scaffold_replace: Optional[list[dict[str, str]]] = None,
+    scaffold_replace: Optional[list[dict[str, str]]] = None, rules_before: Optional[str] = None,
 ) -> int:
+    catch_up_start = _rules_fingerprint(root) if rules_before is None else None
     # before any step below writes: what the owner has not committed in the coding rules is theirs
     coding_unsaved = _has_unsaved_changes(root, rules.AREAS["coding"].project_file)
     held_unsaved = _unsaved_owner_files(root)  # rules.md, .gitignore, .gitattributes: same, see the commit below
@@ -4691,6 +4749,7 @@ def _finish_update(
     _print_tidy_preview(root, notes)
     notes.extend(_skill_changed_notes(old_skill_copies, _update_skill_copies(new_copies)))
 
+    print(f"[act] {_reload_line(rules_before, _rules_fingerprint(root), catch_up_start)}")
     if notes:
         print(f"[act] done - {len(notes)} open point(s)")
         for note in notes:
@@ -4737,6 +4796,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
     inherited_ref = os.environ.get(_SELF_RELAUNCH_REF_ENV) if restarted else None
     inherited_scaffold: list[dict[str, str]] = []
     inherited_replace: list[dict[str, str]] = []
+    inherited_rules = (os.environ.get(_SELF_RELAUNCH_RULES_ENV) or None) if restarted else None
     if restarted:
         raw_notes = os.environ.get(_SELF_RELAUNCH_NOTES_ENV)
         if raw_notes:
@@ -4797,7 +4857,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
 
     return _finish_update(root, args.no_commit, source, notes, inherited_fetched_commit, inherited_rescue,
                           keep_commit=not restarted, ref=inherited_ref, scaffold_changes=inherited_scaffold,
-                          scaffold_replace=inherited_replace)
+                          scaffold_replace=inherited_replace, rules_before=inherited_rules)
 
 
 # ---------------------------------------------------------------------------
@@ -5116,6 +5176,7 @@ def main(argv: list[str]) -> int:
         scaffold_changes, scaffold_replacements = _classify_scaffold_docs(root, new_act_dir)
         scaffold_replace = _scaffold_handover(scaffold_replacements)
         old_fingerprint = _scripts_fingerprint(root)
+        rules_before = _rules_fingerprint(root)
         _print_step(5, step_replace(root, new_act_dir, False))
 
         if (
@@ -5123,10 +5184,11 @@ def main(argv: list[str]) -> int:
             and _scripts_fingerprint(root) != old_fingerprint
         ):
             return _relaunch_after_replace(root, args, source, fetched_commit, decision == "rescue", notes, lock_ref,
-                                           scaffold_changes, scaffold_replace)
+                                           scaffold_changes, scaffold_replace, rules_before)
 
         return _finish_update(root, args.no_commit, source, notes, fetched_commit, decision == "rescue", ref=lock_ref,
-                              scaffold_changes=scaffold_changes, scaffold_replace=scaffold_replace)
+                              scaffold_changes=scaffold_changes, scaffold_replace=scaffold_replace,
+                              rules_before=rules_before)
     finally:
         try:
             _rmtree_robust(tmp_root)

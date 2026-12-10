@@ -1150,3 +1150,14 @@ resets it. Limit (also for `worker-cap`, which counts a worker's tool calls the 
 a file below `.act-local/`, and where `.act-local` or its `status-poll` / `worker-caps` folder is a link or junction out
 of the project they write nothing and track nothing, so neither refuses a call there (they fail open: cost checks, no
 safety); the session start names the link.
+
+**A long run a worker drives:** a worker reports only at its end, so the main session watches the run itself. The
+assignment names the log file (under the task's throwaway folder) that the run writes; the main session follows it
+with the tool's own watch, under Claude Code `Monitor` on a `tail -f` of the log filtered to every way the run can end
+or go wrong: a failed or red line, an abort or traceback, the summary line, not only the first red one. A `Monitor`
+watch ends on its own timeout: when it expires before the run does, start it again from the same log. Reading a log
+this way is no status query: `status-poll` counts only `ReadNotifications`, `ListAgents` and `TaskOutput`, never
+`Monitor` or a shell `tail`. A tool without such a watch runs the long run in the main session, with
+`.act/scripts/watch_run.py` (local or CI; retries pending are reported at once), or splits it into runs shorter than
+about five minutes. After a first red attempt the run goes on to its end (retries pending); meanwhile the main
+session works on something independent or waits, and checks in only once clearly past the estimate.

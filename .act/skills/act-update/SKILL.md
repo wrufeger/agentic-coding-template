@@ -66,6 +66,11 @@ already past the newest release keeps its state.
    `scaffold: <value>` goes in with the value that applies now (behavior unchanged) and all of them get one bundled
    inbox question, per key: keep the value that applies now (recommended) · take the scaffold's value.
 10. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
+11. The run's closing `reload:` line says whether the session must start over. Claude Code reloads hooks, roles and
+    skills itself, but reads the rule texts only at session start. The reload comes only after steps 5–9, because
+    that follow-up needs this session's plan: then `/clear` at the task boundary or a new session, as the line names
+    it, and afterwards the restart check of `R-work-session-start`. A line saying no restart is needed: nothing more
+    to do here.
 
 ## `.act/` pulled in some other way
 
