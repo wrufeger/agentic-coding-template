@@ -32,15 +32,19 @@ and `R-code-commit` (`.act/rules/orchestrator/30-cost.md`). The rules keep the p
 ## Committing (`R-code-commit`)
 
 - Tiers, each where the project has it set up (an IDE's own check counts as evidence, not as a configured lint):
-  within a step only the affected tests; before each commit lint, typecheck and the test command (`commands` in
-  `docs/ai/config.md`); the full or E2E suite (the fourth `commands` entry, if set) once before a push and after
-  a framework or dependency update.
+  within a step the affected tests plus lint and typecheck; before each commit lint, typecheck and the test
+  command (`commands` in `docs/ai/config.md`); the full or E2E suite (the fourth `commands` entry, if set) once
+  before a push and after a framework or dependency update.
+- Lint and typecheck belong to every step that changes code because they are cheap and catch what the affected
+  tests miss: a fix can break the typecheck (a narrowing lost through a helper variable) while the tests stay
+  green, and the failure would then show only in the full chain before the commit, after a build and smoke runs,
+  so that chain runs twice. After a `BLOCK` the orchestrator checks the fixes itself at this tier, not with the
+  tests alone; a second review only for a critical finding.
 - A red test is re-run alone, never the whole suite.
 - The `reviewer` runs once per task before acceptance, not after every step. Verdicts: `ALLOW`, `CONDITIONAL`,
   `BLOCK` (`act-commit`). For a trivial change (typo, docs only) the orchestrator skips the review and says so.
 - `CONDITIONAL`: commit, file the condition in the same step as a `todo` or `question` in the inbox and name its
-  id in the commit message. After a `BLOCK` the orchestrator checks the fixes itself; a second review only for a
-  critical finding.
+  id in the commit message.
 
 ## Test level (`R-code-test-level`)
 

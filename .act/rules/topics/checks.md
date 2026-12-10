@@ -319,7 +319,13 @@ line with more than 150 `cd`-like statements, one that may run in more than 8 di
 200 segments is refused as unknown: split it. A word of only slashes (`//`), and a lone `/` as a
 shell word of its own (`ls /`, `du -sh /`), is the file system root and refused; as text, an option value, a
 delimiter or the operator of an arithmetic expression it is not (allow-list in `outside_root.py`; in PowerShell
-`Get-ChildItem $dir / 2` passes).
+`Get-ChildItem $dir / 2` passes). The words of a literal `for` loop (`for p in / /api; do curl -s https://host/v1$p; done`)
+are no paths when every use of the loop variable stands directly behind a written-out `<scheme>://<host>` or
+`<scheme>://<host>/<path>` (http, https, ftp, ftps, ws, wss) and the body has no heredoc, command substitution,
+`eval` or nested loop; a base address in a variable, a variable or quote inside the path part or any other use of the
+variable keeps the words as paths. When the variable is used only inside URL words, also behind a variable assigned a
+`<scheme>://` value (`base=https://host; ... "$base$p"`), the refusal names the way out before the owner's ways: write
+whole URLs as the loop words, or write the address out before the variable.
 
 ## `R-safe-git-reset` — Check before `git reset --hard`
 

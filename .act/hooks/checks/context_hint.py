@@ -9,6 +9,11 @@ already noted for this session and, when higher, prints one hookSpecificOutput.a
 object (dispatch.py merges it with tips' output for the same prompt). The noted step per
 session lives in .act-local/context-hint.json. Threshold: `context-hint` in docs/ai/config.md (`off`
 disables), capped at 80 % of the session's context window when the status line has recorded it. Silent on any error, never blocks.
+
+Also listed in _POST_TOOL_USE_NOTES as note_worker_start_context: right after the main session starts a worker
+(PostToolUse of Agent/Task, no `agent_id`), one line when the context is at or past the same limit — on every such
+start, not once per step, since inside one long turn no prompt carries the hint. Same size source and limit as
+observe(); silent on any error, on `context-hint: off` and for a worker's own call. Never blocks.
 """
 from __future__ import annotations
 
@@ -21,7 +26,7 @@ import actlib
 from .common import _is_harness_message
 from .state_files import write_json_atomic
 
-__all__ = ["observe"]
+__all__ = ["observe", "note_worker_start_context"]
 
 _MAX_SESSIONS = 50
 _MAX_AGE_SECONDS = 14 * 24 * 3600
@@ -56,6 +61,38 @@ def _write_state(root: Path, state: dict) -> bool:
         return False  # nothing is written through it
     write_json_atomic(path, state, prefix=".context-hint-", sort_keys=True)
     return True
+
+
+def note_worker_start_context(payload: dict) -> str | None:
+    """PostToolUse note: the main session started a worker (Agent/Task) with its context at or past the limit. A
+    background worker's start fires PostToolUse at once, a foreground worker's only after it ended. Fires on every
+    such start (no step state), never for a worker's own call nor for a failed start (PostToolUseFailure, which
+    shares the note list). None on any error."""
+    try:
+        if payload.get("agent_id") or payload.get("tool_name") not in ("Agent", "Task"):
+            return None
+        if payload.get("hook_event_name") == "PostToolUseFailure":
+            return None
+        session_id = payload.get("session_id")
+        transcript = payload.get("transcript_path")
+        if not isinstance(session_id, str) or not session_id or not isinstance(transcript, str) or not transcript:
+            return None
+        import context_size
+        root = actlib.repo_root()
+        configured = context_size.hint_threshold(root)
+        threshold = context_size.session_limit(root, session_id)
+        if threshold is None or configured is None:
+            return None
+        tokens = context_size.last_context_tokens(Path(transcript))
+        if tokens is None or tokens < threshold:
+            return None
+        hint_text = (f"context-hint {configured}" if threshold == configured else
+                     f"context-hint {configured}, capped to {threshold} by the context window")
+        return (f"[act] worker started at context ~{round(tokens / 1000)}k tokens ({hint_text}): from context-hint "
+                "on, no worker starts for a new topic (R-work-handover); workers for the running task (next step, "
+                "rework, review) and a higher limit the human named are fine; then the task boundary.")
+    except Exception:  # noqa: BLE001 — a note never blocks
+        return None
 
 
 def observe(event: str, payload: dict) -> None:

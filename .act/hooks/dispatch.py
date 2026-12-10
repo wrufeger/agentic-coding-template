@@ -49,6 +49,10 @@
 #          checks/worker_cap.py). A check that also needs to *deny* a call still does that from
 #          PreToolUse (exit 2 + stderr, the only channel confirmed to reach the model for that
 #          event) — PostToolUse's notes are for the non-blocking half of the same checks only.
+#          One note reacts to the main session's worker start: checks/context_hint.note_worker_start_context
+#          (Agent/Task, no agent_id; a background worker's start fires PostToolUse at once, and both tools are in
+#          _POST_TOOL_USE_OBSERVED_TOOLS, so the early exit lets them through) says so when the context is at or
+#          past the context-hint limit.
 #
 #          PostToolUseFailure runs the very same _POST_TOOL_USE_NOTES list, the same way (a live
 #          probe): when every one of a worker's tool calls fails (e.g. every Read
@@ -856,6 +860,7 @@ _POST_TOOL_USE_NOTES = (
     ("deps_scan", "note_deps_merge_scan"),    # lock files a merge/pull/cherry-pick brought in -> inbox report (security-check)
     ("worker_scope_overlap", "note_main_session_overlap"),  # the orchestrator's test run beside a worker writing in the tree (R-cost-delegate)
     ("worker_run_watch", "note_worker_run_watch"),  # what a worker's script or program changed in the repositories (R-role-worker)
+    ("context_hint", "note_worker_start_context"),  # the main session started a worker (Agent/Task) at or past the context-hint limit (R-work-handover)
 )
 
 # Observers see every hook event and never block: signature observe(event: str, payload: dict) ->

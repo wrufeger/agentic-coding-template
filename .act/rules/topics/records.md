@@ -32,7 +32,8 @@ only the named task and its state further.
 The check before advising a restart: `act-handover`. At a task boundary past `context-hint`: `python
 .act/scripts/handover.py`. The closing line says "now `/clear`" with the context size as `ctx <n>k` (`python
 .act/scripts/context_size.py`), no sentence to copy; after `/clear` a bare "continue" picks up from the board
-(`R-work-session-start`).
+(`R-work-session-start`). A hook notes it when the main session starts a worker at or past `context-hint`: no
+worker starts for a new topic then (`R-work-handover`).
 
 ## Tool memory
 

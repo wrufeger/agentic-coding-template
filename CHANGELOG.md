@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- A note after the main session starts a worker at or past `context-hint`: size, limit and the `R-work-handover` sentence (no worker for a new topic; workers for the running task are fine); it never blocks.
 - Large coding sets with a `paths:` header (2,000+ characters) load path-bound: `.claude/rules/act-<set>.md` (Copilot: `.github/instructions/`) instead of an `@` import, versioned with a lock hash; only when `tools` is Claude Code and Copilot alone.
 - `(import)`/`(copy)` after a `use:` path forces a set's mode; `rules.py --sync-copies` writes the copies (also session start, init, update); doctor check `coding-copies` reports changed, outdated or foreign copies.
 - `worker-write-scope`: a `Write scope:` or `Tests:` entry with glob escapes for square brackets that matches no path, while its literal form does, gets one hint naming the literal form; no verdict changes.
@@ -61,6 +62,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `outside-root`: a `for` loop whose variable is used only behind a written-out `<scheme>://<host>/<path>` keeps its words out of the read scan, as behind the host alone; refusing a loop that puts its variable into a URL names the way out.
+- `R-code-commit`: within a step the affected tests run with lint and typecheck where set up, also for the orchestrator's own fixes after a BLOCK (`topics/code-checks.md`).
 - `protected-watch` calls a file below `.claude/` or `.github/agents|instructions/` a "Claude settings, role, skill, rule or instruction file" in its messages and incident log.
 - Rule `R-cost-wait`: the summary line also names checking the result of a worker that only announced waiting for background work that has ended.
 - `CR-nuxt5-*`: `nitroContextDetection: false` also with the i18n release for Nuxt 5 (sharper exit check); typed locale targets; `useKV` from `nitro/kv`; keep-alive patch recipe. `CR-nuxt-tests`: prove once that the type check reads own types.

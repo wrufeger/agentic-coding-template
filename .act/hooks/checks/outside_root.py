@@ -2608,9 +2608,9 @@ def _mark_shell_lists(lists: list[list[str]]) -> list[list[str]]:
 # --- loop words that are only the tail of a URL ---------------------------------------------------
 #
 # `for p in /a /b; do curl "https://host$p"; done`: the words after `in` are no files, they only ever
-# stand directly behind `<scheme>://<host>` in a URL. Allow-list: the words are left out of the read scan
-# only when the loop is literal and EVERY use of the variable in the command is such a URL tail inside
-# its body; anything else (a use outside the body, a plain `$p`, `${p:-x}`, `${!p}`, a `file:` URL, a
+# stand directly behind `<scheme>://<host>` or `<scheme>://<host>/<path>` (written out) in a URL.
+# Allow-list: the words are left out of the read scan only when the loop is literal and EVERY use of the
+# variable in the command is such a URL tail inside its body; anything else (a use outside the body, a plain `$p`, `${p:-x}`, `${!p}`, a `file:` URL, a
 # body with a command substitution, a nested loop, `eval` ...) reads the words as before.
 
 _LOOP_WORD = r"[^\s;&|<>$`'\"\\(){}*?\[\]~#!=]+"
@@ -2648,9 +2648,65 @@ def _in_quotes_at(command: str, position: int) -> bool:
     return state != ""
 
 
+_URL_PATH_STOP = frozenset("$`'\"\\;&|<>(){}")
+_URL_START_RE = re.compile(rf"(?:^|(?<==))(?:{_URL_TAIL_SCHEMES})://[^/]", re.IGNORECASE)
+_BASE_NAME_RE = re.compile(r"\$(?:(\w+)|\{(\w+)\})\Z")
+_BASE_SEGMENT_RE = re.compile(r"(?P<name>[A-Za-z_]\w*)(?:/.*)?\Z", re.DOTALL)
+
+
+def _loop_ref_re(name: str) -> "re.Pattern[str]":
+    """`$name` or `${name}` as a whole (`name` already escaped)."""
+    return re.compile(rf"\$(?:{name}(?!\w)|\{{{name}\}})")
+
+
+def _url_segment(command: str, ref: int) -> tuple[int, str]:
+    """The run of characters directly before `ref` that may belong to one URL word (no whitespace, `$`, quote,
+    backtick, backslash or one of `;&|<>(){}`) and where it starts. Runs of different refs never overlap."""
+    start = ref
+    while start > 0 and not command[start - 1].isspace() and command[start - 1] not in _URL_PATH_STOP:
+        start -= 1
+    return start, command[start:ref]
+
+
+def _url_tail_at(command: str, ref: int) -> bool:
+    """True when the variable reference at `ref` stands directly behind a written-out `<scheme>://<host>` or
+    `<scheme>://<host>/<path>` that begins a word or follows an `=` (linear: only the run before `ref` is read)."""
+    start, segment = _url_segment(command, ref)
+    for match in _URL_START_RE.finditer(segment):
+        if match.start() > 0 or start == 0 or command[start - 1].isspace() or command[start - 1] in "'\"":
+            return True
+    return False
+
+
+def _url_assigned_names(command: str) -> frozenset[str]:
+    """The names the command assigns a value that starts with `<scheme>://` (collected once per command, so the
+    hint stays linear in the number of uses)."""
+    return frozenset(
+        match.group(1)
+        for match in re.finditer(
+            rf"(?:^|(?<=[\s;&|(]))([A-Za-z_]\w*)=[\"']?(?:{_URL_TAIL_SCHEMES})://", command, re.IGNORECASE
+        )
+    )
+
+
+def _url_base_at(command: str, ref: int, assigned: frozenset[str]) -> bool:
+    """True when the reference at `ref` stands behind `$NAME` or `${NAME}` (a written-out `/path` may sit between)
+    and NAME is in `assigned` (`_url_assigned_names`: the command assigns it a value that starts with `<scheme>://`)."""
+    start, segment = _url_segment(command, ref)
+    name = ""
+    if start > 0 and command[start - 1] == "$":
+        found = _BASE_SEGMENT_RE.match(segment)
+        name = found.group("name") if found else ""
+    elif start > 0 and command[start - 1] == "}" and (not segment or segment.startswith("/")):
+        found = _BASE_NAME_RE.search(command[max(0, start - 70):start])
+        name = (found.group(2) or "") if found else ""
+    return bool(name) and name in assigned
+
+
 def _url_loop_words(command: str) -> list[tuple[int, int]]:
     """The (start, end) spans of the word lists after `in` of the `for` loops whose variable is used
-    only as the tail of a `<scheme>://<host>` URL inside the loop's body (see above)."""
+    only as the tail of a `<scheme>://<host>` or `<scheme>://<host>/<path>` URL inside the loop's body (see
+    above)."""
     if "<<" in command:
         return []
     spans: list[tuple[int, int]] = []
@@ -2673,12 +2729,9 @@ def _url_loop_words(command: str) -> list[tuple[int, int]]:
             for match in re.finditer(rf"\$(?:{name}(?!\w)|\{{[^}}]*(?<!\w){name}(?!\w)[^}}]*\}})", command)
         }
         tails = {
-            match.start("ref")
-            for match in re.finditer(
-                rf"(?<![^\s'\"=])(?:{_URL_TAIL_SCHEMES})://[^\s/$`'\"\\;&|<>(){{}}]+(?P<ref>\${name}(?!\w)|\$\{{{name}\}})",
-                command[:body_end], re.IGNORECASE,
-            )
-            if match.start("ref") >= body_start
+            match.start()
+            for match in _loop_ref_re(name).finditer(command, body_start, body_end)
+            if _url_tail_at(command, match.start())
         }
         # The bare name may occur only in the head and in the tails: `x=p; cat "${!x}"` and `printenv p`
         # use the variable by name alone.
@@ -2686,6 +2739,50 @@ def _url_loop_words(command: str) -> list[tuple[int, int]]:
         if uses and uses == tails and names == 1 + len(tails):
             spans.append((head.start("words"), head.end("words")))
     return spans
+
+
+_URL_LOOP_HINT = (
+    "The loop puts its variable into a URL: write whole URLs as the loop words, or write the address out "
+    "before the variable (`https://host/path$p`)."
+)
+
+
+def _url_loop_hint(command: str, found: list["_Finding"]) -> str:
+    """A short way out (with a leading space, ending in a period) when a finding falls on a word of a `for`
+    loop that `_url_loop_words` did not free and whose body uses the loop variable only inside URL words (behind
+    a written-out address, or behind a variable assigned a `<scheme>://` value); empty otherwise."""
+    try:
+        if "<<" in command or "://" not in command or not found:
+            return ""
+        freed = set(_url_loop_words(command))
+        assigned = _url_assigned_names(command)
+        raws = {item.raw for item in found if not item.write}
+        for head in _LOOP_HEAD_RE.finditer(command):
+            if (head.start("words"), head.end("words")) in freed or _in_quotes_at(command, head.start("var")):
+                continue
+            if not raws.intersection(head.group("words").split()):
+                continue
+            done = next(
+                (m for m in _LOOP_DONE_RE.finditer(command, head.end()) if not _in_quotes_at(command, m.start())),
+                None,
+            )
+            if done is None:
+                continue
+            body_start, body_end = head.end(), done.start()
+            name = re.escape(head.group("var"))
+            uses = [
+                match.start()
+                for match in re.finditer(rf"\$(?:{name}(?!\w)|\{{[^}}]*(?<!\w){name}(?!\w)[^}}]*\}})", command)
+                if body_start <= match.start() < body_end
+            ]
+            refs = {m.start() for m in _loop_ref_re(name).finditer(command, body_start, body_end)}
+            if uses and all(
+                use in refs and (_url_tail_at(command, use) or _url_base_at(command, use, assigned)) for use in uses
+            ):
+                return " " + _URL_LOOP_HINT
+    except Exception:  # noqa: BLE001 - no hint then
+        return ""
+    return ""
 
 
 def _without_url_loop_words(command: str) -> str:
@@ -2850,7 +2947,7 @@ def _project_root() -> Optional[Path]:
     return None
 
 
-def _message(findings: list[_Finding], tool: str, mode: str) -> str:
+def _message(findings: list[_Finding], tool: str, mode: str, hint: str = "") -> str:
     lead = "[act] warning --" if mode == "warn" else "[act] outside-root refused --"
     first = findings[0]
     shown = f"`{first.raw}`" if first.raw.replace("\\", "/") == first.shown else f"`{first.raw}` ({first.shown})"
@@ -2879,7 +2976,7 @@ def _message(findings: list[_Finding], tool: str, mode: str) -> str:
     more = ""
     if len(findings) > 1:
         more = f" {len(findings) - 1} more path(s) outside, the same way."
-    return f"{lead} {what}{more} {ways}"
+    return f"{lead} {what}{more}{hint} {ways}"
 
 
 def _unchecked_message(reasons: list[str], tool: str, found: list[_Finding]) -> str:
@@ -2931,7 +3028,8 @@ def check_outside_root(payload: dict) -> int:
         return 2
     if not judge.found:
         return 0
-    message = _message(judge.found, tool, mode)
+    hint = _url_loop_hint(shell[1], judge.found) if shell is not None and tool != "PowerShell" else ""
+    message = _message(judge.found, tool, mode, hint)
     if mode == "warn":
         # the incident log counts a hit only when the call wrote (a read outside is a hint nobody needs to act on);
         # reported here, not left to the printed text, so that an override from the environment counts as well
