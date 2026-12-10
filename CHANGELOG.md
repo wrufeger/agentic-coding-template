@@ -58,6 +58,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- Coding sets `nuxt` and `nuxt5` are about 30 % shorter at start: duplicates point to one text; reported cases and nightly-bound workarounds moved to `.act/coding/reference/`, not loaded at start, named by symptom and section.
 - Rule `R-cost-wait`: when a worker drives a long run, the main session reads its log with the tool's watch (`Monitor`) and reports a red attempt, an abort, a stall or an overrun at once.
 - Skill descriptions are about a third shorter (trigger first, `Not for` pointer kept), so the skill list in every session's start context is smaller.
 - `act-commit` step 7 compares the index with this commit's paths before committing, stops on anything staged outside them, and commits with `-- <paths>` (both sides of a rename).
