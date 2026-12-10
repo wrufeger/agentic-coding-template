@@ -39,8 +39,13 @@
 #             when `cat >` stores it in a plain note file (`.md .txt .json .log .csv`, no protected
 #             place) behind a `mkdir -p` and/or before commands that do not name or glob that file, or
 #             an inline Python program read in full (below); any other body is read as commands, since
-#             what runs it cannot be told. When a target cannot be placed (dynamic, unknown base, scanner
-#             failure) the raw-text search `_RAW_LAUNCH_RE` (workers) / `_RAW_TASKS_RE` (everyone) decides instead.
+#             what runs it cannot be told. The git-call reading (`_invocation_reason`: a config key that
+#             cannot be determined, `git -c`, a leading `cd`, `start git ...`, environment words) leaves
+#             out the same body of a Bash call, but only when nothing but blanks follows the end word and
+#             only that body: the opener line is read as before, and a call with more text after the end
+#             word (a second command, a second heredoc) is read whole, as before. When a target cannot
+#             be placed (dynamic, unknown base, scanner failure) the raw-text search `_RAW_LAUNCH_RE`
+#             (workers) / `_RAW_TASKS_RE` (everyone) decides instead.
 #             Limit: a shell write of a `*.code-workspace` with a folderOpen task is not seen.
 #          4. Inline Python read as Python (`_python_program_reason`, reader: inline_code.py). A Bash
 #             command that hands a program to `python` - a heredoc body (`python - <<'EOF'`), the text
@@ -627,12 +632,34 @@ def _assigned_git_invocations(
     return parse.assigned_git_invocations()
 
 
+def _without_stored_heredoc_body(
+    command: str, parse: Optional[Parse],
+) -> tuple[str, Optional[Parse]]:
+    """`command` and its reading for the git-call readers of a Bash call: when the body of a quoted
+    heredoc is text that only a reader stores (`_cut_text_reader_heredoc`: `cat > notes.md <<'EOF'`,
+    `[mkdir -p ... &&] cat > note.md`, `tee`, `git commit -F -`) AND nothing but blanks follows the end
+    word, the text without that body and the reading of that text (`parse.for_text`, or None when no
+    reading was given); otherwise both as they are. Only the body between the opener line and the end
+    word goes. A call with more text after the end word (a second command, a second heredoc) keeps its
+    whole text here, even where the copy reading leaves the body out."""
+    shortened, ends_there = _cut_text_reader_heredoc(command)
+    if not ends_there or shortened == command:
+        return command, parse
+    return shortened, (parse.for_text(shortened) if parse is not None else None)
+
+
 def _invocation_reason(
     command: str, base_cwd: Optional[str], powershell: bool = False, parse: Optional[Parse] = None,
 ) -> Optional[str]:
     """Why a git call in the shell `command` is refused (key that runs code, template directory),
     or None. With `powershell`, a git call behind a variable assignment is read as well. `parse` is the
-    dispatcher's reading of `command`; without it the command is read here."""
+    dispatcher's reading of `command`; without it the command is read here. For a Bash call the body of
+    a quoted heredoc that only a text reader stores is left out of every reading below
+    (`_without_stored_heredoc_body`), but only when nothing but blanks follows its end word: it is text in
+    a file, never run, so a `git config --get $KEY` line in it is no key that cannot be determined. The
+    opener line is read as before; a call with anything after the end word is read whole, as before."""
+    if not powershell:
+        command, parse = _without_stored_heredoc_body(command, parse)
     if _CONFIG_EXPR_KEY_RE.search(command):
         return "contains a git config key that cannot be determined (an expression)"
     if parse is None:
@@ -1300,6 +1327,7 @@ def _copy_source_files(
 _QUOTED_HEREDOC_LINE_RE = re.compile(
     r"\A\s*(?P<before>[^<\n]*?)[ \t]*<<(?P<dash>-?)[ \t]*"
     r"(?:'(?P<w1>[^'\s]+)'|\"(?P<w2>[^\"\s]+)\"|\\(?P<w3>[^\s'\"\\]+))"
+    r"(?=[ \t<>;&|()]|\r?\n)"  # the word ends here: `'EOF'-` is the word `EOF-` in bash
     r"(?P<after>[^\n]*)\n"
 )
 # A file operand of a text reader: a plain or quoted word without anything the shell expands or that
@@ -1358,7 +1386,10 @@ def _stored_note_target(reader: str) -> Optional[str]:
 
 # The opener of a quoted heredoc (not a here-string `<<<`) in a later command, and the words that hand a
 # name over to a command the text does not show.
-_LATER_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\s]+)'|\"([^\"\s]+)\"|\\([^\s'\"\\]+))")
+_LATER_HEREDOC_RE = re.compile(
+    r"(?<!<)<<(-?)[ \t]*(?:'([^'\s]+)'|\"([^\"\s]+)\"|\\([^\s'\"\\]+))"
+    r"(?=[ \t<>;&|()]|\r?\n|\r?\Z)"  # the word ends here (the text is one line, without its newline)
+)
 _NAME_HANDOVER_WORDS = frozenset({"xargs", "eval", "-exec", "-execdir", "-ok", "-okdir"})
 
 
@@ -1413,6 +1444,11 @@ def _note_may_run(target: str, rest: str) -> bool:
 
 
 def _without_text_reader_heredoc(command: str) -> str:
+    """The text of `_cut_text_reader_heredoc` (see there)."""
+    return _cut_text_reader_heredoc(command)[0]
+
+
+def _cut_text_reader_heredoc(command: str) -> tuple[str, bool]:
     """`command` without the body of its quoted heredoc when that body is text nobody runs; otherwise
     `command` as it is. The body is text when the whole command is ONE simple command that merely
     stores what it reads -- `cat` (alone or into a file with `>`/`>>`), `tee [-a] <file>`,
@@ -1427,19 +1463,20 @@ def _without_text_reader_heredoc(command: str) -> str:
     body goes. Every other body stays and is read as commands, as before, since what reads it cannot be
     told -- a shell, an interpreter, `make`, a file run afterwards (`cat > x.sh <<'EOF' ... EOF` and then
     `./x.sh`). Hence an allow-list of the few readers that only store text, not a list of the runners,
-    which has no end."""
+    which has no end. The second value tells whether nothing but blanks follows the end word (then the
+    text ends at the end word); the git-call reading frees a body only in that case."""
     match = _QUOTED_HEREDOC_LINE_RE.match(command)
     if match is None:
-        return command
+        return command, False
     reader = re.sub(r"\s+", " ", f"{match.group('before')} {match.group('after')}").strip()
     reader_match = _TEXT_READER_RE.match(reader)
     note_target = _stored_note_target(reader)
     if reader_match is None and note_target is None:
-        return command
+        return command, False
     if reader_match is not None:
         git_args = reader_match.group("gitargs")
         if git_args is not None and not _MESSAGE_FROM_STDIN_RE.search(git_args):
-            return command
+            return command, False
     word = match.group("w1") or match.group("w2") or match.group("w3")
     position = match.end()
     for line in command[position:].split("\n"):
@@ -1448,12 +1485,12 @@ def _without_text_reader_heredoc(command: str) -> str:
         if (line.lstrip("\t") if match.group("dash") else line) == word:
             rest = command[line_end + 1:]
             if not rest.strip():
-                return command[:match.end()] + line
+                return command[:match.end()] + line, True
             if note_target is not None and not _note_may_run(note_target, rest):
-                return command[:match.end()] + line + "\n" + rest
-            return command  # a second command after the end word
+                return command[:match.end()] + line + "\n" + rest, False
+            return command, False  # a second command after the end word
         position = line_end + 1
-    return command  # no end word: the body runs to the end of the input and stays as it is
+    return command, False  # no end word: the body runs to the end of the input and stays as it is
 
 
 def _copy_word_lists(command: str, powershell: bool, parse: Optional[Parse] = None) -> list[list[str]]:

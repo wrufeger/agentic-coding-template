@@ -83,7 +83,7 @@
   "hooks/checks/encoding_hint.py": "ce73015fea3c20649b9d159ac3e6194a68268705ac3bf1b806d914ead88ab278",
   "hooks/checks/event_log.py": "f6de275461bfbca692fb1862598bbb76667b1d93902cda043e68d77e159dca33",
   "hooks/checks/git_discard.py": "bf93cff113bb3158400063b1b37ca4ee8ae94c209708a00b76a353976ce2b0ca",
-  "hooks/checks/git_metadata_guard.py": "bbd24913688dffde7201ff964a6088024eb248e7346c4b3470f5163844c82670",
+  "hooks/checks/git_metadata_guard.py": "2871236eda757e3fa27fa2690ea13830e0227cb2d021c683838a024f46019c28",
   "hooks/checks/inline_code.py": "982654dbbb0befe71db636f19afd763f1c78b67b15dd18e02ed4de0fc052fa72",
   "hooks/checks/inline_substitution.py": "a61b5073c172de930104fef5cb8428a689077b357922190a2609d75323a6b37f",
   "hooks/checks/list_feeds.py": "244fd58457fceb98dc317505c2023f42d71d1ef56f3ba8a065926d64520e089c",

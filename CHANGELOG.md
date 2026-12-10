@@ -108,6 +108,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `git-metadata-guard`: a `git config --get $KEY` line in a quoted heredoc that `cat >`, `tee` or `git commit -F -` only stores is no longer refused when nothing follows the end word; `'EOF'-` ends no heredoc.
 - `git-metadata-guard`: a path built with a substitution or variable (`$(echo .claude/./rules)/a.md`), an 8.3 short name (`CLAUDE~1`) or a glob of three or more segments is judged like the written path; a glob too large to expand is refused.
 - `outside-root`: after `sed -ep`/`-nep` the next word is a file, a script file in `--file=<f>` or `-f<f>` is judged as a path, and `rg --pre` counts as starting a program.
 - `outside-root`: heredoc bodies that `eval "$(cat <<EOF` or `source <(...)` run are read as commands; more than 500 such lines are refused instead of slowing the hook past its time limit.
