@@ -139,3 +139,6 @@ These apply whether or not `docs/project/testing.md` has the test-env section ab
   `.act/scripts/test_env.py`, which checks port range and command line itself.
 - A browser opened for a check does not outlive its use: it is shut once the check has its result, with the task at the
   latest.
+- Browser checks run headless. Before the first browser step of a session, read the launch arguments of the browser tool
+  in use; if its headless switch is missing, ask, or change the setup on the human's word, and never open a visible
+  window meanwhile. A script of our own starts its browser headless.

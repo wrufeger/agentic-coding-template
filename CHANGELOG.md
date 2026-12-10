@@ -11,6 +11,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `worker-write-scope`: a `Write scope:` or `Tests:` entry with glob escapes for square brackets that matches no path, while its literal form does, gets one hint naming the literal form; no verdict changes.
 - `update.py` ends with a `reload:` line: after changed rules the session reads them only after `/clear` or a new session; otherwise no restart is needed (hooks, roles and skills reload live).
 - `exclude` also takes a role a package brings and a role's `-high` variant (also of a template role alone): the copy is removed and not made again; an edited copy is kept and named.
 - Rule `R-safe-access-refused`: a refused login or permission the work needs is reported at once with code and message, never retried with other values, hosts or encodings; no property of a secret value in a result, log or chat.
@@ -58,6 +59,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `R-safe-approval`: a target from an environment or credentials file is not shown to be local; name host and database before the first write, free only loopback (no tunnel) or a test target from `testing.md`.
+- `R-safe-dev-server`: browser checks run headless; the browser tool's launch arguments are checked before the first browser step of a session.
+- `act-update`: the long `update.py` output goes to `.act-local/tmp/<YYYYMMDD>-act-update/`, only the lines the steps need are read, and the folder is removed after the last step.
 - Rules about 14 % shorter: details of large rules (order of sections, commands, exception lists) moved to the new topic pages `records.md`, `human.md`, `delegation.md`, `code-checks.md`, `worker.md`; prohibitions, numbers and deadlines stay.
 - Coding sets `nuxt` and `nuxt5` are about 30 % shorter at start: duplicates point to one text; reported cases and nightly-bound workarounds moved to `.act/coding/reference/`, not loaded at start, named by symptom and section.
 - Rule `R-cost-wait`: when a worker drives a long run, the main session reads its log with the tool's watch (`Monitor`) and reports a red attempt, an abort, a stall or an overrun at once.

@@ -11,6 +11,16 @@ needed. A call counts as reading only when the program's docs or code show that 
 subcommand gets no help or probe flag: a program that does not know the flag may run the subcommand itself. Read
 versions from files, labels or over HTTP.
 
+## A target from an environment file is not shown to be local
+
+A database or service address read from `.env` or a credentials file says nothing about where it points. Before the
+first write, name host and database, never the secret: the owner names them, or `docs/project/testing.md` names the
+target. `.env.example` gives only key names, never the target (it often says `localhost` while the real file points to a
+shared server). Local, so no further approval: `localhost`, `127.0.0.1`, `::1`, a socket path, and a Docker-internal
+name or dev container only when `docs/project/testing.md` names it as a test target. Not local: an SSH tunnel to a
+remote host, which looks like loopback but writes remotely. An address that cannot be parsed is unknown: ask. Anything
+not local follows the approval below.
+
 ## Writing needs a dated approval
 
 A write happens only with the human's explicit, dated approval for exactly this purpose. Record

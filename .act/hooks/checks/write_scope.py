@@ -116,7 +116,7 @@ __all__ = [
     "_worker_scope_file", "_read_json_object", "_entry_is_fresh", "_scope_file_is_prunable",
     "_prune_worker_scope_files", "_store_worker_scope_entry", "_store_worker_scope_entry_problem", "_entry_has_ended",
     "_record_worker_scope", "_record_worker_scope_problem", "_refuse_unrecorded_start", "_UNRECORDED_TOLD",
-    "_unrecordable_scope_message", "_bare_folder_message", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
+    "_unrecordable_scope_message", "_bare_folder_message", "_bracket_hint", "_read_worker_scope_entry", "_recent_restricted_scope_registered",
     "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope", "_tool_use_id_via_meta",
     "_claim_worker_entry", "_registration_scope", "_OVERLAP_ENTRY_TTL", "_start_role",
     "_WORKFLOW_TASK_RE", "_WORKFLOW_SCAN_LINES", "_record_content", "_workflow_task_text",
@@ -683,6 +683,69 @@ def _bare_folder_message(prompt: str, root: Path) -> Optional[str]:
     return (
         f"[act] {way_out} (an entry without a `/` at its end or a `*` names only that path itself); fix the "
         "assignment line and start the worker again"
+    )
+
+
+# The hint's walk stays below the project root, skips these folders and looks at no more than this many entries.
+_HINT_SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".nuxt", ".output",
+                             ".next", "target", ".act-local"})
+_HINT_WALK_LIMIT = 20000
+
+
+def _literal_path_exists(entry: str, root: Path) -> bool:
+    """True when something below the project root matches the entry read as a pattern whose brackets are literal
+    (`*` and `?` still wildcards, `*` crossing folders). An entry with `..` or an absolute path never matches (no
+    hint for it). The walk skips _HINT_SKIP_DIRS and stops after _HINT_WALK_LIMIT entries (no match then)."""
+    entry = entry.rstrip("/")
+    if not entry or entry.startswith("/") or re.match(r"^[A-Za-z]:", entry) or ".." in entry.split("/"):
+        return False
+    pattern = entry.replace("[", "[[]")
+    seen = 0
+    try:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [name for name in dirs if name not in _HINT_SKIP_DIRS]
+            rel_folder = Path(folder).relative_to(root).as_posix()
+            for name in dirs + files:
+                seen += 1
+                if seen > _HINT_WALK_LIMIT:
+                    return False
+                rel = name if rel_folder == "." else f"{rel_folder}/{name}"
+                if fnmatch.fnmatchcase(rel, pattern):
+                    return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def _bracket_hint(prompt: str, root: Path) -> Optional[str]:
+    """A hint (never a verdict) for an entry of `Write scope:` or `Tests:` that spells a bracket as a glob escape
+    (`[[]`, `[]]`): brackets are literal in a pattern, so the entry matches nothing, while the same entry with the
+    escapes removed names an existing path. The text names that literal form. None for any other entry: a real class
+    (`[abc]`), an entry that matches, or one whose unescaped form does not exist either."""
+    entries: list[tuple[str, str]] = []
+    match = _SCOPE_LINE_RE.search(prompt)
+    if match:
+        value = _scope_value(match.group(1))
+        if not _value_is_none(value):
+            entries += [("Write scope", _strip_backticks(part.strip()).replace("\\", "/")) for part in value.split(",")]
+    match = _TESTS_LINE_RE.search(prompt)
+    if match:
+        for part in match.group(1).split(","):
+            word = _strip_backticks(part.strip()).replace("\\", "/")
+            if word and _plausible_tests_pattern(word, root):
+                entries.append(("Tests", word))
+    found = []
+    for key, entry in entries:
+        if "[[]" not in entry and "[]]" not in entry:
+            continue
+        literal = entry.replace("[[]", "[").replace("[]]", "]")
+        if not _literal_path_exists(entry, root) and _literal_path_exists(literal, root):
+            found.append(f"the `{key}:` entry `{entry}` matches nothing: write `{literal}`")
+    if not found:
+        return None
+    return (
+        "[act] " + "; ".join(found) + " (brackets in a pattern are literal and need no escape; "
+        "this is a hint, nothing was refused)"
     )
 
 

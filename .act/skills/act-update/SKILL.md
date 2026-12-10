@@ -20,11 +20,14 @@ already past the newest release keeps its state.
 1. Clean working tree first, and no worker running (the script refuses while one runs: its writes to settings and
    bridges would be undone); an unfinished task closes via `act-commit`. A project older than `v2.2.0` is refused
    with a message naming the way: set it up again with `act-adopt`.
-2. `python .act/scripts/update.py --plan` and share its summary with the human. It changes nothing. Show the
-   migration lines (one `<id>: <effect>` line each under `[8/10]`) as they stand before asking for consent;
-   never describe a migration from its name.
+2. `python .act/scripts/update.py --plan` and share its summary with the human. It changes nothing. The output can run
+   to thousands of lines: send it to `.act-local/tmp/<YYYYMMDD>-act-update/` (never directly under `.act-local/`) and
+   read only these: the `[n/10]` step lines, the migration lines printed after `[8/10]` (one `<id>: <effect>`
+   line each), the `[act]   rules:` / `coding:` / `skills:` blocks with their `+`/`~`/`-` lines, and the closing lines
+   (`reload:`, a skill-changed note). Show the migration lines as they stand before asking for consent; never describe a
+   migration from its name. Keep the folder: step 6 reads this plan.
 3. **Consent before step 5** (`.act/` is replaced): rerun without `--plan`, or with `--yes` only once the human
-   agreed. If the project edited `.act/` since the last update, ask what to do and pass
+   agreed, its output into the same folder and read the same way. If the project edited `.act/` since the last update, ask what to do and pass
    `--on-local-changes rescue|discard|abort` (`rescue` moves the edits to `docs/ai/local/`).
    The consent covers the commit the plan showed (`[1/10]` names it), with no time limit, as long as nothing else
    was installed meanwhile: the real run applies that commit and says so when the source moved on since. A plan is
@@ -65,6 +68,8 @@ already past the newest release keeps its state.
    Each row of the todo names the value that applies now; a row without `scaffold:` goes in as it stands, a row marked
    `scaffold: <value>` goes in with the value that applies now (behavior unchanged) and all of them get one bundled
    inbox question, per key: keep the value that applies now (recommended) · take the scaffold's value.
+   After this step, and not before, remove the output folder with `python .act/scripts/act_local_tidy.py --folder
+   <YYYYMMDD>-act-update` (steps 6 and 9 read the plan in it).
 10. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
 11. The run's closing `reload:` line says whether the session must start over. Claude Code reloads hooks, roles and
     skills itself, but reads the rule texts only at session start. The reload comes only after steps 5–9, because

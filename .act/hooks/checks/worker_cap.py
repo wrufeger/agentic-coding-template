@@ -109,7 +109,7 @@ import actlib
 from .common import _WORKER_TOOL_NAMES, _check_mode, _is_worker
 from .state_files import write_json_atomic
 from .write_scope import (
-    _SAFE_ID_RE, _agent_assignment_text, _claim_worker_entry, _entry_is_fresh, _read_json_object,
+    _SAFE_ID_RE, _agent_assignment_text, _bracket_hint, _claim_worker_entry, _entry_is_fresh, _read_json_object,
     _scope_file_is_prunable, _start_role, _tool_use_id_via_meta,
 )
 
@@ -120,7 +120,7 @@ __all__ = [
     "_count_file", "_atomic_write_json", "_prune_stale_entries", "_record_worker_cap",
     "_read_cap_assignment_entry", "_transcript_first_prompt",
     "_resolve_worker_cap", "_clear_if_orphaned", "_locked", "_register_worker_call",
-    "check_worker_cap", "note_worker_cap",
+    "check_worker_cap", "note_worker_cap", "note_scope_bracket_hint",
 ]
 
 _WORKER_CAPS_DIRNAME = "worker-caps"
@@ -515,7 +515,7 @@ def check_worker_cap(payload: dict) -> int:
     return 0
 
 
-def note_worker_cap(payload: dict) -> Optional[str]:
+def _note_cap(payload: dict) -> Optional[str]:
     """PostToolUse counterpart for check_worker_cap's two non-blocking hints (see this module's
     header). Never re-increments the counter — only reads the count check_worker_cap already wrote
     for this same tool call. Delivers, each at most once per worker (`hinted_cap` /
@@ -569,3 +569,44 @@ def note_worker_cap(payload: dict) -> Optional[str]:
 
         _atomic_write_json(path, entry)
     return message
+
+
+def note_scope_bracket_hint(payload: dict) -> Optional[str]:
+    """One hint per assignment about a `Write scope:`/`Tests:` entry that escapes brackets (write_scope._bracket_hint;
+    no verdict anywhere changes). A worker gets it once, at its first PostToolUse (a mark file
+    `bracket-<agent_id>.json` beside the count files); the orchestrator gets it after the Agent/Task call that started
+    the worker. Off with `worker-write-scope` = off."""
+    config = actlib.read_config()
+    if _check_mode(config, "worker-write-scope", default="block") == "off":
+        return None
+    try:
+        root = actlib.repo_root()
+    except RuntimeError:
+        return None
+    try:
+        if _is_worker(payload):
+            agent_id = payload.get("agent_id")
+            if not isinstance(agent_id, str) or not _SAFE_ID_RE.match(agent_id):
+                return None
+            mark = _worker_caps_dir(root) / f"bracket-{agent_id}.json"
+            if not actlib.local_write_ok(root, mark) or mark.exists():
+                return None
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_json(mark, {"ts": datetime.now(timezone.utc).isoformat()})
+            prompt = _transcript_first_prompt(payload.get("transcript_path"), agent_id)
+        else:
+            tool_input = payload.get("tool_input")
+            if payload.get("tool_name") not in _WORKER_TOOL_NAMES or not isinstance(tool_input, dict):
+                return None
+            prompt = tool_input.get("prompt")
+        return _bracket_hint(prompt, root) if isinstance(prompt, str) and prompt else None
+    except (OSError, ValueError) as exc:
+        print(f"[act] scope bracket hint skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None
+
+
+def note_worker_cap(payload: dict) -> Optional[str]:
+    """The PostToolUse entry of this module (dispatch.py's _POST_TOOL_USE_NOTES): the cap hints (_note_cap) and the
+    one-time bracket hint (note_scope_bracket_hint), joined when both are due."""
+    notes = [note for note in (_note_cap(payload), note_scope_bracket_hint(payload)) if note]
+    return "\n".join(notes) if notes else None

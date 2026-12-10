@@ -886,7 +886,8 @@ script (under `.act/hooks/checks/`, named in each bullet); this section keeps wh
   the command, so the check does not see it; a later write through the variable that holds the name is refused.
 - Patterns: relative to the project root, `/` as the separator, `*` crossing `/` (`src/*` reaches any depth); a whole
   directory as `dir/**` or `dir/`. Brackets in a path are literal (`server/api/[id]/**` names the folder `[id]`; quote such
-  a path in a shell command); a shell target whose wildcard expansion reaches outside the scope is refused (the text says to
+  a path in a shell command; an entry written with the escapes `[[]`/`[]]` matches nothing, and when its unescaped
+  form names an existing path, worker and orchestrator get one hint with the literal form, no verdict changes); a shell target whose wildcard expansion reaches outside the scope is refused (the text says to
   quote the path in Bash, and in PowerShell to use `-LiteralPath` where the cmdlet has it). The argument of `-LiteralPath` of the nine
   cmdlets that read one target from `-Path`/`-LiteralPath` (`Set-Content`, `Add-Content`, `Clear-Content`, `Set-Item`,
   `Rename-Item`, `Export-Csv`, `Export-Clixml`, `Out-File`, `Tee-Object`) and a path string literal of the code given to

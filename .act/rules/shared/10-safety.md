@@ -8,9 +8,12 @@ summary: dated approval and a way back before irreversible or outward actions; a
 
 Writing to a live system, permanent deletion, deployment, and rights/access changes need the human's
 dated approval for this exact case, plus a stated way back and, where something can be lost, a backup
-beforehand. A PR, issue or comment needs approval and a way back, no backup. A call on a live system is
-reading only when the program's docs or code show that for exactly that subcommand. An answered inbox
-question is the dated approval for exactly the step and text it names. Details: `topics/live-systems.md`.
+beforehand. A target taken from an environment or credentials file is not shown to be local: before the first
+write name its host and database (never the secret); loopback that is no tunnel to another host, or a test target
+`docs/project/testing.md` names, goes ahead, anything else needs this approval. A PR, issue or comment needs
+approval and a way back, no backup. A call on a live system is reading only when the program's docs or code show
+that for exactly that subcommand. An answered inbox question is the dated approval for exactly the step and text it
+names. Details: `topics/live-systems.md`.
 
 ## `R-safe-no-secret-cli` — Never a secret on the command line
 
@@ -92,7 +95,8 @@ and wait. Before ending a process by port or PID, confirm by listening port and 
 test server the assistant started (this or an earlier session); when in doubt, ask. Where
 `docs/project/testing.md` has the test-env section, start and stop it with `.act/scripts/test_env.py`.
 Never end processes by name (`taskkill /IM node.exe`, `Stop-Process -Name node`, `pkill node`). A browser
-opened for a check is shut once the check has its result, with the task at the latest. Details:
+opened for a check runs headless, never with a visible window, and is shut once the check has its result, with the
+task at the latest. Details:
 `topics/test-env.md` § "Rules behind `R-safe-dev-server`".
 
 ## `R-safe-block` — Don't rephrase-and-retry a safeguard block
