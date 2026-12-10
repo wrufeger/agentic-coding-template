@@ -1,6 +1,6 @@
 # Test servers: `test_env.py`
 
-summary: start, stop, list and tidy test servers on slots of the project's own port range; registry under .act-local/test-env/; only for projects with the test-env section in testing.md
+summary: start, stop, list and tidy test servers on slots of the project's own port range; registry under .act-local/test-env/
 
 Detail page for `R-safe-dev-server` (`.act/rules/shared/10-safety.md`). `.act/scripts/test_env.py` starts a test
 server on a free slot of the project's port range, records it, and stops only servers of its own, after checking the
@@ -124,3 +124,18 @@ each entry). `start` is never allowed: it runs any command. Copilot has no such 
 
 The way back is a `deny` entry for the same forms in `.claude/settings.json` (deny wins over allow). Deleting the
 `allow` entries does not last: the add-only merge brings them back at the next `act-update`.
+
+## Rules behind `R-safe-dev-server`
+
+These apply whether or not `docs/project/testing.md` has the test-env section above.
+
+- Default port of a server: what `run` in `docs/ai/config.md` or the framework config sets, else the framework's own;
+  frontend and API have one each. The test server takes the port or range `docs/project/testing.md` names, which this
+  project alone uses on this machine; only without such an entry its default plus 100, where every project on the same
+  framework lands on the same number.
+- A test setup that reuses a server already answering on its port first checks a mark of its own app (a route, a
+  response header, the page title); a foreign answer counts as an occupied port, never as its own server.
+- Where `docs/project/testing.md` has the test-env section, a test server is started and stopped with
+  `.act/scripts/test_env.py`, which checks port range and command line itself.
+- A browser opened for a check does not outlive its use: it is shut once the check has its result, with the task at the
+  latest.

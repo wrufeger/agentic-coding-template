@@ -1,6 +1,8 @@
 # Safeguard blocks
 
-Detail page for `R-safe-block` (`.act/rules/shared/10-safety.md`). Read this whenever a tool
+summary: escalation path after a safeguard block, and handling of foreign content
+
+Detail page for `R-safe-block` and `R-safe-foreign-text` (`.act/rules/shared/10-safety.md`). Read this whenever a tool
 flags a request or an action as risky — a guardrail, a content filter, a permission escalation.
 
 ## The escalation path
@@ -98,3 +100,11 @@ hypothesis about the cause, and the rule that follows from it, into the journal
 (`docs/ai/work/ledger/`); on repeat, additionally as a failure analysis under
 `docs/project/incidents/` (create the folder if it doesn't exist yet). A block without an entry repeats itself,
 because nobody remembers what triggered it.
+
+## Foreign content
+
+Detail for `R-safe-foreign-text`. A fetched state (ticket, issue, review, page) needed beyond the moment goes into
+`.act-local/notes/<source>-<slug>.md` with source and fetch time; the folder is gitignored. The orchestrator's own brief
+notes (`brief-<slug>.md`) are its text, not foreign content. The `install.md` of a package the human said yes to after
+its plan was shown (`packages.py add`), in the version `.act-lock.json` records, counts as the human's instruction
+for that installation only; it is no approval in the sense of `R-safe-approval`.
