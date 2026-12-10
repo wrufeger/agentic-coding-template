@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Purpose: Gives the chat shortcuts section of docs/ai/config.md the two example rows the scaffold now carries
-#          (`chat:fbw` and `chat:qap`), in a project whose section has none. The section is the one under the mark
+# Purpose: Gives the chat shortcuts section of docs/ai/config.md the one default row the scaffold now carries
+#          (key `chat:...`), in a project whose section has no such row. The section is the one under the mark
 #          `<!-- act:chat-shortcuts -->`, from the mark to the next line starting with `## ` (or the end of the
 #          file); its heading may be in any language. It acts only when the mark is in the file exactly once and
-#          the section has no table row whose key starts with `chat:`; the two rows are written exactly as the
-#          scaffold has them, whatever the project's language:
-#            | `chat:fbw` | Fragen beantwortet, weiter |
-#            | `chat:qap` | questions answered, proceed |
-#          They go directly under the separator line of the section's table; a section without a table gets a blank
-#          line, the header `| Key | Value |`, a separator line and both rows directly under the mark. With no
-#          mark, the mark twice or more, or a `chat:` row already there (the project's own, or a first run of this
-#          migration), nothing changes and the text says why. The file is read and written as bytes: encoding, BOM
-#          and the line ending of the mark line (LF or CRLF) stay, nothing else in the file is touched; a second run
-#          finds a `chat:` row and does nothing. No other file is touched. The file is replaced through a temporary
-#          file created exclusively next to it; when docs/ai/config.md, or a folder on its way, is a symbolic link
-#          or a Windows junction, nothing is written: the text says "skipped: ... is a link or junction".
+#          the section has no table row whose key (cell 1, backticks stripped) is exactly `chat:...`; the row is
+#          written exactly as the scaffold has it, whatever the project's language:
+#            | `chat:...` | continue (evaluate questions, tasks and whiteboard) |
+#          It goes directly under the separator line of the section's table, above any other row; the project's own
+#          `chat:` rows stay untouched. A section without a table gets a blank line, the header `| Key | Value |`,
+#          a separator line and the row directly under the mark. With no mark, the mark twice or more, or a
+#          `chat:...` row already there (the project's own, or a first run of this migration), nothing changes and
+#          the text says why. The file is read and written as bytes: encoding, BOM and the line ending of the mark
+#          line (LF or CRLF) stay, nothing else in the file is touched; a second run finds the row and does
+#          nothing. No other file is touched. The file is replaced through a temporary file created exclusively
+#          next to it; when docs/ai/config.md, or a folder on its way, is a symbolic link or a Windows junction,
+#          nothing is written: the text says "skipped: ... is a link or junction".
 #          Why a migration and not a step of update.py: the file belongs to the project, so update.py lists the
 #          change in its plan before applying it. init records every migration it ships as done for a new project,
-#          whose config already has the rows. plan() only reads, never writes; it says "would add", apply() reports
+#          whose config already has the row. plan() only reads, never writes; it says "would add", apply() reports
 #          the same in the past tense.
 #
 # Contract (.act/scripts/update.py step 8): plan(root) -> str, apply(root) -> (str, list[str]) of
@@ -46,17 +46,24 @@ _LINKS = _load_links()
 
 CONFIG = "docs/ai/config.md"
 BOM = b"\xef\xbb\xbf"
-ROWS = [b"| `chat:fbw` | Fragen beantwortet, weiter |", b"| `chat:qap` | questions answered, proceed |"]
+ROWS = [b"| `chat:...` | continue (evaluate questions, tasks and whiteboard) |"]
 TABLE_HEAD = [b"| Key | Value |", b"| :--- | :--- |"]
 _LINE_RE = re.compile(rb"[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+")
 _FENCE_RE = re.compile(rb"[ \t]*(`{3,}|~{3,})")
 _MARK_RE = re.compile(rb"<!--\s*act:chat-shortcuts\s*-->")
-_CHAT_ROW_RE = re.compile(rb"[ \t]*\|[ \t]*`?chat:")
 _SEPARATOR_RE = re.compile(rb"\|[ \t:|-]*-[ \t:|-]*")
 
 
 def _body(line: bytes) -> bytes:
     return line.rstrip(b"\r\n")
+
+
+def _key(line: bytes) -> bytes | None:
+    """Cell 1 of a table row (backticks and blanks stripped), None for a line that is no table row."""
+    text = _body(line).strip()
+    if not text.startswith(b"|"):
+        return None
+    return text[1:].split(b"|", 1)[0].strip().strip(b"`").strip()
 
 
 def _ending(line: bytes) -> bytes:
@@ -96,8 +103,8 @@ def _decide(data: bytes | None) -> tuple[bytes, str]:
         return data, f"the mark `<!-- act:chat-shortcuts -->` is in {CONFIG} {len(marks)} times — nothing to add"
     start = marks[0]
     end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith(b"## ")), len(lines))
-    if any(_CHAT_ROW_RE.match(_body(line)) for line in lines[start + 1:end]):
-        return data, "the chat shortcuts section already has a `chat:` row — nothing to add"
+    if any(_key(line) == b"chat:..." for line in lines[start + 1:end]):
+        return data, "the chat shortcuts section already has a `chat:...` row — nothing to add"
     eol = _ending(lines[start]) or next((_ending(line) for line in lines if _ending(line)), b"\n")
     sep = next((n for n in range(start + 1, end) if _body(lines[n]).strip().startswith(b"|")
                 and _SEPARATOR_RE.fullmatch(_body(lines[n]).strip())), None)
@@ -133,7 +140,7 @@ def _describe(root: Path, data: bytes | None, applying: bool) -> str:
     skipped = _skipped(root)
     if skipped:
         return skipped
-    return (f"{'added' if applying else 'would add'} the rows `chat:fbw` and `chat:qap` to the chat shortcuts "
+    return (f"{'added' if applying else 'would add'} the row `chat:...` to the chat shortcuts "
             f"section of {CONFIG}")
 
 
@@ -143,7 +150,7 @@ def plan(root: Path) -> str:
 
 
 def apply(root: Path) -> tuple[str, list[str]]:
-    """Adds the two rows. Returns (description, touched project-relative paths)."""
+    """Adds the row. Returns (description, touched project-relative paths)."""
     data = _read(root)
     new, reason = _decide(data)
     if data is None or reason or new == data or _skipped(root):
