@@ -192,7 +192,8 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   (`.act/coding/reference/nuxt.md` § `nuxt typecheck` reads `.nuxt/`). The local way leaves `.nuxt/`
   untouched: `nuxt prepare` with the own `buildDir` variable, a solution `tsconfig` inside the own `buildDir` that
   references that folder's four `tsconfig.*.json`, then `vue-tsc -b <solution> --noEmit --force` (`--force` against
-  stale build info). CI on a fresh checkout keeps `nuxt typecheck`. Name that command, with the variable, in
+  stale build info). Prove once that it reads the project's own types (`reference/nuxt.md` § `nuxt typecheck` reads
+  `.nuxt/`). CI on a fresh checkout keeps `nuxt typecheck`. Name that command, with the variable, in
   `docs/project/testing.md` next to the test port and the build folder, and in every builder assignment that includes
   a typecheck (`R-safe-dev-server`). Drops once `nuxt typecheck` reads the generated types from the configured
   `buildDir` and leaves `.nuxt/` untouched.

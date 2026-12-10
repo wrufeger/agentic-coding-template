@@ -1181,7 +1181,7 @@ def _rule_id_diff(old_path: Optional[Path], new_path: Optional[Path]) -> tuple[l
     try:
         old_groups = rules.parse_template_set(old_path, "template").groups if old_path else {}
         new_groups = rules.parse_template_set(new_path, "template").groups if new_path else {}
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return [], [], []
     added = sorted(set(new_groups) - set(old_groups))
     removed = sorted(set(old_groups) - set(new_groups))
@@ -1189,6 +1189,19 @@ def _rule_id_diff(old_path: Optional[Path], new_path: Optional[Path]) -> tuple[l
         gid for gid in (set(old_groups) & set(new_groups)) if old_groups[gid].body != new_groups[gid].body
     )
     return added, changed, removed
+
+
+def _is_rule_set_file(rel: str) -> bool:
+    """Is `rel` (relative to .act/) a file rules.py can import as a set? The same places it reads: *.md directly
+    under rules/shared/ and rules/orchestrator/ (core_rule_files), *.md directly under coding/ (add_new_coding_entries)
+    and *.md directly under methods/ (available_methods), none of them a README. Everything else (rules/topics/,
+    coding/reference/ ...) is plain prose whose code-span headings are no rule groups."""
+    parts = rel.split("/")
+    if not rel.endswith(".md") or parts[-1].lower() == "readme.md":
+        return False
+    if parts[0] == "rules":
+        return len(parts) == 3 and parts[1] in rules.CORE_RULE_LAYERS
+    return parts[0] in ("coding", rules.METHODS_DIR) and len(parts) == 2
 
 
 def _has_unsaved_changes(root: Path, rel: str) -> bool:
@@ -1455,9 +1468,10 @@ def _record_rules_offered(root: Path) -> None:
 
 
 def _print_content_diff(old_path: Path, new_path: Path, limit: int = 20) -> None:
-    """Best-effort, capped unified diff for a changed non-rule file — rule/coding .md files keep
-    the ID view instead (see the caller). Silently skipped for anything not decodable as UTF-8
-    text (binary files); nothing useful to show line by line there."""
+    """Best-effort, capped unified diff for a changed file — rule, coding and method set
+    files (`_is_rule_set_file`) keep the ID view instead, unless it shows no group change (see
+    the caller). Silently skipped for anything not decodable as UTF-8 text (binary files);
+    nothing useful to show line by line there."""
     try:
         old_lines = old_path.read_text(encoding="utf-8").splitlines()
         new_lines = new_path.read_text(encoding="utf-8").splitlines()
@@ -1499,7 +1513,7 @@ def step_show_diff(root: Path, new_act_dir: Path) -> tuple[str, bool]:
         for state in ("added", "changed", "removed"):
             for rel in entries.get(state, []):
                 print(f"[act]     {state}: {rel}")
-                if category in ("rules", "coding", "methods") and rel.endswith(".md"):
+                if category in ("rules", "coding", "methods") and _is_rule_set_file(rel):
                     old_p = old_act_dir / rel if (old_act_dir / rel).is_file() else None
                     new_p = new_act_dir / rel if (new_act_dir / rel).is_file() else None
                     id_added, id_changed, id_removed = _rule_id_diff(old_p, new_p)
@@ -1509,6 +1523,8 @@ def step_show_diff(root: Path, new_act_dir: Path) -> tuple[str, bool]:
                         print(f"[act]       ~ `{gid}`")
                     for gid in id_removed:
                         print(f"[act]       - `{gid}`")
+                    if state == "changed" and not (id_added or id_changed or id_removed):
+                        _print_content_diff(old_act_dir / rel, new_act_dir / rel)
                 elif state == "changed":
                     _print_content_diff(old_act_dir / rel, new_act_dir / rel)
 

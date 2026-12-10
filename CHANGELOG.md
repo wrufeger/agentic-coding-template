@@ -61,6 +61,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `CR-nuxt5-*`: `nitroContextDetection: false` also with the i18n release for Nuxt 5 (sharper exit check); typed locale targets; `useKV` from `nitro/kv`; keep-alive patch recipe. `CR-nuxt-tests`: prove once that the type check reads own types.
 - `git-metadata-guard` and `protected-watch` also protect `.claude/rules/` (project and home) and `.github/instructions/` like the agents folders: workers never write them; the glob limit no longer cuts two-segment candidates.
 - `R-safe-approval`: a target from an environment or credentials file is not shown to be local; name host and database before the first write, free only loopback (no tunnel) or a test target from `testing.md`.
 - `R-safe-dev-server`: browser checks run headless; the browser tool's launch arguments are checked before the first browser step of a session.
@@ -105,6 +106,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- The `update.py` plan lists group IDs only for rule, coding and method sets; topic pages, coding references and READMEs show the file diff, and a set changed only in its header shows its diff instead of nothing.
 - A package role copy whose frontmatter the project changed (other than `model`/`effort`) counts as edited: a package update keeps it and names it in the plan instead of overwriting it.
 - The `/clear` hint (`context-hint`) and the `tips` reminders come in the same prompt: they run in the synchronous `UserPromptSubmit --act-check` hook, no longer one prompt late from the async one (after `/clear` in the new session).
 - `update.py` (also `--catch-up`) and `packages.py add|remove|install|update` stop before writing while a worker runs, instead of leaving `.act/` new and settings and bridges old; the first update to this version runs unchecked.

@@ -25,3 +25,5 @@ A browser context a test opens itself (`browser.newContext()`) and its pages sta
 ## `nuxt typecheck` reads `.nuxt/`
 
 `nuxt typecheck` runs `vue-tsc -b --noEmit` over the root `tsconfig.json`, whose references point fixed at `.nuxt/tsconfig.{app,server,shared,node}.json` (checked on Nuxt 4.7.1; reported the same on the Nuxt 5 nightly). With the own `buildDir` variable the generated types land elsewhere, but the check still reads `.nuxt/`: a stale `.nuxt/` (a new component or page, a dependency update) hides type errors, and the run touches `.nuxt/` (the four `tsconfig.*.json`, a new `cache/typecheck/`) even while the owner's dev server runs.
+
+One-off proof that the local way (solution `tsconfig` in the own `buildDir`, `vue-tsc -b --force`) reads the project's own types: plant an auto-import that exists only in the new code, for example a composable used in one file and generated only into the own `buildDir`, and check that the run passes. Negative control: remove the definition (keep the use), run `nuxt prepare` with the variable again, and the run must fail.

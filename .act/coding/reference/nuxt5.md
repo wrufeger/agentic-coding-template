@@ -10,9 +10,9 @@ Checked on nightly `5.0.0-2611281251`: the root `postinstall` runs after an upda
 
 To move a single package (a security fix) without moving Nuxt, with pnpm: set `nuxt` in `package.json` for the run to the exact version the lockfile holds, update the package, restore `package.json`, then set the lockfile's specifier for `nuxt` back to the channel tag. Afterwards `pnpm install --frozen-lockfile` must pass and the lockfile diff shows new entries only, none changed or removed; otherwise start over as a deliberate Nuxt update. A nightly CLI that moved along is taken back in the lockfile. The same steps lift the module copies named in `CR-nuxt5-checks` to the fixed version without moving the nightly. Drops with the pnpm line in `CR-nuxt5-channel` (once Nuxt 5 ships a stable release and the project leaves the channel tag).
 
-## `@nuxtjs/i18n` before it supports Nuxt 5
+## `@nuxtjs/i18n` and `nitroContextDetection`
 
-`@nuxtjs/i18n` 10.6, before it supports Nuxt 5: `i18n.experimental.nitroContextDetection: false`. Without it the server answers a path below the root without locale prefix with 404 instead of a redirect, and only the client redirects (checked with `@nuxtjs/i18n` 10.6.0 on nightly `5.0.0-2611281251`). Drop it once a release closes nuxt-modules/i18n#4066 (Nuxt 5 and Nitro 3 support). `experimental.nitroViteEnvironment: false` is no longer needed from nightly `5.0.0-2611031025` on; remove it once `build` and the E2E tests pass without it.
+From `@nuxtjs/i18n` 10.6 on: `i18n.experimental.nitroContextDetection: false`. Without it the server answers a path below the root without locale prefix with 404 instead of a redirect, and only the client redirects (checked with `@nuxtjs/i18n` 10.6.0 on nightly `5.0.0-2611281251`). The release with Nuxt 5 support is out and nuxt-modules/i18n#4066 is closed, but the line is still needed: without it a dynamic route without locale prefix and with a query answers 404 instead of a redirect. Drop the option once the server redirects such a route; check that on the server, not only the root and a static page (only the full E2E run showed the difference). The newer version needs a newer major of `@intlify/h3`; a direct dependency entry must follow it. `experimental.nitroViteEnvironment: false` is no longer needed from nightly `5.0.0-2611031025` on; remove it once `build` and the E2E tests pass without it.
 
 ## `@nuxt/fonts` breaks the production build
 
@@ -50,6 +50,10 @@ Checked on nightly `5.0.0-2611281251`: clients that send their own `Connection: 
 
 E2E runs against the dev server now and then fail with a 404 "Cannot GET <api route>" or `ECONNRESET` (one project, nightly with Nitro 3 rc and Node 26; unlike the early-rejection hang above): the dev proxy reuses a keep-alive socket exactly when the worker's idle limit closes it, and Vite's middleware mode turns the failed request into a 404. Check the server log first; it is no error of the app. It ends with a time limit on the proxy's agent below the worker's idle limit, or a retry in the proxy; neither is settable in `nuxt.config`, and a package patch changes the lockfile (with a nightly, do it only together with a Nuxt update you want anyway). A longer keep-alive time on the server makes the race rarer, not gone. Store the dev server's output of a red run with the CI results.
 
+Stopgap recipe: a package patch on the proxy's agent that sets an idle limit below the worker's. Reported by one project: no failures in a probe against the real dev server, CI green. The patch entry lands in the package manager's workspace file, and on a nightly that file is touched only together with a deliberate Nuxt update. Drops once the proxy sets a limit itself or retries on a closed socket.
+
+Side note: start a probe's test server through the package manager's script, not through Nuxt's CLI file directly; otherwise the module path is missing and the Tailwind 4 import fails.
+
 ## `nuxt dev` lock and port takeover
 
 Reported for the Nuxt 5 CLI: `nuxt dev` locks its `buildDir` and refuses a second dev server on it, and on the same port a non-interactive `nuxt dev` ends a non-interactive holder, so a test runner on the owner's port can stop the owner's server (`R-safe-dev-server`). A stale lock file in a test server's own `buildDir` may be removed before start only when its process is gone or its PID now belongs to another process, never by its age.
@@ -74,13 +78,21 @@ Unhead 3 reports `og-missing-title` on a page that carries other `og:` meta tags
 
 Nuxt wires Unhead's validate plugin through its Vite plugin with only `{ root }` (checked by source reading on nightly `5.0.0-2612071955`, Unhead 3.5.5), so a per-rule setting such as `rules: { 'og-missing-title': 'off' }` has no way in from `nuxt.config`; only the whole validator switches off (`unhead.vite.validate: false`), which hides real cases. The hint about deprecated `twitter:` meta tags also shows in the server log. Reported by a project: the rule `inline-style-size` (default limit 14 KB) fires on almost every page in dev because embedded styles are not minified there. To silence one rule in dev, switch the whole validator off and add a dev-only plugin that registers the validate plugin with only that rule off on Nuxt's head instance; take the head helper from the auto-import, not from the `unhead` package, whose direct import raises a warning of its own. Switch off only a rule no page can satisfy (such as `inline-style-size` in dev), never `og-missing-title`. Drops once `nuxt.config` can pass rules to the validate plugin.
 
-## `experimental.staticRoutes`
+## `experimental.staticRoutes` and runtime route changes
 
 Read from the schema of nightly `5.0.0-2612071955`, not run against a build; the CPU figure is reported: for an app with many pages and no routes added at runtime it builds the route matcher once per process instead of per request (reported: 9 to 14 % less CPU per request). It makes `router.addRoute`, `removeRoute` and `clearRoutes` throw and switches on `experimental.early404` unless that is set to false: a path that can match no page gets a 404 without the Vue app, its plugins or middleware loading on the server (for `ssr: false` routes a 404 instead of the SPA shell). Not in dev, with hash mode, a root-level catch-all page or router options that change the routes. Compare what an unknown path answers in the production build (status, page, headers) before and after switching it on.
 
 ## Server-side `navigateTo` and the query
 
 A server-side `navigateTo` in middleware rebuilds `Location` from the router path, so the query comes out in the router's encoding (reported from nightly 2611151847): signed parameters, OAuth return links and shared links break without any error. On the server pass a relative target of the same origin with the option `external: true` (with `@nuxtjs/i18n` build that target with `localePath(...)`, else it loses the locale prefix); on the client leave navigation to the router. A test compares the exact search string in the `Location` header.
+
+## Typed locale targets
+
+A newer `@nuxtjs/i18n` types the targets of `localePath` and `NuxtLinkLocale` strictly against the generated route list; a helper that returns a string for `:to` and `localePath({ name: <string> })` break the type check. Recipe: keep the route names as strings in a folder that is also checked in the server context; cast at the boundary to the app, with a comment saying why; a unit test checks every name against the page files.
+
+## Server assets and `useKV`
+
+Nitro 3 deprecates `useStorage` in favour of `useKV` from `nitro/kv`. Server assets are readable through the storage `assets:server` and are included in the build; reading through the file system with a path relative to the source works only in the dev server.
 
 ## Known warnings
 

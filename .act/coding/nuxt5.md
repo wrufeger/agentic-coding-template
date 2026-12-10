@@ -55,8 +55,9 @@ summary: `NUXT_B8013` means switched off, Pinia 4 with its peer, the i18n way ba
 - `NUXT_B8013` switches off a module whose `compatibility` field does not match, with nothing but a warning: check
   the field before the update, read the warnings after it.
 - Pinia 4: `@pinia/nuxt` 1 or later, `@vue/devtools-api` ^8 as a direct dependency.
-- `@nuxtjs/i18n` 10.6 (before Nuxt 5 support): a path without locale prefix answers 404 instead of a redirect
-  (`.act/coding/reference/nuxt5.md` § `@nuxtjs/i18n` before it supports Nuxt 5).
+- `@nuxtjs/i18n` from 10.6 on, also the release with Nuxt 5 support: keep `nitroContextDetection: false`, else a path
+  without locale prefix answers 404 instead of a redirect (`.act/coding/reference/nuxt5.md` § `@nuxtjs/i18n` and
+  `nitroContextDetection`).
 - `@nuxt/fonts` 1.x: an unresolvable font breaks the production build (`.act/coding/reference/nuxt5.md` §
   `@nuxt/fonts` breaks the production build).
 - Use the bundled icon setup from `CR-nuxt-ssr` and an E2E check that icons render and no request goes to the public
@@ -70,6 +71,8 @@ summary: explicit imports from `nuxt/server`, `event.req` as a web request, type
 
 - In `server/`, import `defineEventHandler`, `readBody`, `getQuery`, `createError` … from `nuxt/server`, and define
   plugins with `definePlugin` from `nitro`; `server/utils/` stays auto-imported.
+- `useStorage` is deprecated: use `useKV` from `nitro/kv`; read server assets through the storage `assets:server`, a
+  file path relative to the source works only in dev (`reference/nuxt5.md` § Server assets and `useKV`).
 - `event.req` is the web `Request` (there is no `event.node`); read a multipart body with `event.req.formData()`.
 - `readBody<T>()` with an `interface` of its own, fallback `.catch((): Body => ({}))`. The type is no validation —
   validate the body as before (e.g. with a schema library).
@@ -116,12 +119,16 @@ summary: `import.meta.*`, `query` instead of `params`, typed `$fetch` and route 
   `localePath({ name, params, query })` or `<NuxtLinkLocale :to="{ name: … }">` — for `navigateTo`, `router.push`,
   `NuxtLink` and a Nuxt UI `to` as well; a plain path gets no locale prefix and ends in a 404. Likewise build
   `definePageMeta({ redirect })` relative to the current path.
+- A string target (a helper returning a string, `localePath({ name: <string> })`) fails the type check of a newer
+  `@nuxtjs/i18n`: return a typed named route target, `NuxtLinkLocale` sets the locale (`reference/nuxt5.md` § Typed
+  locale targets).
 - Unhead 3: no `hid`/`vmid`, deduplicate with `key`; a dev hint about `og:*` or the description is a finding,
   except `og-missing-title` on a page that has other `og:` tags but no `og:title` (leave the other `og:` tags out
   there too; `.act/coding/reference/nuxt5.md` § Unhead `og-missing-title`). One validate rule cannot be silenced from
   `nuxt.config`, and the rule `inline-style-size` fires in dev: `reference/nuxt5.md` § Silencing one Unhead validate rule.
 - `experimental.staticRoutes` makes `addRoute` throw and switches on `early404`; compare what an unknown path
-  answers in the production build before and after (`.act/coding/reference/nuxt5.md` § `experimental.staticRoutes`).
+  answers in the production build before and after (`.act/coding/reference/nuxt5.md` § `experimental.staticRoutes`
+  and runtime route changes).
 - Every page sets its title, a public page its description too; the fallbacks (title template, `og:site_name`,
   default description) go into `app.vue` **and** `error.vue`, since Nuxt renders `error.vue` in place of `app.vue`.
   A head value that is missing is left out, never passed as `undefined` — `useSeoMeta({ description: undefined })`
