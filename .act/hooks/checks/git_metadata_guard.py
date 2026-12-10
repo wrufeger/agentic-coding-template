@@ -12,10 +12,12 @@
 #             `GIT_CONFIG_KEY_<n>` with a key that runs code (`_dangerous_reason`). A hook or such a
 #             key runs at the next git command, past every other check and beyond the session.
 #          2. For workers only (the payload carries `agent_id`): a write to `.claude/settings*.json`,
-#             `.claude/agents/**`, `.claude/skills/**` in the project or in the user's home, and the
-#             Copilot role files `.github/agents/**` of the project (that folder only, no home
-#             counterpart). They switch hooks, permissions, roles and tool rights; the orchestrator
-#             changes them on the human's request and stays free to do so.
+#             `.claude/agents/**`, `.claude/skills/**`, `.claude/rules/**` in the project or in the user's
+#             home, and the Copilot role files `.github/agents/**` and instruction files
+#             `.github/instructions/**` of the project (those folders only, no home counterpart). They
+#             switch hooks, permissions, roles, tool rights and the rules a session loads; the
+#             orchestrator changes them on the human's request and stays free to do so. The whole
+#             folders are locked, not only the generated `act-*` files.
 #          3. Files that start code when the folder is opened in an editor (`_launch_reason`,
 #             `_folder_open_reason`). Workers: any write to `.vscode/tasks.json`, `.devcontainer/**`,
 #             `.devcontainer.json`, `.envrc`, `.mcp.json` (file tools and shell). Orchestrator: a Write/Edit/
@@ -82,7 +84,7 @@
 #     (also in a sibling checkout: nobody writes hooks by hand there either). A write to a `.git` that
 #     is an existing FILE is refused too (re-pointing it moves the hooks elsewhere).
 #   - Windows spellings: a path segment is compared lower-case, without trailing dots/spaces, without
-#     an `:stream` suffix, and `git~1` counts as `.git`.
+#     an `:stream` suffix, `git~1` counts as `.git` and `instru~1` (`instru~<n>`) as `.github/instructions`.
 #   - `git init`/`git clone` with `--template <dir>` is refused: the template's hooks are copied
 #     into the repository's `.git/hooks`.
 #
@@ -167,12 +169,17 @@ __all__ = [
 _RULE = "R-safe-git-metadata"
 
 _GIT_NAMES = frozenset({".git", "git~1"})
+# The project folders below `.github` that are locked whole for workers (Copilot roles and instruction files).
+_GITHUB_LOCKED = frozenset({(".github", "agents"), (".github", "instructions")})
+# The Windows 8.3 short name of `instructions` (12 characters, so it has one), like `git~1` for `.git`.
+_INSTRUCTIONS_SHORT_RE = re.compile(r"instru~\d+")
 _CONFIG_NAMES = frozenset({"config", "config.worktree"})
 
 # Raw-text fallback for a target that cannot be placed (dynamic, unknown base, scanner failure).
 _RAW_GIT_RE = re.compile(r"\.git(?::[^\\/]*)?[\\/](?:hooks|config|modules|worktrees)", re.IGNORECASE)
 _RAW_CLAUDE_RE = re.compile(
-    r"\.claude[\\/](?:settings[^\\/]*\.json|agents|skills|commands)|\.github[\\/]agents(?![\w.-])",
+    r"\.claude[\\/](?:settings[^\\/]*\.json|agents|skills|commands|rules(?![\w.-]))"
+    r"|\.github[\\/](?:(?:agents|instructions)(?![\w.-])|instru~\d)",
     re.IGNORECASE,
 )
 _RAW_LAUNCH_RE = re.compile(r"\.vscode[\\/]tasks\.json|\.devcontainer|\.envrc|\.mcp\.json", re.IGNORECASE)
@@ -365,10 +372,14 @@ def _path_reason(
         if rest is not None and (
             rest == ()
             or (len(rest) == 1 and rest[0].startswith("settings") and rest[0].endswith(".json"))
-            or rest[0] in ("agents", "skills", "commands")
-            or tuple(p.lower() for p in claude_dir.parts[-2:]) == (".github", "agents")  # all of it
+            or rest[0] in ("agents", "skills", "commands", "rules")
+            or tuple(p.lower() for p in claude_dir.parts[-2:]) in _GITHUB_LOCKED  # all of it
         ):
-            return "the Claude settings, roles or skills (workers may not change them)"
+            return "the Claude settings, roles, skills or rule files (workers may not change them)"
+        if tuple(p.lower() for p in claude_dir.parts[-2:]) == (".github", "instructions"):
+            below = _under(resolved, claude_dir.parent)  # the short name of `instructions` (`INSTRU~1`)
+            if below and _INSTRUCTIONS_SHORT_RE.fullmatch(below[0]):
+                return "the Claude settings, roles, skills or rule files (workers may not change them)"
     return _launch_reason(parts, worker, shell)
 
 
@@ -647,6 +658,7 @@ def _claude_dirs(root: Optional[Path]) -> list[Path]:
     if root is not None:
         dirs.append(root / ".claude")
         dirs.append(root / ".github" / "agents")  # Copilot role files: same lock, project only
+        dirs.append(root / ".github" / "instructions")  # Copilot instruction files: the same
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
     if config_dir:
         dirs.append(Path(config_dir))
@@ -707,7 +719,7 @@ def _raw_reason(text: str, worker: bool, shell: bool) -> Optional[str]:
     if _RAW_GIT_RE.search(text):
         return "a git hook or the repository config"
     if worker and _RAW_CLAUDE_RE.search(text):
-        return "the Claude settings, roles or skills (workers may not change them)"
+        return "the Claude settings, roles, skills or rule files (workers may not change them)"
     if worker and _RAW_LAUNCH_RE.search(text):
         return _LAUNCH_REASON
     if shell and _RAW_TASKS_RE.search(text):
@@ -770,17 +782,20 @@ def _substitution_reason(raw: str, words: list[tuple[str, bool]], worker: bool) 
 # shell expands the glob to what exists, the text does not say.
 _GLOB_NAMES = (
     ".git", "git~1", "hooks", "config", "config.worktree", "modules", "worktrees", ".claude", "agents", "skills",
-    "commands", "settings.json", "settings.local.json", ".github", ".vscode", "tasks.json", ".devcontainer",
-    ".envrc", ".mcp.json",
+    "commands", "rules", "instructions", "instru~1", "settings.json", "settings.local.json", ".github", ".vscode",
+    "tasks.json", ".devcontainer", ".envrc", ".mcp.json",
 )
-_GLOB_COMBINATIONS = 64
+# The paths kept after each glob segment: every name for each of two segments, so a protected folder and the name
+# below it (`.claude/*/*`) are never cut, however many names the list holds. Three or more glob segments in a row
+# can still exceed it. Cost: at most this many path judgments for one target (a few milliseconds).
+_GLOB_COMBINATIONS = len(_GLOB_NAMES) ** 2
 
 
 def _glob_name_matches(name: str, pattern: str) -> bool:
     """True when the glob segment `pattern` can expand to `name`. A name that starts with a dot is matched only by
-    a pattern that starts with one, as in the shell; the short name of `.git` only by a pattern that spells its `~`;
-    the case is ignored (a folder is the same on Windows)."""
-    if (name.startswith(".") and not pattern.startswith(".")) or (name == "git~1" and "~" not in pattern):
+    a pattern that starts with one, as in the shell; a short name (`git~1`, `instru~1`) only by a pattern that spells
+    its `~`; the case is ignored (a folder is the same on Windows)."""
+    if (name.startswith(".") and not pattern.startswith(".")) or ("~" in name and "~" not in pattern):
         return False
     return fnmatch.fnmatchcase(name.lower(), pattern.lower())
 
@@ -1686,7 +1701,8 @@ def _violation(payload: dict) -> Optional[str]:
 
 def check_git_metadata_guard(payload: dict) -> int:
     """Check: deny a write to .git/hooks or .git/config, a `git config`/`git -c` key that runs
-    code (everyone), and for workers a write to .claude settings, agents and skills. See the module
+    code (everyone), and for workers a write to .claude settings, agents, skills and rules, and to
+    .github agents and instructions. See the module
     header for the decisions and limits."""
     config = actlib.read_config()
     mode = _check_mode(config, "git-metadata-guard", default="block")

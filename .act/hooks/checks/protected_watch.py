@@ -10,8 +10,10 @@
 # Watched (the same places the guard protects):
 #   - `.git/hooks/**`, `.git/config`, `.git/config.worktree` of the repository, of a `.git` file's git
 #     directory (and its `commondir`), and of the git directories below `modules/` and `worktrees/`;
-#   - `.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`, `.claude/commands/**` of the
-#     project; `.github/agents/**` (Copilot role files) of the project, treated the same way;
+#   - `.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`, `.claude/commands/**`,
+#     `.claude/rules/**` of the project; `.github/agents/**` (Copilot role files) and
+#     `.github/instructions/**` (Copilot instruction files, like the path-bound rule files of
+#     `.claude/rules/`) of the project, treated the same way;
 #   - `.mcp.json`, `.envrc`, `.devcontainer.json`, `.devcontainer/**`, `.vscode/tasks.json` at the
 #     project root;
 #   - `.act-lock.json`, only its keys `packages` and `package_copies` (the record of the active packages: the one
@@ -516,11 +518,11 @@ def _scan(root: str, gitdirs: list[str]) -> dict:
         top = _lstat(github)
         if top is not None and _is_link_info(top):
             _add(found, github, _KIND_LINK, top)
-        elif top is not None:  # only the agents folder of it is watched
+        elif top is not None:  # only the agents and instructions folders of it are watched
             try:
                 with os.scandir(github) as entries:
                     for entry in entries:
-                        if entry.name.lower() == "agents":
+                        if entry.name.lower() in ("agents", "instructions"):
                             _walk(entry.path, found)
             except OSError:
                 pass
@@ -535,7 +537,7 @@ def _scan(root: str, gitdirs: list[str]) -> dict:
                 for entry in entries:
                     lowered = entry.name.lower()
                     try:
-                        if lowered in ("agents", "skills", "commands"):
+                        if lowered in ("agents", "skills", "commands", "rules"):
                             _walk(entry.path, found)
                         elif lowered.startswith("settings") and lowered.endswith(".json"):
                             _add_item(found, entry.path, _KIND_FILE)
@@ -1461,7 +1463,7 @@ def _what(root: str, path: str) -> str:
         return "git hook"
     if shown.endswith("config") or shown.endswith("config.worktree"):
         return "git config"
-    if "/.claude/" in "/" + shown or "/.github/agents/" in "/" + shown:
+    if "/.claude/" in "/" + shown or "/.github/agents/" in "/" + shown or "/.github/instructions/" in "/" + shown:
         return "Claude settings/role/skill"
     return "file that starts code when the folder is opened"
 

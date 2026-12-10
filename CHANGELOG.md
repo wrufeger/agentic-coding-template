@@ -59,6 +59,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `git-metadata-guard` and `protected-watch` also protect `.claude/rules/` (project and home) and `.github/instructions/` like the agents folders: workers never write them; the glob limit no longer cuts two-segment candidates.
 - `R-safe-approval`: a target from an environment or credentials file is not shown to be local; name host and database before the first write, free only loopback (no tunnel) or a test target from `testing.md`.
 - `R-safe-dev-server`: browser checks run headless; the browser tool's launch arguments are checked before the first browser step of a session.
 - `act-update`: the long `update.py` output goes to `.act-local/tmp/<YYYYMMDD>-act-update/`, only the lines the steps need are read, and the folder is removed after the last step.

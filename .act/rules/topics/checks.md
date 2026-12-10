@@ -350,8 +350,10 @@ Checks: git-metadata-guard, protected-watch.
 tool, a shell command, or `git config`, `git -c` or `GIT_CONFIG_KEY_<n>` for a key that starts a program
 (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, a `!` alias, a filter, textconv or credential helper, an
 `ext::` remote URL …; the full list is in `git_metadata_guard.py`); `git init --template` too. A worker also never
-writes `.claude/settings*.json`, `.claude/agents`, `.claude/skills`, `.claude/commands`, the Copilot role files
-`.github/agents/**` of the project (only that folder; there is no home counterpart), `.vscode/tasks.json`,
+writes `.claude/settings*.json`, `.claude/agents`, `.claude/skills`, `.claude/commands`, `.claude/rules` (the whole
+folders, the generated path-bound `act-*.md` rule files too; project and `~/.claude`), the Copilot role files
+`.github/agents/**` and instruction files `.github/instructions/**` of the project (only those folders; there is no
+home counterpart), `.vscode/tasks.json`,
 `.devcontainer/**`, `.devcontainer.json`, `.envrc` or `.mcp.json`; nobody adds a `folderOpen` task to
 `.vscode/tasks.json` or a `*.code-workspace` with a file tool, or writes `.vscode/tasks.json` with a shell command; the
 human writes such a file themselves.
@@ -392,7 +394,8 @@ are a guard rail against mistakes, not a wall against intent.
 Because the guard cannot see a script file, `protected-watch` compares the protected files with a snapshot (taken at
 session start, kept under `.act-local/protected-watch/`) after every tool call of the orchestrator and of workers:
 `.git/hooks/**` and `.git/config` (only the keys that start code) of the repository and its linked git directories,
-`.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`, `.claude/commands/**`, `.github/agents/**`, and
+`.claude/settings*.json`, `.claude/agents/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/rules/**`,
+`.github/agents/**`, `.github/instructions/**`, and
 `.mcp.json`, `.envrc`, `.devcontainer.json`, `.devcontainer/**`, `.vscode/tasks.json` at the project root. It never follows a link.
 `.act-lock.json` is watched on two keys only, `packages` and `package_copies` (what the installed packages are and what
 they copied); the rest of the lock is never touched. A worker's change of those keys is put back, the orchestrator's is
