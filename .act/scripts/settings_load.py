@@ -1115,6 +1115,22 @@ def _toggle_group_off(root: Path, project: rules.ProjectFile, gid: str) -> Optio
     return None
 
 
+def sync_coding_copies_after(root: Path) -> list[tuple[str, bool]]:
+    """A set or group switched off (or on) changes what the path-bound copies of the coding sets in copy mode hold:
+    bring the set lines and the copies in line with docs/project/coding_rules.md (rules.sync_coding_copies). A copy
+    changed by hand stays as it is and is named. Returns one (message, applied) pair per change."""
+    if not (root / rules.AREAS["coding"].project_file).is_file():
+        return []
+    try:
+        rules.sync_coding_imports(root)
+        synced = rules.sync_coding_copies(root)
+    except (OSError, UnicodeDecodeError) as exc:
+        return [(f"coding: path-bound copies not brought in line ({exc.__class__.__name__}: {exc})", False)]
+    return ([(f"coding: copy {rel} written", True) for rel in synced.written]
+            + [(f"coding: copy {rel} removed", True) for rel in synced.removed]
+            + [(f"coding: copy {item}", False) for item in synced.kept])
+
+
 def write_resolutions(root: Path, result: Analysis) -> list[tuple[str, bool]]:
     """Writes docs/ai/local/rules.md and docs/project/coding_rules.md for every resolution marked
     "apply". Returns one (message, applied) pair per rule touched — `applied` is False for a
@@ -1928,6 +1944,8 @@ def cmd_apply(args: argparse.Namespace) -> int:
         print(f"[act] {note}")
 
     rule_messages = write_resolutions(root, result)
+    if any(applied for _message, applied in rule_messages):
+        rule_messages += sync_coding_copies_after(root)
     file_messages = write_files(root, result, args.yes)
     bridge_messages = write_unit_bridges(root, result)
     for message, _applied in rule_messages:

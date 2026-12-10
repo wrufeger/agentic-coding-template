@@ -105,5 +105,5 @@ call a check refused (a write, a git command, a delete) is repeated only in the 
 names, never another way: not through a script file, a heredoc, an interpreter or any other detour; without
 such a form the refusal goes into the result. Details: `topics/worker.md`; refused git forms:
 `topics/checks.md` § `R-role-worker`.
-Path-bound rules (`.claude/rules/`, `paths:`) load only when a matching file is read or written, not
+Path-bound rules (`.claude/rules/`, `paths:`; coding sets in copy mode are such rules) load only when a matching file is read or written, not
 for a search or shell command: read the matching rule file before working in such an area.

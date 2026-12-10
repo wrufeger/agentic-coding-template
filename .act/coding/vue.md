@@ -1,6 +1,7 @@
 # Coding rules — Vue
 
 summary: composition API, typed props, SFC order, shared state, tooling
+paths: **/*.vue
 requires: typescript
 
 Rules for Vue 3 components using the Composition API. Group IDs (`CR-vue-<name>`) are stable and

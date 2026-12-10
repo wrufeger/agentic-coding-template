@@ -2178,12 +2178,12 @@ def claude_settings_carry_hooks(root: Path) -> bool:
     return False
 
 
-def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
-    """Where COPILOT_HOOKS_FILE under `root` stands against `reference` (copilot_hooks_text(), or None
-    when it cannot be made): "missing" (no file), "current" (it equals `reference`, line endings aside),
+def generated_file_state(root: Path, rel: str, reference: Optional[str]) -> str:
+    """Where the generated file `rel` under `root` stands against `reference` (the text it should have now, or
+    None when that cannot be made): "missing" (no file), "current" (it equals `reference`, line endings aside),
     "stale" (it differs, but is still what the lock's `generated` map recorded when it was written, so nobody
     edited it: the template moved on) or "changed" (it differs and has no matching record: the owner's)."""
-    path = root / COPILOT_HOOKS_FILE
+    path = root / rel
     if not path.is_file():
         return "missing"
     try:
@@ -2192,9 +2192,15 @@ def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
         return "changed"
     if reference is not None and data == reference.encode("utf-8"):
         return "current"
-    if generated_unchanged(path, read_generated(root).get(COPILOT_HOOKS_FILE, "")):
+    if generated_unchanged(path, read_generated(root).get(rel, "")):
         return "stale"
     return "changed"
+
+
+def copilot_hooks_state(root: Path, reference: Optional[str]) -> str:
+    """Where COPILOT_HOOKS_FILE under `root` stands against `reference` (copilot_hooks_text(), or None
+    when it cannot be made): "missing", "current", "stale" or "changed" (generated_file_state)."""
+    return generated_file_state(root, COPILOT_HOOKS_FILE, reference)
 
 
 # ---------------------------------------------------------------------------

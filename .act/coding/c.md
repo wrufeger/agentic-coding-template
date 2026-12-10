@@ -1,6 +1,7 @@
 # Coding rules — C
 
 summary: language standard, memory ownership and buffers, checked return values, undefined behavior, warnings and sanitizers
+paths: **/*.c, **/*.h
 
 Rules for C only; they do not apply to C++, whose idioms differ (RAII, containers, exceptions) and have
 their own set. Group IDs (`CR-c-<name>`) are stable and never reassigned; a group whose purpose no longer

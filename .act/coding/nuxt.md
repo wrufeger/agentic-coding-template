@@ -1,6 +1,7 @@
 # Coding rules — Nuxt
 
 summary: directory conventions, data fetching, runtime config, SSR mode, tooling
+paths: **/*.vue, **/nuxt.config.*, **/package.json, app/**, server/**, pages/**, components/**, composables/**, layouts/**, middleware/**, plugins/**
 requires: vue, typescript
 
 Rules for Nuxt projects. Group IDs (`CR-nuxt-<name>`) are stable and never reassigned; a group

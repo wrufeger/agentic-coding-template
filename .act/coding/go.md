@@ -1,6 +1,7 @@
 # Coding rules — Go
 
 summary: strict error checking, static analysis tooling, package design
+paths: **/*.go, **/go.mod
 
 Rules for Go projects. Group IDs (`CR-go-<name>`) are stable and never reassigned; a group
 whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

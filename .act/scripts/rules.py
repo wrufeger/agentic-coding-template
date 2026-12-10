@@ -21,6 +21,7 @@
 #   python .act/scripts/rules.py --add-missing           # enter rules/rule files of the template that docs/ai/local/rules.md lacks
 #   python .act/scripts/rules.py --add-new-coding        # enter coding sets/groups of .act/coding/ that coding_rules.md lacks
 #   python .act/scripts/rules.py --sync-methods         # write the `methods` row of config.md into coding_rules.md
+#   python .act/scripts/rules.py --sync-copies          # write/renew/remove the path-bound copies of the coding sets in copy mode
 #   python .act/scripts/rules.py --imports [--from FILE]  # which files Claude Code loads from CLAUDE.md
 #   python .act/scripts/rules.py --worker                 # the parts a worker is handed instead of CLAUDE.md
 #
@@ -38,6 +39,14 @@
 #   Claude Code's own rules files (.claude/rules/**/*.md): --list adds "[c] <path> — ..." per file with its
 #     `paths:` patterns; --validate warns about a pattern that matches no project file and notes a file
 #     without `paths:` (loads at every start). Warnings and notes never change the exit code.
+#   Copy mode of a coding set: a set whose header has `paths:` (globs) and that has 2,000 characters or more
+#     (as loaded, local override included) is not imported whole but written, without the groups switched off, as
+#     .claude/rules/act-<set>.md with `paths:` (and, with `copilot` in `tools`, as
+#     .github/instructions/act-<set>.instructions.md with `applyTo:`), which load when a matching file is read. Its
+#     line in coding_rules.md then has no "@". The checked line can force a mode right after the path:
+#     "- [x] use: .act/coding/bash.md (copy)" or "(import)"; "(copy)" without `paths:` stays an import. The copies are
+#     versioned and recorded in the lock's `generated` map; one changed by hand is never overwritten or removed.
+#     --list names such a set "(copy: ...)", --sync-copies writes them (the session start, init and update do it too).
 #   --imports: "reached <n>:" and one indented root-relative path per file Claude Code loads, in
 #     load order, then "unresolved <n>:" and one "<file>:<line>: @<target> — <reason>" per import
 #     it cannot follow (exit 1 if there is any). Same rule as Claude Code: relative to the
@@ -75,6 +84,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -118,6 +128,7 @@ class ProjectSet:
     enabled: bool
     line: int
     reason: Optional[str] = None  # the optional " — reason" after the path (a set switched off on purpose)
+    mode: Optional[str] = None  # the optional "(import)" / "(copy)" switch right after the path, lower case
     groups: dict[str, ProjectGroup] = field(default_factory=dict)
     # id -> line numbers of every listing, only for an id listed more than once in this block
     duplicates: dict[str, list[int]] = field(default_factory=dict)
@@ -164,6 +175,8 @@ class TemplateSet:
     summary: Optional[str]
     requires: list[str]
     groups: dict[str, TemplateGroup]  # insertion order == order in the file
+    paths: list[str] = field(default_factory=list)  # the `paths:` header field: globs a copy of the set is bound to
+    chars: int = 0  # characters of the file as read (line breaks folded to LF)
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +189,9 @@ RE_CHECKBOX = re.compile(r"^(?P<indent>\s*)-\s*\[(?P<mark>[ xX])\](?![(\[])\s*(?
 RE_CHECKBOX_LOOSE = re.compile(r"^(?P<indent>\s*)-\s*\[(?P<mark>[^\]]{0,2})\](?![(\[])\s*(?P<rest>.*)$")
 # The reason separator is an em dash; an en dash or "--" (what people type instead) counts the same.
 # A set line takes an optional reason after the path, like a group line: "use: <path> — <reason>".
-RE_USE = re.compile(r"^use:\s*(?P<path>\S+)(?:\s+(?:—|–|--)\s*(?P<reason>\S.*?))?\s*$")
+# A checked set can carry a switch right after the path: "(import)" or "(copy)" (see coding_set_mode).
+RE_USE = re.compile(r"^use:\s*(?P<path>\S+)(?:\s+\((?P<mode>(?i:import|copy))\))?"
+                    r"(?:\s+(?:—|–|--)\s*(?P<reason>\S.*?))?\s*$")
 RE_GROUP_ID = re.compile(r"^`(?P<id>[^`]+)`\s*(?:(?:—|–|--)\s*(?P<reason>.+))?$")
 # "- replaces ..." — and, like an own rule, "* replaces ..." / "+ replaces ...".
 RE_REPLACES = re.compile(r"^(?:-\s*|[*+]\s+)replaces\s+`(?P<id>[^`]+)`:\s*(?P<text>.*)$")
@@ -212,7 +227,7 @@ LIST_LINE_WIDTH = 100
 
 
 RE_HEADING = re.compile(r"^##\s+`(?P<id>[^`]+)`\s*(?:—\s*(?P<title>.+))?\s*$")
-RE_HEADER_FIELD = re.compile(r"^(?P<key>summary|requires|retired):\s*(?P<value>.*)$", re.IGNORECASE)
+RE_HEADER_FIELD = re.compile(r"^(?P<key>summary|requires|retired|paths):\s*(?P<value>.*)$", re.IGNORECASE)
 
 # Section tracking inside a project file: "replaces" and bare "- ..." bullets
 # at the top level are only read as overrides/own rules while the surrounding top-level ("## ")
@@ -476,7 +491,8 @@ def parse_project_file(path: Path, area: Area) -> ProjectFile:
                     current_set = None
                     continue
                 current_set = ProjectSet(path=normalize_set_path(use.group("path")), enabled=enabled, line=line_no,
-                                         reason=use.group("reason"))
+                                         reason=use.group("reason"),
+                                         mode=(use.group("mode") or "").lower() or None)
                 sets.append(current_set)
             else:
                 # a rule an active package disables carries its mark after the id (apply_package_marks)
@@ -601,9 +617,11 @@ def parse_project_file(path: Path, area: Area) -> ProjectFile:
 # ---------------------------------------------------------------------------
 
 def parse_template_set(path: Path, origin: str) -> TemplateSet:
-    lines = path.read_text(encoding="utf-8").splitlines()
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
     summary: Optional[str] = None
     requires: list[str] = []
+    paths: list[str] = []
     groups: dict[str, TemplateGroup] = {}
 
     header_done = False
@@ -640,6 +658,8 @@ def parse_template_set(path: Path, origin: str) -> TemplateSet:
                     summary = value
                 elif key == "requires":
                     requires = [part.strip() for part in value.split(",") if part.strip()]
+                elif key == "paths":
+                    paths = [part.strip().strip("`") for part in value.split(",") if part.strip().strip("`")]
             continue
 
         if current_id is not None:
@@ -652,7 +672,8 @@ def parse_template_set(path: Path, origin: str) -> TemplateSet:
             body_lines.append(raw)
 
     flush()
-    return TemplateSet(path=path, origin=origin, summary=summary, requires=requires, groups=groups)
+    return TemplateSet(path=path, origin=origin, summary=summary, requires=requires, groups=groups,
+                       paths=paths, chars=len(text))
 
 
 _PACKAGE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
@@ -815,7 +836,7 @@ def _own_list_line(own: OwnRule) -> str:
     return line if len(line) <= LIST_LINE_WIDTH else line[:LIST_LINE_WIDTH - 1].rstrip() + "…"
 
 
-def cmd_list(project: ProjectFile, area: Area) -> str:
+def cmd_list(project: ProjectFile, area: Area, root: Optional[Path] = None) -> str:
     override_by_id = {o.id: o for o in project.overrides}
     lines: list[str] = []
     for pset in project.sets:
@@ -826,6 +847,9 @@ def cmd_list(project: ProjectFile, area: Area) -> str:
             lines.append(f"[-] {set_label}{summary}")
             continue
         summary = f" — {template.summary}" if template and template.summary else ""
+        if area.name == "coding" and root is not None and template is not None \
+                and coding_set_mode(root, pset.path, pset.mode)[0] == "copy":
+            summary += f" (copy: {CLAUDE_RULES_DIR}/{COPY_PREFIX}{set_label}.md, loads on a matching file)"
         lines.append(f"[=] {set_label}{summary}")
         if template is None:
             lines.append(f"    (use: target not found — {pset.path})")
@@ -950,11 +974,15 @@ def cmd_validate(project: ProjectFile, area: Area, root: Path) -> list[str]:
 # unchecked one stays a bare path, which Claude Code never follows
 # ---------------------------------------------------------------------------
 
-def coding_set_line(line: str, root: Optional[Path] = None) -> str:
+def coding_set_line(line: str, root: Optional[Path] = None, tools: Optional[list[str]] = None,
+                    blocked: frozenset[str] = frozenset()) -> str:
     """One "- [x] use: <path>" line of docs/project/coding_rules.md in its canonical form: the
     path as an import when the box is checked, bare when not. Anything after the path, the
     indentation and the checkbox itself are kept; a line that is no set line comes back as is.
-    With `root`, a checked set is imported from the file that backs it (import_path)."""
+    With `root`, a checked set is imported from the file that backs it (import_path), unless it is
+    in copy mode (coding_set_mode): then its path stays bare, because Claude Code imports whatever
+    follows an "@" whole, and the set is loaded from its path-bound copy instead. `tools` and `blocked` go to
+    coding_set_mode."""
     checkbox = RE_CHECKBOX.match(line)
     if not checkbox or checkbox.group("indent"):
         return line
@@ -962,8 +990,11 @@ def coding_set_line(line: str, root: Optional[Path] = None) -> str:
     if not use:
         return line
     set_path = normalize_set_path(use.group("path"))
-    wanted = import_path(set_path, AREAS["coding"].project_file, root) \
-        if checkbox.group("mark") in ("x", "X") else set_path
+    checked = checkbox.group("mark") in ("x", "X")
+    if checked and root is not None and coding_set_mode(root, set_path, (use.group("mode") or "").lower(),
+                                                        tools=tools, blocked=blocked)[0] == "copy":
+        checked = False
+    wanted = import_path(set_path, AREAS["coding"].project_file, root) if checked else set_path
     start, end = checkbox.start("rest") + use.start("path"), checkbox.start("rest") + use.end("path")
     return line[:start] + wanted + line[end:]
 
@@ -983,20 +1014,369 @@ def _write_text_eol(path: Path, text: str, eol: str) -> None:
         handle.write(text)
 
 
-def sync_coding_imports(root: Path, write: bool = True) -> int:
+def sync_coding_imports(root: Path, write: bool = True, tools: Optional[list[str]] = None,
+                        blocked: frozenset[str] = frozenset()) -> int:
     """Bring every set line of docs/project/coding_rules.md into its canonical form
     (coding_set_line), so the checkboxes decide what Claude Code loads. Returns how many lines
-    differ (and were rewritten, with write=True); 0 if the file is missing."""
+    differ (and were rewritten, with write=True); 0 if the file is missing. `tools` and `blocked` go to
+    coding_set_mode."""
     path = root / AREAS["coding"].project_file
     if not path.is_file():
         return 0
     text, eol = _read_text_eol(path)
     lines = text.splitlines()
-    fixed = [coding_set_line(line, root) for line in lines]
+    fixed = [coding_set_line(line, root, tools, blocked) for line in lines]
     changed = sum(1 for old, new in zip(lines, fixed) if old != new)
     if changed and write:
         _write_text_eol(path, "\n".join(fixed) + ("\n" if text.endswith("\n") else ""), eol)
     return changed
+
+
+# ---------------------------------------------------------------------------
+# Coding sets as path-bound copies. A large set whose header has a `paths:` field is not imported whole at every
+# start: it is written as .claude/rules/act-<set>.md (Claude Code) and, with `copilot` in `tools`,
+# .github/instructions/act-<set>.instructions.md (Copilot), which load only when a file matching the patterns is
+# read. The copy is generated (the set text without the groups the project switched off), recorded in the lock's
+# `generated` map like .github/hooks/act.json, versioned, and never overwritten or removed once changed by hand.
+# ---------------------------------------------------------------------------
+
+COPY_MIN_CHARS = 2000   # a set with `paths:` is a copy by default from this size on (as loaded, characters)
+CLAUDE_RULES_DIR = ".claude/rules"
+COPILOT_INSTRUCTIONS_DIR = ".github/instructions"
+COPY_PREFIX = "act-"
+COPILOT_INSTRUCTIONS_SUFFIX = ".instructions.md"
+SYNC_COPIES_COMMAND = "python .act/scripts/rules.py --sync-copies"
+
+
+def _backing_set(root: Path, set_path: str, act_dir: Optional[Path] = None) -> Optional[TemplateSet]:
+    """The set file a set path stands for, read as it is loaded: the project's own file under docs/ai/local/ wins
+    over the template's (`act_dir`: that fetched .act/ instead of root/.act, to preview an update). None when no
+    file is there or it cannot be read."""
+    rel = strip_template_prefix(normalize_set_path(set_path))
+    for base, origin in ((root / "docs" / "ai" / "local", "local"), (act_dir or root / ".act", "template")):
+        if (base / rel).is_file():
+            try:
+                return parse_template_set(base / rel, origin)
+            except (OSError, UnicodeDecodeError):
+                return None
+    return None
+
+
+COPY_TOOLS = frozenset({"claude-code", "copilot"})   # the tools that load path-bound rules files
+
+
+def copy_tools_note(root: Path, tools: Optional[list[str]] = None) -> str:
+    """"" when every tool in `tools` (default: the `tools` row of docs/ai/config.md) loads path-bound rules files
+    (COPY_TOOLS), so a coding set may be a copy; else why not: another tool only follows an `@` import, and a
+    `tools` row that cannot be read or is empty says nothing about the tools at all."""
+    if tools is None:
+        tools = actlib.read_config(root).get("tools", "").split(",")
+    names = sorted({actlib.normalize_tool(tool) for tool in tools if tool.strip()})
+    if not names:
+        return "`tools` in docs/ai/config.md cannot be read or names no tool"
+    other = [name for name in names if name not in COPY_TOOLS]
+    if other:
+        return f"`tools` in docs/ai/config.md names {', '.join(other)}, which loads only `@` imports"
+    return ""
+
+
+def _is_link(path: Path) -> bool:
+    """Whether `path` is a symbolic link or a Windows junction (itself, not what it points to)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def _copy_target(root: Path, rel: str) -> tuple[Optional[Path], str]:
+    """(path, "") of the copy file `rel` when it is safe to write or remove it: a path this generator writes
+    (is_copy_path), no link or junction in its folders or at the file itself, its resolved parent the copy folder
+    of `root`, and no folder in its place. Else (None, why)."""
+    if not is_copy_path(rel):
+        return None, "not a path the generator writes"
+    folder = rel.rsplit("/", 1)[0]
+    walk = root
+    for part in folder.split("/"):
+        walk = walk / part
+        if _is_link(walk):
+            return None, f"{walk.relative_to(root).as_posix()} is a symbolic link or junction"
+    path = root / rel
+    if _is_link(path):
+        return None, f"{rel} is a symbolic link"
+    if path.resolve().parent != (root / folder).resolve():
+        return None, "it does not resolve into the copy folder"
+    if path.exists() and not path.is_file():
+        return None, f"{rel} is a folder, not a file"
+    return path, ""
+
+
+def claude_copy_rel(set_path: str) -> str:
+    """The root-relative path of the Claude Code copy of a set."""
+    return f"{CLAUDE_RULES_DIR}/{COPY_PREFIX}{Path(strip_template_prefix(normalize_set_path(set_path))).stem}.md"
+
+
+def _copy_obstacle(root: Path, set_path: str, blocked: frozenset[str] = frozenset()) -> str:
+    """Why the Claude Code copy of a set cannot be written ("" when it can): the place is unsafe or a folder, a
+    file of that name has no lock entry (it is the project's own, never a generated copy), or a write of it failed
+    just now (`blocked`)."""
+    rel = claude_copy_rel(set_path)
+    if rel in blocked:
+        return f"writing {rel} failed"
+    path, why = _copy_target(root, rel)
+    if path is None:
+        return f"{rel} is not safe to write: {why}"
+    if path.exists() and not actlib.read_generated(root).get(rel):
+        return f"the name {rel} is taken by a file of the project's own (it has no lock entry)"
+    return ""
+
+
+def coding_set_mode(root: Path, set_path: str, switch: Optional[str] = None,
+                    act_dir: Optional[Path] = None, tools: Optional[list[str]] = None,
+                    blocked: frozenset[str] = frozenset()) -> tuple[str, str]:
+    """("import" | "copy", note) for a checked set. `switch` is the "(import)" / "(copy)" after the path in
+    coding_rules.md. Without one: a copy when the set (as loaded) has a `paths:` header field and
+    COPY_MIN_CHARS characters or more, else an import. "(copy)" on a set without `paths:` stays an import and
+    the note says why; a set whose file is not there stays an import (the missing file is reported elsewhere).
+    A set is a copy only when every tool in `tools` loads path-bound files (copy_tools_note): with any other tool,
+    or `tools` unreadable, it stays an import ("(copy)" gets a note). It also stays an import, with a note, while its
+    Claude Code copy cannot be written (_copy_obstacle): the project's own file of that name, an unsafe place."""
+    template = _backing_set(root, set_path, act_dir)
+    has_paths = template is not None and bool(template.paths)
+    if switch == "import" or template is None:
+        return "import", ""
+    name = normalize_set_path(set_path)
+    if switch == "copy" and not has_paths:
+        return "import", (f"(copy) on {name} is ignored: the set has no `paths:` header "
+                          "field, so it stays an import")
+    if not has_paths or (switch != "copy" and template.chars < COPY_MIN_CHARS):
+        return "import", ""
+    why = copy_tools_note(root, tools)
+    if why:
+        return "import", (f"(copy) on {name} is ignored: {why}, so it stays an import" if switch == "copy" else "")
+    why = _copy_obstacle(root, set_path, blocked)
+    if why:
+        return "import", f"{name} stays an import, no copy is written: {why}"
+    return "copy", ""
+
+
+def coding_mode_notes(root: Path) -> list[str]:
+    """One "<file>:<line>: <why>" per checked set that stays an import although it would be a copy, or whose
+    "(copy)" switch is ignored (coding_set_mode)."""
+    path = root / AREAS["coding"].project_file
+    if not path.is_file():
+        return []
+    try:
+        project = parse_project_file(path, AREAS["coding"])
+    except (OSError, UnicodeDecodeError):
+        return []
+    notes = []
+    for pset in project.sets:
+        if pset.enabled:
+            note = coding_set_mode(root, pset.path, pset.mode)[1]
+            if note:
+                notes.append(f"{AREAS['coding'].project_file}:{pset.line}: {note}")
+    return notes
+
+
+@dataclass
+class CopyFile:
+    rel: str          # root-relative path of the generated file
+    text: str         # its text (LF line ends)
+    set_name: str     # "python" for .act/coding/python.md
+    tool: str         # "claude-code" or "copilot"
+
+
+@dataclass
+class CopySync:
+    written: list[str] = field(default_factory=list)   # created or renewed (with write=False: would be)
+    removed: list[str] = field(default_factory=list)   # taken away: no longer wanted and still as generated
+    kept: list[str] = field(default_factory=list)      # "<path>: <why>" a file left as it is (kept_kinds: why)
+    kept_kinds: dict[str, str] = field(default_factory=dict)
+    # path -> "changed" (a wanted copy edited by hand), "obsolete" (edited by hand, no longer called for), "taken"
+    # (the project's own file, no lock entry) or "unsafe" (link, junction, folder or a path that leaves the folder)
+    failed: list[str] = field(default_factory=list)    # copies whose write failed
+    hashes: dict[str, str] = field(default_factory=dict)  # recorded hash of every copy file there is after the sync
+    problem: str = ""
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.written or self.removed)
+
+
+def is_copy_path(rel: str) -> bool:
+    """Whether a root-relative path is one this generator writes (the `act-` prefix keeps the project's own
+    rule files in the same folders apart). A backslash, a colon, `..` or an absolute form is never one: a lock
+    entry written like that must not lead out of the copy folders."""
+    if "\\" in rel or ":" in rel or ".." in rel or rel.startswith("/"):
+        return False
+    return (rel.startswith(f"{CLAUDE_RULES_DIR}/{COPY_PREFIX}") and rel.endswith(".md")
+            and "/" not in rel[len(CLAUDE_RULES_DIR) + 1:]) or \
+           (rel.startswith(f"{COPILOT_INSTRUCTIONS_DIR}/{COPY_PREFIX}") and rel.endswith(COPILOT_INSTRUCTIONS_SUFFIX)
+            and "/" not in rel[len(COPILOT_INSTRUCTIONS_DIR) + 1:])
+
+
+def is_generated_copy(rel: str, text: str) -> bool:
+    """Whether a rules file is one of the copies this generator wrote: its path is one it writes (is_copy_path) and
+    it carries the "generated from" line after the front matter (a file of the project's own that happens to start
+    with `act-` has none)."""
+    return is_copy_path(rel) and "<!-- generated from " in text[:2000]
+
+
+def _copy_body(template: TemplateSet, project_set: ProjectSet, override_by_id: dict[str, Override]) -> str:
+    """The set file's text without the section of every group the project switched off; LF line ends, one
+    final line break."""
+    dropped = {gid for gid in template.groups
+               if classify(gid, project_set.groups.get(gid), override_by_id) == "-"}
+    kept: list[str] = []
+    skipping = False
+    for line in template.path.read_text(encoding="utf-8").split("\n"):
+        heading = RE_HEADING.match(line)
+        if heading:
+            skipping = heading.group("id") in dropped
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept).strip("\n") + "\n"
+
+
+def _copy_text(tool: str, project_set: ProjectSet, name: str, patterns: list[str], body: str) -> str:
+    set_path = normalize_set_path(project_set.path)
+    rel = strip_template_prefix(set_path)
+    own_file = f"{LOCAL_PREFIX}{rel}"
+    own = "that file" if set_path.startswith(LOCAL_PREFIX) else own_file
+    comment = (f"<!-- generated from {set_path} by .act/scripts/rules.py; changes go into "
+               f"{AREAS['coding'].project_file} (switch groups) or {own} (own text); a copy edited by hand is "
+               "kept as it is and act-doctor reports it -->")
+    if tool == "copilot":
+        head = '---\napplyTo: "' + ",".join(patterns) + '"\n---\n'
+    else:
+        head = "---\npaths:\n" + "".join(f'  - "{pattern}"\n' for pattern in patterns) + "---\n"
+    return head + comment + "\n" + body
+
+
+def coding_copy_files(root: Path, act_dir: Optional[Path] = None,
+                      tools: Optional[list[str]] = None) -> Optional[list[CopyFile]]:
+    """Every copy file the project's coding rules call for: per checked set in copy mode its Claude Code file, and
+    with `copilot` in `tools` (default: the `tools` row of docs/ai/config.md) its Copilot file. No set is a copy
+    unless every tool in `tools` loads path-bound files (copy_tools_note). None when
+    coding_rules.md is missing or cannot be read (nothing is then known, so nothing may be removed)."""
+    path = root / AREAS["coding"].project_file
+    if not path.is_file():
+        return None
+    try:
+        project = parse_project_file(path, AREAS["coding"])
+    except (OSError, UnicodeDecodeError):
+        return None
+    if tools is None:
+        tools = [t for t in actlib.read_config(root).get("tools", "").split(",") if t.strip()]
+    copilot = "copilot" in {actlib.normalize_tool(tool) for tool in tools}
+    override_by_id = {o.id: o for o in project.overrides}
+    files: list[CopyFile] = []
+    for pset in project.sets:
+        if not pset.enabled:
+            continue
+        template = _backing_set(root, pset.path, act_dir)
+        if template is None or coding_set_mode(root, pset.path, pset.mode, act_dir, tools)[0] != "copy":
+            continue
+        name = Path(strip_template_prefix(pset.path)).stem
+        body = _copy_body(template, pset, override_by_id)
+        files.append(CopyFile(f"{CLAUDE_RULES_DIR}/{COPY_PREFIX}{name}.md",
+                              _copy_text("claude-code", pset, name, template.paths, body), name, "claude-code"))
+        if copilot:
+            files.append(CopyFile(f"{COPILOT_INSTRUCTIONS_DIR}/{COPY_PREFIX}{name}{COPILOT_INSTRUCTIONS_SUFFIX}",
+                                  _copy_text("copilot", pset, name, template.paths, body), name, "copilot"))
+    return files
+
+
+def coding_copy_state(root: Path, copy: CopyFile) -> str:
+    """"missing", "current", "stale" or "changed" (actlib.generated_file_state) for one wanted copy; "foreign" when
+    a file of that name is there but the lock has no entry for it (the project's own, never a generated copy), and
+    "unsafe" when the place is a link, junction or folder (_copy_target)."""
+    if _copy_target(root, copy.rel)[0] is None:
+        return "unsafe"
+    state = actlib.generated_file_state(root, copy.rel, copy.text)
+    if state == "changed" and not actlib.read_generated(root).get(copy.rel):
+        return "foreign"
+    return state
+
+
+def sync_coding_copies(root: Path, write: bool = True, act_dir: Optional[Path] = None, record: bool = True,
+                       tools: Optional[list[str]] = None) -> CopySync:
+    """Bring the copy files in line with coding_rules.md (coding_copy_files): a missing one is written, an
+    untouched earlier generation (it equals what the lock recorded) is renewed, a current one is left alone (so a
+    second run changes nothing), one changed by hand is never overwritten or removed (named in `kept`), and neither
+    is a file of that name the lock has no entry for (the project's own). A copy the project no longer calls for
+    (set off, switched to import, group lines changed the other way, copilot left `tools`, a tool that loads no
+    path-bound files came into `tools`) is removed when it is still as generated, with its record. Nothing is
+    written or removed where the place is a link, junction or folder, or the path leaves the copy folder. A Claude
+    Code copy that cannot be written puts its set line back to an import. With record=False the lock is not written
+    (init writes the map itself later; `hashes` has what to record); with write=False nothing is written and the
+    result says what would change. Nothing is touched when coding_rules.md cannot be read."""
+    result = CopySync()
+    wanted = coding_copy_files(root, act_dir, tools)
+    if wanted is None:
+        result.problem = f"{AREAS['coding'].project_file} cannot be read, so no coding-set copy was touched"
+        return result
+    recorded = actlib.read_generated(root)
+    new_map = dict(recorded)
+    by_rel = {copy.rel: copy for copy in wanted}
+    for rel in sorted(set(by_rel) | {r for r in recorded if is_copy_path(r)}):
+        path, why = _copy_target(root, rel)
+        copy = by_rel.get(rel)
+        if path is None:
+            result.kept.append(f"{rel}: not written or removed ({why})")
+            result.kept_kinds[rel] = "unsafe"
+            continue
+        if copy is not None:
+            state = coding_copy_state(root, copy)
+            if state == "foreign":
+                result.kept.append(f"{rel}: the name is taken by a file of the project's own (no lock entry), "
+                                   "no copy written there")
+                result.kept_kinds[rel] = "taken"
+            elif state == "changed":
+                result.kept.append(f"{rel}: changed by hand, left as it is")
+                result.kept_kinds[rel] = "changed"
+            elif state == "current":
+                new_map[rel] = actlib.generated_hash(path)
+            else:
+                if write:
+                    try:
+                        actlib.write_text_lf(path, copy.text)
+                    except OSError as exc:
+                        result.failed.append(rel)
+                        result.kept.append(f"{rel}: not written ({exc.__class__.__name__})")
+                        result.kept_kinds[rel] = "unsafe"
+                        continue
+                    new_map[rel] = actlib.generated_hash(path)
+                else:
+                    new_map[rel] = actlib.generated_hash_of(copy.text.encode("utf-8"))
+                result.written.append(rel)
+            continue
+        if not path.is_file():
+            new_map.pop(rel, None)
+        elif actlib.generated_unchanged(path, recorded.get(rel, "")):
+            result.removed.append(rel)
+            if write:
+                path.unlink()
+            new_map.pop(rel, None)
+        else:
+            result.kept.append(f"{rel}: not called for any more, but changed by hand, left as it is")
+            result.kept_kinds[rel] = "obsolete"
+    result.hashes = {rel: value for rel, value in new_map.items() if is_copy_path(rel)}
+    if write:
+        for folder in ((CLAUDE_RULES_DIR, COPILOT_INSTRUCTIONS_DIR) if result.removed else ()):
+            if _is_link(root / folder):
+                continue
+            try:
+                (root / folder).rmdir()   # only an empty folder: ours once the last copy went
+            except OSError:
+                pass
+        if record and new_map != recorded:
+            actlib.write_generated(new_map, root)
+        failed_claude = frozenset(rel for rel in result.failed if rel.startswith(f"{CLAUDE_RULES_DIR}/"))
+        if failed_claude:   # the set line must not stay bare while its copy is not there
+            sync_coding_imports(root, True, tools, failed_claude)
+    return result
 
 
 def _set_in(root: Path, act_dir: Path, project_set: ProjectSet) -> Optional[TemplateSet]:
@@ -2355,7 +2735,9 @@ def _project_files(root: Path) -> list[str]:
 
 def path_rule_report(root: Path) -> list[tuple[str, str, Optional[list[str]], list[str]]]:
     """One tuple per `.claude/rules/**/*.md`: (path, state, patterns, patterns without a match).
-    State is `always` (no `paths:`) or `bound`."""
+    State is `always` (no `paths:`) or `bound`; a bound file this script generated (a copy of a coding set, see
+    sync_coding_copies) is `copy`, and a pattern of it without a match is not reported: the set is switched on for
+    the stack, not for the files there are right now."""
     rules_dir = root / ".claude" / "rules"
     if not rules_dir.is_dir():
         return []
@@ -2379,7 +2761,8 @@ def path_rule_report(root: Path) -> list[tuple[str, str, Optional[list[str]], li
             regexes = [_glob_regex(alt) for alt in _expand_braces(pat)]
             if not any(rx.match(name) for rx in regexes for name in files):
                 unmatched.append(pat)
-        report.append((rel, "bound", patterns, unmatched))
+        copy = is_generated_copy(rel, path.read_text(encoding="utf-8", errors="replace"))
+        report.append((rel, "copy" if copy else "bound", patterns, [] if copy else unmatched))
     return report
 
 
@@ -2388,7 +2771,8 @@ def cmd_path_rules(root: Path) -> str:
     lines = []
     for rel, state, patterns, _ in path_rule_report(root):
         lines.append(f"[c] {rel} — " + ("loads at every start (no paths:)" if state == "always"
-                                         else "loads on a matching file: " + ", ".join(patterns or ["(empty paths:)"])))
+                                         else ("generated copy of a coding set, " if state == "copy" else "")
+                                         + "loads on a matching file: " + ", ".join(patterns or ["(empty paths:)"])))
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -2429,6 +2813,7 @@ def _char_count(root: Path, shown: str) -> Optional[int]:
 def cmd_imports(root: Path, start: str) -> tuple[str, bool]:
     reached, unresolved = resolve_imports(root, start)
     others = other_instruction_files(root)
+    bound = {rel for rel, state, _patterns, _unmatched in path_rule_report(root) if state in ("bound", "copy")}
     sizes: dict[str, Optional[int]] = {path: _char_count(root, path) for path in reached + others}
 
     def entry(path: str) -> str:
@@ -2438,10 +2823,16 @@ def cmd_imports(root: Path, start: str) -> tuple[str, bool]:
     lines = [f"reached {len(reached)}:"] + [entry(path) for path in reached]
     lines.append(f"unresolved {len(unresolved)}:")
     lines += [f"  {item}" for item in unresolved]
-    if others:
-        lines.append(f"also loaded by Claude Code, not followed here ({len(others)}):")
-        lines += [entry(path) for path in others]
-    counted = {path: size for path, size in sizes.items() if size is not None}
+    at_start = [path for path in others if path not in bound]
+    if at_start:
+        lines.append(f"also loaded by Claude Code, not followed here ({len(at_start)}):")
+        lines += [entry(path) for path in at_start]
+    if bound:
+        lines.append(f"path-bound, loaded only when a matching file is read, not at the start ({len(bound)}):")
+        copies = {rel for rel, state, _patterns, _unmatched in path_rule_report(root) if state == "copy"}
+        lines += [entry(path) + (" — generated copy of a coding set" if path in copies else "")
+                  for path in others if path in bound]
+    counted = {path: size for path, size in sizes.items() if size is not None and path not in bound}
     template = sum(size for path, size in counted.items() if path.startswith(".act/"))
     total = sum(counted.values())
     lines.append(f"total {total} chars in {len(counted)} files: "
@@ -2752,6 +3143,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="bring the methods section of docs/project/coding_rules.md in line with the `methods` "
                            "row of docs/ai/config.md (--area coding is implied); exit 1 if something could not "
                            "be entered")
+    mode.add_argument("--sync-copies", action="store_true",
+                      help="write, renew or remove the path-bound copies of the coding sets in copy mode "
+                           "(.claude/rules/act-<set>.md, with Copilot .github/instructions/act-<set>.instructions.md) "
+                           "from docs/project/coding_rules.md (--area coding is implied); exit 1 if one was left "
+                           "because it was changed by hand")
     mode.add_argument("--imports", action="store_true",
                       help="files Claude Code loads through @-imports with their size in characters and totals, "
                            "exit 1 on any it cannot follow")
@@ -2780,9 +3176,9 @@ def main(argv: list[str]) -> int:
         return exc.code if isinstance(exc.code, int) else 2
 
     if args.id is not None and (args.list or args.validate or args.imports or args.worker or args.add_missing
-                                or args.add_new_coding or args.sync_methods):
+                                or args.add_new_coding or args.sync_methods or args.sync_copies):
         print("rules.py: an id argument cannot be combined with --list, --validate, --imports, --worker, "
-              "--add-missing, --add-new-coding or --sync-methods", file=sys.stderr)
+              "--add-missing, --add-new-coding, --sync-methods or --sync-copies", file=sys.stderr)
         return 2
 
     area = AREAS["core"] if args.add_missing else AREAS[args.area]
@@ -2827,6 +3223,29 @@ def main(argv: list[str]) -> int:
         if not (synced.changed or synced.unknown or synced.unreadable or synced.invalid or synced.problem):
             print(f"{coding_file} matches the `methods` row of docs/ai/config.md")
         return 1 if (synced.problem or synced.unknown or synced.unreadable or synced.invalid) else 0
+
+    if args.sync_copies:
+        coding_file = AREAS["coding"].project_file
+        try:
+            line_fixes = sync_coding_imports(root)
+            synced = sync_coding_copies(root)
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"rules.py: could not sync the coding-set copies: {exc}", file=sys.stderr)
+            return 1
+        if line_fixes:
+            print(f"{coding_file}: {line_fixes} set line(s) set to their mode (copy: bare path, import: @-import)")
+        for label, names in (("written", synced.written), ("removed", synced.removed)):
+            for name in names:
+                print(f"{name}: {label}")
+        for message in synced.kept:
+            print(message)
+        for note in coding_mode_notes(root):
+            print(note)
+        if synced.problem:
+            print(f"rules.py: {synced.problem}", file=sys.stderr)
+        if not (synced.changed or synced.kept or synced.problem or line_fixes):
+            print("the coding-set copies match docs/project/coding_rules.md")
+        return 1 if (synced.kept or synced.problem) else 0
 
     if args.add_missing:
         if not (root / area.project_file).is_file():
@@ -2873,13 +3292,14 @@ def main(argv: list[str]) -> int:
         notes = [f"{rel}:{line}: note: {message}" for line, message in project.hints]
         if area.name == "coding":  # the block is not specific to an area; print it once
             notes += validate_path_rules(root)
+            notes += [f"{item.split(': ', 1)[0]}: note: {item.split(': ', 1)[1]}" for item in coding_mode_notes(root)]
             findings += [f"{path_rel}: {message}" for path_rel, message in method_findings(root)]
         if findings or notes:
             print("\n".join(findings + notes))
         return 1 if findings else 0
 
     if args.list:
-        sys.stdout.write(cmd_list(project, area) + (cmd_path_rules(root) if area.name == "coding" else ""))
+        sys.stdout.write(cmd_list(project, area, root) + (cmd_path_rules(root) if area.name == "coding" else ""))
         return 0
 
     if args.id is not None:

@@ -1,6 +1,7 @@
 # Coding rules — PowerShell
 
 summary: pinned PowerShell edition, encoding, strict mode and errors, native exit codes, script style, PSScriptAnalyzer and Pester
+paths: **/*.ps1, **/*.psm1, **/*.psd1
 
 Rules for PowerShell scripts and modules. Group IDs (`CR-powershell-<name>`) are stable and never
 reassigned; a group whose purpose no longer holds gets a new ID and is listed as `retired:` in this

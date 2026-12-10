@@ -1,6 +1,7 @@
 # Coding rules — Bash
 
 summary: strict mode, quoting, exit codes, error messages, shellcheck, pitfalls
+paths: **/*.sh, **/*.bash
 
 Rules for Bash scripts. Group IDs (`CR-bash-<name>`) are stable and never reassigned; a group
 whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

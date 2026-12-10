@@ -6,7 +6,11 @@ Rule sets for whoever writes or reviews code in this project — read with
 and groups are in use, the rule text itself lives under `.act/coding/<set>.md`.
 
 A checked set is imported (`@` before its path, set at session start), so its whole file loads: an
-unchecked group in it is **off** — ignore its text. An unchecked set stays a bare path and is not
+unchecked group in it is **off** — ignore its text. A large set with a `paths:` header is a copy
+instead (no `@`): `.claude/rules/act-<set>.md` without its unchecked groups, loaded only when a file
+matching those patterns is read; force a mode with `(copy)` or `(import)` after the path, e.g.
+`- [x] use: .act/coding/bash.md (copy)`, and change a copy here or in `docs/ai/local/coding/<set>.md`,
+never in the copy. An unchecked set stays a bare path and is not
 loaded; `act-update` lists a rule set or group the template adds later here (a set unchecked, a group
 of a checked set checked).
 

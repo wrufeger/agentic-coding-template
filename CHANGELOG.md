@@ -11,6 +11,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- Large coding sets with a `paths:` header (2,000+ characters) load path-bound: `.claude/rules/act-<set>.md` (Copilot: `.github/instructions/`) instead of an `@` import, versioned with a lock hash; only when `tools` is Claude Code and Copilot alone.
+- `(import)`/`(copy)` after a `use:` path forces a set's mode; `rules.py --sync-copies` writes the copies (also session start, init, update); doctor check `coding-copies` reports changed, outdated or foreign copies.
 - `worker-write-scope`: a `Write scope:` or `Tests:` entry with glob escapes for square brackets that matches no path, while its literal form does, gets one hint naming the literal form; no verdict changes.
 - `update.py` ends with a `reload:` line: after changed rules the session reads them only after `/clear` or a new session; otherwise no restart is needed (hooks, roles and skills reload live).
 - `exclude` also takes a role a package brings and a role's `-high` variant (also of a template role alone): the copy is removed and not made again; an edited copy is kept and named.

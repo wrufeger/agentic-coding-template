@@ -1,6 +1,7 @@
 # Coding rules — Nuxt 5
 
 summary: nightly channel, modules, Nitro 3/h3 v2, typed routing and `$fetch`, Unhead 3, checks after every update
+paths: **/*.vue, **/nuxt.config.*, **/package.json, app/**, server/**, pages/**, components/**, composables/**, layouts/**, middleware/**, plugins/**
 requires: nuxt
 
 Rules for projects on Nuxt 5, written against its nightly channel before the stable release. They add to

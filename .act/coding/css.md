@@ -1,6 +1,7 @@
 # Coding rules — CSS
 
 summary: custom-property tokens, low specificity, no !important, mobile-first, stylelint
+paths: **/*.css, **/*.scss, **/*.sass, **/*.less
 
 Rules for hand-written CSS (and SCSS) in projects that do not use Tailwind. Do not tick this set in a
 project that ticks `tailwind`: utility classes and a hand-written cascade pull in opposite directions, and

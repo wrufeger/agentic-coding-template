@@ -1,6 +1,7 @@
 # Coding rules — JavaScript
 
 summary: ESM, modern syntax, pinned Node version, ESLint flat config, Prettier, built-in or Vitest tests, handled promises
+paths: **/*.js, **/*.jsx, **/*.mjs, **/*.cjs
 
 Rules for JavaScript on Node.js in projects without TypeScript; with TypeScript the `typescript` set
 applies. Group IDs (`CR-javascript-<name>`) are stable and never reassigned; a group whose purpose no

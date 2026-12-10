@@ -1,6 +1,7 @@
 # Coding rules — Rust
 
 summary: error handling, numbers, ownership and unsafe, async, edition and toolchain, tests
+paths: **/*.rs, **/Cargo.toml
 
 Rules for Rust projects built with Cargo. Group IDs (`CR-rust-<name>`) are stable and never reassigned; a
 group whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

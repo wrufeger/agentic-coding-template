@@ -1,6 +1,7 @@
 # Coding rules — Java
 
 summary: nullability, error handling, structure, toolchain, tests
+paths: **/*.java, **/pom.xml, **/build.gradle*
 
 Rules for Java projects. Group IDs (`CR-java-<name>`) are stable and never reassigned; a group
 whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

@@ -1,6 +1,7 @@
 # Coding rules — Python
 
 summary: strict annotations, stdlib-first, data models, module layout, toolchain, tests
+paths: **/*.py, **/pyproject.toml, **/requirements*.txt
 
 Rules for Python 3 with type annotations, a stdlib-first preference and automated linting. Group IDs
 (`CR-python-<name>`) are stable and never reassigned; a group whose purpose no longer holds gets a new ID

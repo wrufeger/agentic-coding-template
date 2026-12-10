@@ -1321,6 +1321,62 @@ def step_sync_methods(root: Path, plan: bool, unsaved: Optional[bool] = None,
     return f"{'would enter' if plan else 'entered'} in {rel}: {'; '.join(parts)}", ([] if plan else [root / rel])
 
 
+def step_sync_coding_copies(root: Path, plan: bool, unsaved: Optional[bool] = None,
+                            notes: Optional[list[str]] = None, act_dir: Optional[Path] = None) -> tuple[str, list[Path]]:
+    """Bring the path-bound copies of the coding sets in copy mode (`.claude/rules/act-<set>.md`, with Copilot
+    `.github/instructions/act-<set>.instructions.md`) in line with docs/project/coding_rules.md and the sets of the
+    replaced .act/coding/ (rules.sync_coding_copies): a missing or untouched outdated copy is written, one the
+    project no longer calls for is removed when still as generated, one changed by hand is kept and named in
+    `notes`. A set line that still imports a set which is a copy now is set to its mode first (rules.sync_coding_imports);
+    with unsaved changes in coding_rules.md that is left to the owner, so no copy is written either (the set
+    would load twice), and the step says so with the command. Returns (summary, touched), "" when there is nothing to
+    say; nothing is written under plan, where `act_dir` is the fetched .act/ whose sets are previewed."""
+    rel = rules.AREAS["coding"].project_file
+    if not (root / rel).is_file():
+        return "", []
+    try:
+        line_fixes = rules.sync_coding_imports(root, write=False)
+        preview = rules.sync_coding_copies(root, write=False, act_dir=act_dir)
+        if notes is not None and not plan:
+            for item in preview.kept:
+                kind = preview.kept_kinds.get(item.split(": ", 1)[0], "changed")
+                if kind == "changed":
+                    notes.append(f"{item} — move the change into docs/ai/local/coding/<set>.md and delete the copy, "
+                                 f"{rules.SYNC_COPIES_COMMAND} writes it again")
+                elif kind == "obsolete":
+                    notes.append(f"{item} — delete it yourself if you do not need it")
+                else:
+                    notes.append(item)
+            notes.extend(rules.coding_mode_notes(root))
+        names = [*(f"{item} written" for item in preview.written), *(f"{item} removed" for item in preview.removed)]
+        if not (line_fixes or names):
+            return "", []
+        if unsaved is None:
+            unsaved = _has_unsaved_changes(root, rel)
+        if unsaved and line_fixes:
+            held = (f"{rel} has changes that are not committed, so its set lines and the coding-set copies were "
+                    f"left as they are; commit them, then run {rules.SYNC_COPIES_COMMAND}")
+            if notes is not None and not plan:
+                notes.append(held)
+            return ("would hold back: " if plan else "held back: ") + held, []
+        if plan:
+            return "would " + "; ".join([*([f"set {line_fixes} line(s) of {rel} to their mode"] if line_fixes else []),
+                                          *names]), []
+        fixed = rules.sync_coding_imports(root)
+        synced = rules.sync_coding_copies(root)
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"not checked ({exc.__class__.__name__}: {exc})", []
+    done = [*(f"{item} written" for item in synced.written), *(f"{item} removed" for item in synced.removed)]
+    touched = [root / item for item in [*synced.written, *synced.removed]] + ([root / rel] if fixed else [])
+    return "; ".join([*([f"{fixed} set line(s) of {rel} set to their mode"] if fixed else []), *done]), touched
+
+
+def _plan_coding_copies_part(root: Path, act_dir: Optional[Path] = None) -> str:
+    """The "; coding copies: ..." part of a plan line for step 6, "" when nothing changes."""
+    summary = step_sync_coding_copies(root, True, act_dir=act_dir)[0]
+    return f"; coding copies: {summary}" if summary else ""
+
+
 def _plan_methods_part(root: Path, act_dir: Optional[Path] = None) -> str:
     """The "; methods: ..." part of a plan line for step 6, "" when the working methods change nothing."""
     summary = step_sync_methods(root, True, act_dir=act_dir)[0]
@@ -4600,6 +4656,7 @@ def _rules_fingerprint(root: Path) -> str:
     except Exception:  # noqa: BLE001 -- any failure here only widens the set
         for pattern in _RULE_FILE_PATTERNS:
             found.update(path.relative_to(root).as_posix() for path in root.glob(pattern) if path.is_file())
+    found.update(path.relative_to(root).as_posix() for path in root.glob(".claude/rules/act-*.md") if path.is_file())
     record: dict[str, str] = {}
     for rel in sorted(found):
         path = Path(rel) if Path(rel).is_absolute() else root / rel
@@ -4674,12 +4731,14 @@ def _finish_update(
     frontmatter_summary, frontmatter_touched = step_refresh_role_frontmatter(root, False, notes)
     coding_summary, coding_touched = step_list_new_coding_entries(root, False, unsaved=coding_unsaved, notes=notes)
     methods_summary, methods_touched = step_sync_methods(root, False, unsaved=coding_unsaved, notes=notes)
+    copies_summary, copies_touched = step_sync_coding_copies(root, False, unsaved=coding_unsaved, notes=notes)
     moved_summary, moved_touched = step_move_core_entries(root, False)
     entered_summary, entered_touched, entered_notes = step_add_missing_core_entries(root, False)
     notes.extend(entered_notes)
-    sync_touched = [*sync_touched, *coding_touched, *methods_touched, *moved_touched, *entered_touched]
+    sync_touched = [*sync_touched, *coding_touched, *methods_touched, *copies_touched, *moved_touched, *entered_touched]
     _print_step(6, f"{sync_summary}; role frontmatter: {frontmatter_summary}; coding rules: {coding_summary}"
                    + (f"; methods: {methods_summary}" if methods_summary else "")
+                   + (f"; coding copies: {copies_summary}" if copies_summary else "")
                    + (f"; rule moves: {moved_summary}" if moved_summary else "")
                    + (f"; rules entered: {entered_summary}" if entered_summary else ""))
 
@@ -4828,6 +4887,7 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
             + "; role frontmatter: " + step_refresh_role_frontmatter(root, True)[0]
             + "; coding rules: " + step_list_new_coding_entries(root, True)[0]
             + _plan_methods_part(root)
+            + _plan_coding_copies_part(root)
         )
         print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True)[0])
         _print_plan_held_notes(root, act_dir)
@@ -5113,6 +5173,7 @@ def main(argv: list[str]) -> int:
                 + "; role frontmatter: " + step_refresh_role_frontmatter(root, True)[0]
                 + "; coding rules: " + step_list_new_coding_entries(root, True, new_act_dir)[0]
                 + _plan_methods_part(root, new_act_dir)
+                + _plan_coding_copies_part(root, new_act_dir)
             )
             print("[act]   [7/10] " + step_hooks_and_gitfiles(root, True, new_act_dir)[0])
             _print_plan_held_notes(root, new_act_dir)

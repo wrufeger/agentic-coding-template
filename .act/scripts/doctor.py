@@ -300,6 +300,7 @@ KIND_LABELS: dict[str, str] = {
     "config-key": "Outdated keys in docs/ai/config.md",
     "config-value": "Invalid values in docs/ai/config.md",
     "methods": "Working methods (`methods` in docs/ai/config.md) that are unknown or not entered in the coding rules",
+    "coding-copies": "Path-bound copies of coding sets (.claude/rules/act-*.md, .github/instructions/act-*) that are missing, outdated, changed by hand or no longer called for",
     "status-value": "Unknown `status:` values in entry headers",
     "legacy-questions-dir": "docs/ai/questions/ still in use (obsolete since the one-inbox format)",
     "local-risky-frontmatter": "Hand-written own role/skill with elevated-permission frontmatter keys",
@@ -365,6 +366,7 @@ KIND_LABELS_DE: dict[str, str] = {
     "config-key": "Veraltete Schlüssel in docs/ai/config.md",
     "config-value": "Ungültige Werte in docs/ai/config.md",
     "methods": "Arbeitsmuster (`methods` in docs/ai/config.md), die unbekannt oder nicht in den Coding-Regeln eingetragen sind",
+    "coding-copies": "Pfadgebundene Kopien von Coding-Sätzen (.claude/rules/act-*.md, .github/instructions/act-*), die fehlen, veraltet, von Hand geändert oder nicht mehr gewollt sind",
     "status-value": "Unbekannte `status:`-Werte in Eintragsköpfen",
     "legacy-questions-dir": "docs/ai/questions/ noch in Gebrauch (überholt seit dem Ein-Postfach-Format)",
     "local-risky-frontmatter": "Handgeschriebene eigene Rolle/Skill mit Frontmatter-Schlüsseln erhöhter Berechtigung",
@@ -1679,11 +1681,96 @@ def check_imports(root: Path) -> list[Finding]:
     for pset in (coding.sets if coding is not None else []):
         wanted_path = rules.loaded_set_path(pset.path, root)
         if pset.enabled and wanted_path not in loaded:
+            if rules.coding_set_mode(root, pset.path, pset.mode)[0] == "copy":
+                # a set in copy mode is not imported: it loads from its path-bound copy, which must be there
+                copy_rel = f"{rules.CLAUDE_RULES_DIR}/{rules.COPY_PREFIX}{Path(rules.strip_template_prefix(pset.path)).stem}.md"
+                if not (root / copy_rel).is_file():
+                    findings.append(Finding(
+                        path=coding_rel, line=pset.line, kind="import",
+                        message=(f"checked set {pset.path} is in copy mode but its copy {copy_rel} is missing, so "
+                                 f"none of its rules load — run {rules.SYNC_COPIES_COMMAND} (the session start does this)"),
+                    ))
+                continue
             findings.append(Finding(
                 path=rules.AREAS["coding"].project_file, line=pset.line, kind="import",
                 message=(f"checked set {pset.path} is not loaded by Claude Code — write it as "
                          f"{rules.import_path(pset.path, coding_rel, root)} (the session start does this)"),
             ))
+    return findings
+
+
+def check_coding_copies(root: Path) -> list[Finding]:
+    """The path-bound copies of the coding sets in copy mode (rules.coding_copy_files): a copy changed by hand
+    (kept as it is: move the change into docs/ai/local/coding/<set>.md, delete the copy), one that is outdated or,
+    for Copilot, missing, one the project no longer calls for, a set in copy mode whose line still imports it
+    whole (it would load twice), and a "(copy)" switch on a set without `paths:`. Reports only; the session
+    start, init and update write, renew and remove the copies (`rules.py --sync-copies` by hand)."""
+    coding_rel = rules.AREAS["coding"].project_file
+    try:
+        wanted = rules.coding_copy_files(root)
+    except (OSError, UnicodeDecodeError):
+        return []
+    if wanted is None:
+        return []
+    findings: list[Finding] = []
+    fix = f"run {rules.SYNC_COPIES_COMMAND} (the session start does this)"
+    by_rel = {copy.rel: copy for copy in wanted}
+    for copy in wanted:
+        state = rules.coding_copy_state(root, copy)
+        if state == "changed":
+            findings.append(Finding(
+                path=copy.rel, line=None, kind="coding-copies",
+                message=("this generated copy of the coding set `" + copy.set_name + "` was changed by hand, so it is "
+                         "kept as it is and never renewed: move the change into docs/ai/local/coding/"
+                         f"{copy.set_name}.md (own text) or the group switches of {coding_rel}, then delete this "
+                         "file; the next session start writes it again"),
+            ))
+        elif state == "foreign":
+            findings.append(Finding(
+                path=copy.rel, line=None, kind="coding-copies",
+                message=(f"this file is the project's own (the lock has no entry for it), so no copy of the coding "
+                         f"set `{copy.set_name}` is written under that name and the file is never touched: rename it "
+                         "if the copy should be generated there"),
+            ))
+        elif state == "unsafe":
+            findings.append(Finding(
+                path=copy.rel, line=None, kind="coding-copies",
+                message=(f"the copy of the coding set `{copy.set_name}` cannot be written here: the place is a "
+                         "symbolic link, a junction or a folder, so nothing is written or removed there"),
+            ))
+        elif state == "stale" or (state == "missing" and copy.tool == "copilot"):
+            findings.append(Finding(
+                path=copy.rel, line=None, kind="coding-copies",
+                message=f"{'outdated' if state == 'stale' else 'missing'} copy of the coding set `{copy.set_name}` "
+                        f"({'Copilot instructions' if copy.tool == 'copilot' else 'Claude Code rule'}) — {fix}",
+            ))
+    recorded = actlib.read_generated(root)
+    for rel in sorted(r for r in recorded if rules.is_copy_path(r) and r not in by_rel):
+        if (root / rel).is_file():
+            same = actlib.generated_unchanged(root / rel, recorded.get(rel, ""))
+            findings.append(Finding(
+                path=rel, line=None, kind="coding-copies",
+                message=("generated copy the coding rules no longer call for (set off, switched to import, "
+                         "Copilot not in `tools`, or a tool in `tools` that loads only `@` imports) — "
+                         + (fix if same else
+                         "it was changed by hand, so it is kept: delete it yourself")),
+            ))
+    if wanted and (root / "CLAUDE.md").is_file():
+        loaded = set(rules.resolve_imports(root, "CLAUDE.md")[0])
+        coding = _parse_area(root, rules.AREAS["coding"])
+        for pset in (coding.sets if coding is not None else []):
+            if pset.enabled and rules.loaded_set_path(pset.path, root) in loaded \
+                    and rules.coding_set_mode(root, pset.path, pset.mode)[0] == "copy":
+                findings.append(Finding(
+                    path=coding_rel, line=pset.line, kind="coding-copies",
+                    message=(f"set {pset.path} is in copy mode but still imported whole with an `@`, so it loads at "
+                             f"every start as well as from its copy — {fix}"),
+                ))
+    for note in rules.coding_mode_notes(root):
+        path_part, _sep, message = note.partition(": ")
+        file_part, _colon, line_part = path_part.rpartition(":")
+        findings.append(Finding(path=file_part, line=int(line_part) if line_part.isdigit() else None,
+                                kind="coding-copies", message=message))
     return findings
 
 
@@ -4711,6 +4798,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_config_values(root)
     findings += check_methods(root)
     findings += check_imports(root)
+    findings += check_coding_copies(root)
     findings += check_packages(root)
     findings += check_package_settings(root)
     findings += check_worker_rules(root)

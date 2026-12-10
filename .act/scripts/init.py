@@ -536,6 +536,31 @@ def set_methods_row(config_path: Path, value: str) -> bool:
     return True
 
 
+def step_coding_copies(root: Path, plan: bool, tools: list[str]) -> tuple[str, list[Path], dict[str, str]]:
+    """The path-bound copies of the coding sets in copy mode (rules.sync_coding_copies): `.claude/rules/act-<set>.md`
+    and, with `copilot` in `tools`, `.github/instructions/act-<set>.instructions.md`. Written after everything that
+    edits docs/project/coding_rules.md (carry-over, methods), so the copies show the groups the file ends with. A
+    set line of a docked-onto project that still imports a set which is a copy now is set to its mode first.
+    Returns (summary or "", written paths for the commit, hashes for the lock's `generated` map)."""
+    path = root / rules.AREAS["coding"].project_file
+    if not path.is_file():
+        return "", [], {}
+    try:
+        fixed = rules.sync_coding_imports(root, write=not plan, tools=tools)
+        synced = rules.sync_coding_copies(root, write=not plan, record=False, tools=tools)
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"coding-set copies not written ({exc.__class__.__name__}: {exc})", [], {}
+    verb = "would write" if plan else "wrote"
+    parts = [f"{verb} {rel}" for rel in synced.written]
+    parts += [f"kept {item}" for item in synced.kept]
+    if fixed:
+        parts.append(f"{fixed} set line(s) of {rules.AREAS['coding'].project_file} set to their mode")
+    written = [root / rel for rel in synced.written] if not plan else []
+    if fixed and not plan:
+        written.append(path)
+    return ("coding-set copies: " + "; ".join(parts)) if parts else "", written, dict(synced.hashes)
+
+
 def step_methods(root: Path, plan: bool, methods: str, explicit: bool) -> str:
     """Enter the chosen working methods: the `methods` row of docs/ai/config.md (written when the
     answer is not `none`, or when an option named it), then the methods section of
@@ -1481,8 +1506,11 @@ def _coding_rules_body(root: Path, cfg: ProjectConfig, left_out: Optional[list[s
 
     lines: list[str] = []
     for name in ordered_enabled:
-        # A checked set is written as an import, so Claude Code loads it right after init
-        lines.append(rules.coding_set_line(f"- [x] use: .act/coding/{name}.md"))
+        # A checked set is written as an import, so Claude Code loads it right after init; a set in copy mode
+        # (rules.coding_set_mode) stays a bare path, its path-bound copy is written by step_coding_copies
+        # (a config without a `tools` key has init's own default tool, claude-code)
+        lines.append(rules.coding_set_line(f"- [x] use: .act/coding/{name}.md", root,
+                                           cfg.get("tools", ["claude-code"])))
         for group_id in templates[name].groups:
             lines.append(f"  - [x] `{group_id}`")
     for name in ordered_rest:
@@ -1572,10 +1600,14 @@ def enable_coding_sets(root: Path, requested: set[str], plan: bool) -> tuple[lis
     # still waiting to be enabled.
     for name in sorted(to_enable, key=lambda n: to_enable[n].line, reverse=True):
         idx = to_enable[name].line - 1
-        lines[idx] = rules.coding_set_line(re.sub(r"\[\s\]", "[x]", lines[idx], count=1))  # + import
+        lines[idx] = rules.coding_set_line(re.sub(r"\[\s\]", "[x]", lines[idx], count=1), root)  # + import or copy mode
         group_lines = [f"  - [x] `{gid}`" for gid in templates[name].groups]
         lines[idx + 1:idx + 1] = group_lines
     _write_new_file(dest, "\n".join(lines) + "\n")
+    try:  # a set that is a copy now gets its path-bound copy (the session start would write it too)
+        rules.sync_coding_copies(root)
+    except (OSError, UnicodeDecodeError):
+        pass
     return sorted(to_enable), already, unknown
 
 
@@ -4804,6 +4836,7 @@ def _step_own_files_in_place(root: Path, plan: bool, interactive: bool, cfg: Pro
     unmarked = sorted(
         p.relative_to(root).as_posix() for p in (root / ".github").rglob("*")
         if p.is_file() and p.relative_to(root).as_posix() not in own_set
+        and not rules.is_copy_path(p.relative_to(root).as_posix())  # the coding-set copies are written after this step
         and p.relative_to(root).as_posix() not in planned_removals
         and p.relative_to(root).as_posix() not in tracked_now
     ) if (root / ".github").is_dir() else []
@@ -4874,6 +4907,10 @@ def main(argv: list[str]) -> int:
     except (OSError, UnicodeDecodeError) as exc:
         notes.append(f"Working methods were not entered ({exc.__class__.__name__}: {exc}); "
                      f"run {rules.SYNC_METHODS_COMMAND} after fixing docs/ai/config.md.")
+    copies_line, copies_paths, copies_hashes = step_coding_copies(root, plan, cfg["tools"])
+    if copies_line:
+        print(f"[act]   {copies_line}")
+    mat.generated_hashes.update(copies_hashes)  # the lock's `generated` map is written whole by step 9
     _print_step(9, step_lock_and_cache(root, plan, git.template_origin, git.template_commit, mat.generated, mat.copies,
                                         mat.generated_hashes,
                                         lock_existed_before=lock_existed_before,
@@ -4885,7 +4922,7 @@ def main(argv: list[str]) -> int:
         print(f"[act]   packages: {packages_summary}")
     inbox_path = _write_inbox_note(root, cfg["owner"], notes, plan)
     commit_paths = [
-        root / ".act", root / ".act-lock.json", *mat.touched_bridges, *touched_gitfiles, *own_root_files,
+        root / ".act", root / ".act-lock.json", *mat.touched_bridges, *touched_gitfiles, *own_root_files, *copies_paths,
         # Weg C (docs/ai/local/ copy) and the owner-profile import (scripts/checklists/agents/
         # skills + their tool bridges) each report exactly the paths they wrote -- never a
         # whole-directory add (`docs/ai/local`, `.claude`, `.agents`), which would sweep in

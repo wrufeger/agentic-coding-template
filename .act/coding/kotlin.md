@@ -1,6 +1,7 @@
 # Coding rules — Kotlin
 
 summary: null safety, structured concurrency, data modelling, toolchain, tests
+paths: **/*.kt, **/*.kts
 
 Rules for Kotlin projects (JVM, Android or multiplatform). Group IDs (`CR-kotlin-<name>`) are stable and
 never reassigned; a group whose purpose no longer holds gets a new ID and is listed as `retired:` in this

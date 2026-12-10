@@ -1,6 +1,7 @@
 # Coding rules — C#
 
 summary: nullable context, async conventions, error handling, analyzers, DI, library code
+paths: **/*.cs, **/*.csproj, **/*.sln
 
 Rules for C# projects. Group IDs (`CR-csharp-<name>`) are stable and never reassigned; a group
 whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

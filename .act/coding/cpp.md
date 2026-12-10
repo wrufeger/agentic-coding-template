@@ -1,6 +1,7 @@
 # Coding rules — C++
 
 summary: language standard, RAII and ownership, const and Rule of Zero, warnings and sanitizers, CMake and tests
+paths: **/*.cpp, **/*.cc, **/*.cxx, **/*.hpp, **/*.hh, **/*.h, **/CMakeLists.txt
 
 Rules for C++ only; they do not apply to C, whose code is written with manual memory management and
 C idioms and has its own set. Group IDs (`CR-cpp-<name>`) are stable and never reassigned; a group whose

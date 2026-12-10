@@ -1,6 +1,7 @@
 # Coding rules — PHP
 
 summary: strict types, PSR-12/PSR-4, exceptions, prepared statements, toolchain
+paths: **/*.php, **/composer.json
 
 Rules for PHP projects (8.x and later). Group IDs (`CR-php-<name>`) are stable and never reassigned; a
 group whose purpose no longer holds gets a new ID and is listed as `retired:` in this header.

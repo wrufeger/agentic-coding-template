@@ -1,6 +1,7 @@
 # Coding rules — TypeScript
 
 summary: strict mode, no any, typed errors, module structure, tooling
+paths: **/*.ts, **/*.tsx, **/*.mts, **/*.cts, **/tsconfig*.json
 
 Rules for TypeScript projects in strict mode. Group IDs (`CR-typescript-<name>`) are stable and never
 reassigned; a group whose purpose no longer holds gets a new ID and is listed as `retired:` in this

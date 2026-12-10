@@ -1,6 +1,7 @@
 # Coding rules — React
 
 summary: rules of hooks, keys, effects for synchronization only, React 19 changes, server components, Testing Library
+paths: **/*.jsx, **/*.tsx
 
 Rules for React. They apply together with `javascript` or `typescript` — tick one of the two as well; the
 template cannot express "one of both" as a requirement. Version-dependent items name the version they

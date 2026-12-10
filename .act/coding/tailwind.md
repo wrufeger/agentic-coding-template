@@ -1,6 +1,7 @@
 # Coding rules — Tailwind
 
 summary: utility-first styling, design tokens, dark mode, class sorting
+paths: **/tailwind.config.*, **/*.css
 
 Rules for Tailwind CSS, usually applied inside a frontend framework. Group IDs (`CR-tailwind-<name>`) are
 stable and never reassigned; a group whose purpose no longer holds gets a new ID and is listed as `retired:`

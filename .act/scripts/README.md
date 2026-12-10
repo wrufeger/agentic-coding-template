@@ -1213,7 +1213,8 @@ Call: direct
 
 ```text
 usage: rules.py [-h] [--area {coding,core}] [--list | --validate | --add-missing |
-                --add-new-coding | --sync-methods | --imports | --worker] [--from FILE]
+                --add-new-coding | --sync-methods | --sync-copies | --imports | --worker]
+                [--from FILE]
                 [id]
 
 Read the effective coding/core rules after the project's checkboxes and replacements are applied.
@@ -1234,6 +1235,11 @@ options:
   --sync-methods        bring the methods section of docs/project/coding_rules.md in line with the
                         `methods` row of docs/ai/config.md (--area coding is implied); exit 1 if
                         something could not be entered
+  --sync-copies         write, renew or remove the path-bound copies of the coding sets in copy
+                        mode (.claude/rules/act-<set>.md, with Copilot
+                        .github/instructions/act-<set>.instructions.md) from
+                        docs/project/coding_rules.md (--area coding is implied); exit 1 if one was
+                        left because it was changed by hand
   --imports             files Claude Code loads through @-imports with their size in characters
                         and totals, exit 1 on any it cannot follow
   --worker              the parts a worker is handed instead of CLAUDE.md: size and sources per

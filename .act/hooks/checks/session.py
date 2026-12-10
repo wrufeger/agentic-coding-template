@@ -254,6 +254,32 @@ def _old_imports_note(root: Path) -> Optional[str]:
             "as \"@../../../.act/...\" (check: python .act/scripts/rules.py --imports)")
 
 
+def _coding_copy_hints(root: Path, copy_sync) -> list[str]:
+    """What a person has to act on in the coding-set copies: a copy changed by hand (kept as it is) and a "(copy)"
+    switch the mechanism cannot follow. Shown once, again only after the state changed; remembered in
+    .act-local/cache.json ("coding_copy_hint"), same pattern as _old_imports_note()."""
+    import rules  # deferred like at its other use in this module
+    lines = []
+    for item in copy_sync.kept:
+        rel = item.split(": ", 1)[0]
+        kind = copy_sync.kept_kinds.get(rel, "changed")
+        if kind == "changed":   # a copy the rules still call for: the next start would write it again
+            lines.append(f"[act] note: {rel} was changed by hand and is kept as it is — move the change into "
+                         "docs/ai/local/coding/<set>.md and delete the copy, the next session start writes it again "
+                         "(act-doctor lists it)")
+        elif kind == "obsolete":   # the rules no longer call for it: deleting it ends the matter
+            lines.append(f"[act] note: {rel} was changed by hand and the coding rules no longer call for it, so it is "
+                         "kept as it is — delete it yourself if you do not need it (act-doctor lists it)")
+        else:   # the project's own file under that name, or an unsafe place: nothing is written or removed there
+            lines.append(f"[act] note: {item}")
+    lines += [f"[act] note: {item}" for item in rules.coding_mode_notes(root)]
+    digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest() if lines else ""
+    if digest == actlib.read_cache().get("coding_copy_hint", ""):
+        return []
+    actlib.write_cache({"coding_copy_hint": digest})
+    return lines
+
+
 def _changed_bridge_note(root: Path, dest_rel: str) -> Optional[str]:
     """One note per changed state of a generated bridge that was edited locally: remembered
     by the pair (edited file's own content hash, template source's content hash) in
@@ -767,11 +793,26 @@ def _collect_session(payload: dict, state: dict, rules_text: dict) -> bool:
         if coding_fixed:
             verb = "set to" if mode == "block" else "would be set to (warn mode)"
             coding_note = (f"[act] note: docs/project/coding_rules.md: {coding_fixed} set line(s) {verb} "
-                           "their checkbox (checked = @-import)")
+                           "their checkbox and mode (checked = @-import, or a bare path for a set loaded from its copy)")
             if mode == "block":
                 print(coding_note)
             else:
                 warn_notes.append(coding_note)
+        try:
+            copy_sync = rules.sync_coding_copies(root, write=(mode == "block"))
+            if copy_sync.changed:
+                verb = "brought in line" if mode == "block" else "would be brought in line (warn mode)"
+                copy_note = (f"[act] note: coding-set copies {verb} with docs/project/coding_rules.md "
+                             f"(loaded only when a matching file is read): "
+                             + ", ".join([*copy_sync.written, *(f"{rel} removed" for rel in copy_sync.removed)]))
+                if mode == "block":
+                    print(copy_note)
+                else:
+                    warn_notes.append(copy_note)
+            for hint in _coding_copy_hints(root, copy_sync):
+                print(hint)
+        except Exception as exc:  # noqa: BLE001 - the copies are a best-effort step, never a reason to end the session
+            print(f"[act] note: coding-set copies not applied ({exc.__class__.__name__})")
         try:
             method_sync = rules.sync_method_imports(root, write=(mode == "block"))
             if method_sync.changed:
