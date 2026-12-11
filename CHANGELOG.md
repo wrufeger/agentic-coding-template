@@ -111,6 +111,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- Board: an open `by: assistant` todo whose `for:` names another identity counts under "For others"; own-work todos no longer make a task they name count as waiting; migrations 014 and 017 show a purpose in `--plan`.
 - `secret-scan`: a message file named by `-F` inside a short-option cluster (`-aF msg`, `-aFmsg`, `-aF - < msg`) is scanned, within the time limit, and matched against accept entries by its path from the repository top.
 - `git-metadata-guard`: a `git config --get $KEY` line in a quoted heredoc that `cat >`, `tee` or `git commit -F -` only stores is no longer refused when nothing follows the end word; `'EOF'-` ends no heredoc.
 - `git-metadata-guard`: a path built with a substitution or variable (`$(echo .claude/./rules)/a.md`), an 8.3 short name (`CLAUDE~1`) or a glob of three or more segments is judged like the written path; a glob too large to expand is refused.

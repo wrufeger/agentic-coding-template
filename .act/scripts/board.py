@@ -23,7 +23,8 @@
 #          still happens in the entry file itself.
 #
 #          An open entry with the header line `by: assistant` (a todo a tool filed for the assistant to do
-#          itself) is listed in its own block below "Answered" and counts as waiting nowhere.
+#          itself) is listed in its own block below "Answered" and counts as waiting nowhere, except one whose
+#          `for:` names another identity, which counts under "For others".
 #
 #          `--chat-language` instead remembers the chat language recognized for this person on
 #          this machine while `language-chat` is `auto` (R-human-language) — per checkout in
@@ -98,7 +99,8 @@ ID_RE = re.compile(r"(?im)^id:\s*(\S+)\s*$")
 # assistant has not yet looked at; it removes the line once it has dealt with the entry.
 TRIAGE_RE = re.compile(r"(?im)^triage:\s*open\s*$")
 # A header line "by: assistant" marks a todo a tool filed for the assistant to do itself (config-scaffold,
-# translate-scaffold, scaffold-<file>): nothing for the human, so it is listed apart and never counted as waiting.
+# translate-scaffold, scaffold-<file>): nothing for the human, so it is listed apart and never counted as waiting,
+# except one whose `for:` names another identity, which counts under "For others".
 ASSISTANT_BY = "assistant"
 BY_RE = re.compile(r"(?im)^by:\s*(\S+)\s*$")
 # A working-state line as entries.py state writes it: "State 2026-10-09 14:30: text", or with the
@@ -386,11 +388,12 @@ def _task_id(header: str, filename: str) -> Optional[str]:
 
 
 def _inbox_waiting_texts(root: Path) -> list[str]:
-    """Title and body of every open inbox todo and question — the text a task id is looked for in
-    when deciding whether a task waits on the human."""
+    """Title and body of every open inbox todo and question (not one with `by: assistant`) — the text a task id
+    is looked for in when deciding whether a task waits on the human."""
     entries = read_inbox_entries(root) or []
     return [e["title"] + " " + e["body"] for e in entries
-            if e["status"] == "open" and e["kind"] in ("todo", "question")]
+            if e["status"] == "open" and e["kind"] in ("todo", "question")
+            and e.get("by") != ASSISTANT_BY]  # the assistant's own work makes no task wait
 
 
 def classify_task(task: dict, now: datetime, wait_hours: float, inbox_texts: list[str]) -> str:
@@ -721,6 +724,12 @@ def _sort_key(entry: dict) -> tuple:
     return _timeline_key(entry["created"], entry["path"].name, newest_first=True)
 
 
+def _own_for_others(other_own: list[dict]) -> int:
+    """How many of the assistant's own open todos (`by: assistant`) are for another identity: only those whose
+    `for:` names one; an older own todo without a `for:` line counts nowhere, as before."""
+    return len([entry for entry in other_own if entry["status"] == "open" and (entry["for"] or "").strip()])
+
+
 def _group_by_recipient(entries: list[dict], identity: Optional[str]) -> tuple[list[dict], list[dict], list[dict]]:
     """Split `entries` (already sorted newest-first) into (mine, all, other) — an entry with no
     "for:" field at all falls into "other", same as a value that names neither this
@@ -1007,13 +1016,14 @@ def render_excerpt(root: Path, limit: int = EXCERPT_LIMIT, board_file: str = "do
     if inbox_entries is not None:
         open_entries, answered_all, own_all = split_inbox(inbox_entries)
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
-        mine_own, all_own, _other_own = _group_by_recipient(own_all, my_identity)
-        own_lines = [_format_entry(e) for e in (mine_own + all_own)[:OWN_WORK_LIMIT]]
+        mine_own, all_own, other_own = _group_by_recipient(own_all, my_identity)
+        other_count = len(other_open) + _own_for_others(other_own)
+        own_lines =[_format_entry(e) for e in (mine_own + all_own)[:OWN_WORK_LIMIT]]
         own_extra = max(len(mine_own) + len(all_own) - OWN_WORK_LIMIT, 0)
         waiting = [_format_entry(e) for e in mine_open[:OPEN_LIMIT] + all_open[:OPEN_LIMIT]]
         waiting_extra = max(len(mine_open) - OPEN_LIMIT, 0) + max(len(all_open) - OPEN_LIMIT, 0)
-        if other_open:
-            others_line = cut(f"For others: {len(other_open)} waiting")
+        if other_count:
+            others_line = cut(f"For others: {other_count} waiting")
         answered = [_format_entry(e) for e in answered_all[:ANSWERED_LIMIT]]
         answered_extra = max(len(answered_all) - ANSWERED_LIMIT, 0)
     if all_tasks is not None:
@@ -1239,7 +1249,7 @@ def main(argv: list[str]) -> int:
 
         mine_open, all_open, other_open = _group_by_recipient(open_entries, my_identity)
         mine_answered, all_answered, _other_answered = _group_by_recipient(answered_all, my_identity)
-        mine_own, all_own, _other_own = _group_by_recipient(own_all, my_identity)
+        mine_own, all_own, other_own = _group_by_recipient(own_all, my_identity)
         own_shown = mine_own + all_own
         hidden_own = max(len(own_shown) - OWN_WORK_LIMIT, 0)
         own_entries = [_format_entry(e) for e in own_shown[:OWN_WORK_LIMIT]]
@@ -1254,7 +1264,9 @@ def main(argv: list[str]) -> int:
         # cap must never shrink what the summary line reports.
         waiting_mine_total = len(mine_open)
         waiting_all_total = len(all_open)
-        waiting_other_count = len(other_open)
+        # An open own-work todo for another identity is that identity's assistant's work: for this one it is
+        # "for others".
+        waiting_other_count = len(other_open) + _own_for_others(other_own)
         answered_entries = [_format_entry(e) for e in answered_all[:ANSWERED_LIMIT]]
 
         view_entries = sorted(mine_open + all_open + mine_answered + all_answered, key=_sort_key)

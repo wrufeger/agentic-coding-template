@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Purpose: Moves the hashes of the generated files (CLAUDE.md, AGENTS.md, docs/ai/local/rules.md, the Copilot hooks
-#          file ...) from the key `generated` of .act-local/cache.json, a file of this checkout only, into the key
-#          `generated` of .act-lock.json, which is versioned. Why: in a fresh clone or on a second machine the
+# Purpose: Moves the hashes of the generated files from the local .act-local/cache.json into the versioned
+#          .act-lock.json, so a second machine knows which bridge files are stale.
+#          What this does: the files are CLAUDE.md, AGENTS.md, docs/ai/local/rules.md, the Copilot hooks file ...; the
+#          hashes move from the key `generated` of .act-local/cache.json, a file of this checkout only, into the key
+#          `generated` of .act-lock.json. Why: in a fresh clone or on a second machine the
 #          hashes were missing, so a stale bridge nobody had touched counted as edited by the owner and was never
-#          renewed. What it does:
+#          renewed. Details:
 #            - A lock without the key `generated` takes the whole old map, written with its keys sorted, LF line
 #              endings, every other key of the lock as it was. A lock that already has the key gets nothing: its
 #              map is the record, and paths only the old map holds may be stale (a removed bridge, an old file).

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
-# Purpose: Gives the chat shortcuts section of docs/ai/config.md the one default row the scaffold now carries
-#          (key `chat:...`), in a project whose section has no such row. The section is the one under the mark
+# Purpose: Gives the chat shortcuts section of docs/ai/config.md the one default row (key `chat:...`) the scaffold
+#          now carries, in a project whose section has none. What this does: it adds that one row and changes
+#          nothing else. Details: the section is the one under the mark
 #          `<!-- act:chat-shortcuts -->`, from the mark to the next line starting with `## ` (or the end of the
 #          file); its heading may be in any language. It acts only when the mark is in the file exactly once and
 #          the section has no table row (a line starting and ending with `|`) whose key (cell 1, backticks stripped,
 #          letter case ignored) is `chat:...`; the row is
-#          written exactly as the scaffold has it, whatever the project's language:
+#          written exactly as the scaffold has it, whatever the project's language.
 #            | `chat:...` | continue (evaluate questions, tasks and whiteboard) |
 #          It goes directly under the separator line of the section's table, above any other row; the project's own
 #          `chat:` rows stay untouched. A section without a table gets a blank line, the header `| Key | Value |`,
