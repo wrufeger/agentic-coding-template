@@ -920,8 +920,6 @@ def _glob_reason(
             cut = True
             del made[_GLOB_COMBINATIONS:]
         candidates = made
-        if not candidates:
-            return None
     for candidate in candidates:
         if deadline is not None and time.monotonic() > deadline:
             return _GLOB_LATE_REASON.format(raw=shown)

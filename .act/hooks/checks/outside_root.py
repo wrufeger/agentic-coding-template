@@ -2797,7 +2797,8 @@ def _without_url_loop_words(command: str) -> str:
     return command
 
 
-_EVAL_LINE_RE = re.compile(r"(?<![\w.-])(?:eval|source)(?![\w.-])|(?:^|[\s;&|(])\.\s+<\(")
+# `eval`/`source` next to a `/` is a path segment (`src/eval/notes.md`), not the shell word.
+_EVAL_LINE_RE = re.compile(r"(?<![\w./-])(?:eval|source)(?![\w./-])|(?:^|[\s;&|(])\.\s+<\(")
 _ANY_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\s]+)'|\"([^\"\s]+)\"|\\?([A-Za-z_]\w*))")
 
 

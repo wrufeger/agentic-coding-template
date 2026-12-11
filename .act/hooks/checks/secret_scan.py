@@ -1687,11 +1687,49 @@ def _git_commit_invocations(
     return invocations
 
 
+_OPTIONAL_VALUE_LETTERS = "Su"  # git commit options whose value may only be glued on (`-S<keyid>`, `-u<mode>`)
+
+
+def _split_short_clusters(args: list[str], value_flags: frozenset) -> list[str]:
+    """`args` with every short-option cluster (`-aF`, `-qFmsg.env`) written as single options, the way git's
+    option parser reads it: letters are flags until one that takes a value (`value_flags`); that one ends the
+    cluster and takes the rest of the word (`-Fmsg.env`) or else the next word. An optional-value letter (`S`, `u`)
+    ends the cluster too and takes only the rest of its word. Long options, `--` and the words
+    that are the value of an option stay as they are."""
+    out: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            out.extend(["--", *args[index:]])
+            break
+        if arg in value_flags:
+            out.append(arg)
+            if index < len(args):
+                out.append(args[index])
+                index += 1
+        elif len(arg) > 2 and arg[0] == "-" and arg[1] != "-" and arg[1].isalpha():
+            for position, letter in enumerate(arg[1:], start=1):
+                if letter in _OPTIONAL_VALUE_LETTERS:  # the rest of the word is its value, never the next word
+                    break
+                if f"-{letter}" in value_flags:
+                    out.append(f"-{letter}{arg[position + 1:]}")
+                    if position == len(arg) - 1 and index < len(args):
+                        out.append(args[index])
+                        index += 1
+                    break
+        else:
+            out.append(arg)
+    return out
+
+
 def _commit_message_files(args: list[str], stdin_files: tuple, cwd: str) -> list[str]:
     """The files a `git commit` takes its message from (`-F file`, `--file=file`; `-F -` reads standard input, so
     the files of the call's own `<` redirections stand for it): the message is committed too, so it is scanned like
     a new file. A word with no literal place (`-F "$f"`) stays out, as a pathspec does."""
-    _operands_unused, values = _operands(args, _COMMIT_VALUE_FLAGS | {"--file"})
+    split = _split_short_clusters(args, _COMMIT_VALUE_FLAGS)
+    _operands_unused, values = _operands(split, _COMMIT_VALUE_FLAGS | {"--file"})
     found: list[str] = []
     for given in values.get("-F", []) + values.get("--file", []):
         for name in (stdin_files if given == "-" else (given,)):
@@ -1760,9 +1798,22 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
     for message_file in invocation.get("message_files", ()):
         if len(findings) >= _MAX_COLLECTED:
             break
+        if deadline - time.monotonic() <= 0:
+            timed_out = True  # a message file is still unread
+            break
         message_path = Path(message_file) if os.path.isabs(message_file) else Path(cwd) / message_file
         if message_path.is_file():
-            _scan_new_file(message_path, message_path.name, findings, oversized, accepted)
+            # the key an accept entry is matched against is the path from the top level, as for a new file
+            # found by `ls-files`; a file outside the repository keeps its bare name
+            key = message_path.name
+            if toplevel is not None:
+                try:
+                    relative = os.path.relpath(message_path, toplevel).replace("\\", "/")
+                except ValueError:  # another drive
+                    relative = ".."
+                if relative != ".." and not relative.startswith("../"):
+                    key = relative
+            _scan_new_file(message_path, key, findings, oversized, accepted)
     for entry in invocation["add_paths"]:
         if len(findings) >= _MAX_COLLECTED:
             break
