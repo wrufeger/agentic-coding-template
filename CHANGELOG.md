@@ -111,6 +111,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `worker-run-watch`: a writing call of the main session marks its activity at its start, so a finding whose worker call ends while that call still runs is `author uncertain`; a call spanning the whole window stays invisible.
+- `commit-hashes`: a hash in backticks directly behind the word `Sitzung` or `session` (any case, spaces and at most one colon between) draws no note; any other hash, also a second one in the same text, keeps it.
 - Board: an open `by: assistant` todo whose `for:` names another identity counts under "For others"; own-work todos no longer make a task they name count as waiting; migrations 014 and 017 show a purpose in `--plan`.
 - `secret-scan`: a message file named by `-F` inside a short-option cluster (`-aF msg`, `-aFmsg`, `-aF - < msg`) is scanned, within the time limit, and matched against accept entries by its path from the repository top.
 - `git-metadata-guard`: a `git config --get $KEY` line in a quoted heredoc that `cat >`, `tee` or `git commit -F -` only stores is no longer refused when nothing follows the end word; `'EOF'-` ends no heredoc.

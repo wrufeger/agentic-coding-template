@@ -626,8 +626,10 @@ snapshot is missing is reported as `comparison not possible` with the reason, ne
 
 Limits: paths ignored by git and paths under `.act-local/` are not seen; a background process that writes after the
 call has ended is not seen; a program outside the selection (an unknown binary, `npm run`, `make`) is not watched;
-when another worker runs, or the main session wrote meanwhile, the note says `author uncertain`, but a main-session
-call that starts before the snapshot and ends after the comparison is not counted for it; staging inside a scope is not
+when another worker runs, or the main session wrote meanwhile (a writing call of the main session counts from its start,
+also when it ends after the comparison), the note says `author uncertain`, but a main-session call that began before the
+snapshot and ended after the comparison stays invisible, and a main-session call refused after its start (permission
+prompt, auto mode, a package check) still counts; staging inside a scope is not
 reported; a call that a package check refuses after this check leaves a snapshot, pruned after 24 h; a project inside a
 larger repository is compared as that repository; at most 2000 changed paths and 5000 refs are compared (more: the part
 says so once per session and repository, the rest still runs).
@@ -728,7 +730,8 @@ the value of a missing row, notes; `off` says nothing; `block` counts as `warn`)
 a `git commit` that no repository knows. It reads the lines the commit adds to staged journal files
 (`docs/ai/work/ledger/`) and the message as the command shows it: `-m`, a heredoc behind `-F -`, a literal `-F <file>`.
 A hash is a word in backticks of 7 to 40 hex characters with a digit and a letter (`` `3e2901a` ``); a bare number, a
-hex word without a digit and a word without backticks are not looked at. Each is looked up with
+hex word without a digit, a word without backticks and a word directly behind `Sitzung` or `session` (spaces and at
+most one colon between: a session id) are not looked at. Each is looked up with
 `git cat-file -e <hash>^{commit}` in this repository and in the repositories the row `commit-hashes-repos` lists
 (comma-separated, relative to the project root or absolute; default `none`; a folder that is no repository is skipped),
 because a journal can name commits of another repository. A hash none of them knows still counts as known when it

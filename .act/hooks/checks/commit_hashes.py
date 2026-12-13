@@ -7,7 +7,8 @@
 #          journal files (`docs/ai/work/ledger/`) and the commit message as the command text shows it (`-m`,
 #          a heredoc behind `-F -`, the file a literal `-F <file>` names). A hash is a word in backticks of
 #          7 to 40 hex characters with at least one digit and one letter (`` `3e2901a` ``); a bare number or a
-#          hex word without backticks is never looked at.
+#          hex word without backticks is never looked at, nor a word directly behind `Sitzung` or `session`
+#          (spaces and at most one colon between: a session id).
 #
 # Each hash is looked up with `git cat-file -e <hash>^{commit}` in this repository and in the repositories
 # the row `commit-hashes-repos` lists (paths relative to the project root, `none` for no further one): a
@@ -53,7 +54,12 @@ __all__ = ["check_commit_hashes", "note_commit_hashes"]
 
 _HINTS_DIRNAME = "commit-hash-hints"
 _LEDGER = "docs/ai/work/ledger/"
-_HASH_RE = re.compile(r"\\?`([0-9A-Fa-f]{7,40})\\?`")
+# A candidate: 7 to 40 hex characters in backticks, with or without a backslash before each. It has an optional
+# lead-in: the word Sitzung or session (ASCII letters in any case, a word boundary
+# before it), then spaces and at most one colon, directly before the backtick (and its optional backslash). Such a
+# candidate is a session id, no commit: it is skipped. Every other candidate keeps its verdict.
+_SESSION_WORD = r"\b(?:[Ss][Ii][Tt][Zz][Uu][Nn][Gg]|[Ss][Ee][Ss][Ss][Ii][Oo][Nn]) *(?:: *)?"
+_CANDIDATE_RE = re.compile(rf"(?P<session>{_SESSION_WORD})?\\?`(?P<hash>[0-9A-Fa-f]{{7,40}})\\?`")
 _LOCK = ".act-lock.json"
 _LOCK_COMMIT_RE = re.compile(r'"commit"\s*:\s*"([0-9A-Fa-f]{7,40})"')
 _MAX_HASHES = 20
@@ -77,10 +83,13 @@ def _mode(config: dict) -> str:
 
 
 def _hex_hashes(text: str) -> list[str]:
-    """The backticked hex words in `text` with a digit and a letter, in order, without repeats."""
+    """The backticked hex words in `text` with a digit and a letter, in order, without repeats; a word directly behind
+    `Sitzung` / `session` (a session id) is left out."""
     found: list[str] = []
-    for match in _HASH_RE.finditer(text):
-        word = match.group(1)
+    for match in _CANDIDATE_RE.finditer(text):
+        if match.group("session") is not None:
+            continue
+        word = match.group("hash")
         if any(c.isdigit() for c in word) and any(c.isalpha() for c in word) and word.lower() not in found:
             found.append(word.lower())
     return found

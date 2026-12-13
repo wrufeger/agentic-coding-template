@@ -65,8 +65,8 @@
 #     including the caller (worker_scope_overlap._running_entries, write_scope._matches_scope; `unrestricted`
 #     matches everything inside the project). The rest is reported as "outside every running worker's Write scope"
 #     (at most _MAX_FILES paths);
-#   - "author uncertain": another worker runs besides the caller, or a main-session call of a writing tool ended
-#     during the window (the note function touches .act-local/worker-run-watch/main-activity for such a call while a
+#   - "author uncertain": another worker runs besides the caller, or a main-session call of a writing tool began or
+#     ended during the window (the PreToolUse check and the note function touch .act-local/worker-run-watch/main-activity for such a call while a
 #     snapshot is pending; the comparison reads its modification time against the snapshot time). The note to the
 #     worker and the orchestrator stays; the incident log gets no row of its own for it, only one count row
 #     "uncertain findings" (equal rows of a day merge into one with a number). Such rows alone never open the day's
@@ -668,8 +668,11 @@ def _pending(folder: Path) -> bool:
 
 def check_worker_run_watch(payload: dict) -> int:
     """PreToolUse: for a worker's call that runs code the other checks cannot see through, take the snapshot the
-    PostToolUse note compares. Always allows (returns 0)."""
+    PostToolUse note compares. For a main-session call of a writing tool it only marks the time (while a snapshot is
+    pending), so a call that began inside a worker's window counts even if it ends after the comparison. Always
+    allows (returns 0)."""
     if not _is_worker(payload):
+        _touch_main_activity(payload)
         return 0
     shell = _shell_command(payload)
     if shell is None:
