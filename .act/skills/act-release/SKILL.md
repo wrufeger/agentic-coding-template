@@ -23,23 +23,10 @@ Say which of the three applies when you start, so the human sees where the text 
    points, which go to the human, never passed over silently.
 2. **An automated release process exists:** stop here and trigger it.
 3. **`security-check: full` only — the deep scan (Art C, before tagging):**
-   1. Run `python .act/scripts/security_deep.py` (files changed since the latest tag). Exit 3
-      means Semgrep is not installed — note this once with the install command its own output
-      names, and go on without Art C (never install it unasked, `R-code-tools`); list the skip in
-      the release checklist (step 5) so it stays visible. Exit 4 means the run itself failed
-      (timeout, unparsable output, a Semgrep error) — treat this like a finding: it blocks the
-      release the same as step 3.3 below, until fixed or explicitly accepted.
-   2. Start a security pass of the `reviewer` role over the same changed files: `Tier: elevated ·
-      Estimate: ~<n> min · ~<n> tkn fresh · ~<n> tkn cache · Cap: <n>`, then `Write scope: none` on a line
-      of its own, since the check reads that line only at a line start (`R-cost-delegate`).
-   3. A finding of severity ERROR/high (from either step) blocks the release until it is either
-      fixed, or explicitly accepted with a reason in `docs/ai/local/security-accepted.md` — one
-      line per accepted Semgrep finding, `<rule-id> <path>: <reason>` (advisory ids from the
-      library-vulnerability check use their own line form, defined where that check lives). No
-      code reads this line for a Semgrep finding — this skill step does, i.e. whoever (assistant
-      or human) runs this release checks the file by hand before treating a finding as accepted.
-   4. A lower-severity finding is not a blocker — list it in the release notes as a checklist item
-      instead.
+   Run `act-security` with the scope `since <latest tag>` (the latest tag is the one `git describe --tags --abbrev=0`
+   names; without a tag, the whole project). Its blocking rule decides whether the tag may be set: a finding of
+   severity ERROR/high blocks the release until it is fixed or accepted as `act-security` describes; a Semgrep that
+   is not installed is a skipped part, never a clean one. Its lower-severity findings are the checklist of step 5.
    Skip this step entirely (not even a no-op run) when `security-check` is anything other than
    `full` — Art C is on request and before a release, never implied by a lower level.
 4. **Pick the version** (`MAJOR.MINOR.PATCH`): a break with the existing interface/behavior is

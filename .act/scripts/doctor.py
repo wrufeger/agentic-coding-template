@@ -167,6 +167,11 @@
 #               file). The folder is read only when `outside-root-allow` in docs/ai/config.md has an entry
 #               that covers it (`~/.claude/projects`, ` (read)` behind it or not); otherwise the check skips
 #               it without a word. Nothing is ever written there. With --inbox the notes go into the report.
+#          34. an open task, backlog item, question or todo whose newest date is older than `entries-stale` days
+#               (entries-stale; docs/ai/config.md § Inbox, default 60, `off` or `0` skips it): the latest of its
+#               `created:`, `updated:`, the dated lines of its history section and, for a task, the last state line
+#               in .act-local/state/. Skipped: an entry whose Open section names a date from today on, or the id of
+#               another open entry in backticks. The ten oldest are listed, plus a total line. A hint only, never a block.
 #          Finding 6's `act:ref` scan skips fenced code blocks and inline code spans (D2) — those
 #          markers are illustration, not a live reference, and used to be reported as broken.
 #          The content-based half of the reconcile skill (contradictions, near-duplicate rules,
@@ -326,6 +331,7 @@ KIND_LABELS: dict[str, str] = {
     "reasoning-none": "Project files that still carry the reasoning value `none` (read as `default`)",
     "answered-edited": "Answered questions whose text or answer changed since the last commit",
     "inbox-stale": "Open inbox entries that name a done or archived entry, and open reports past their age limit (inbox-stale)",
+    "entries-stale": "Open tasks, backlog items, questions and todos with no dated sign of life for a long time (entries-stale)",
     "entry-waits-done": "Open tasks and backlog items whose Open section names a done or archived entry",
     "decision-no-question": "Open decisions (decision: open) whose Open section names no open inbox question",
     "package-settings": "Package settings blocks in docs/ai/config.md whose package has no entry in the lock",
@@ -392,6 +398,7 @@ KIND_LABELS_DE: dict[str, str] = {
     "reasoning-none": "Projektdateien, die noch den Reasoning-Wert `none` tragen (gelesen als `default`)",
     "answered-edited": "Beantwortete Fragen, deren Text oder Antwort sich seit dem letzten Commit geändert hat",
     "inbox-stale": "Offene Inbox-Einträge, die einen erledigten oder archivierten Eintrag nennen, und offene Berichte über der Altersgrenze (inbox-stale)",
+    "entries-stale": "Offene Aufgaben, Backlog-Einträge, Fragen und Todos ohne datiertes Lebenszeichen seit langer Zeit (entries-stale)",
     "entry-waits-done": "Offene Aufgaben und Backlog-Einträge, deren Abschnitt Offen einen erledigten oder archivierten Eintrag nennt",
     "decision-no-question": "Offene Entscheidungen (decision: open), deren Abschnitt Offen keine offene Inbox-Frage nennt",
     "package-settings": "Einstellungsblöcke eines Pakets in docs/ai/config.md, das keinen Lock-Eintrag hat",
@@ -3820,6 +3827,115 @@ def check_inbox_stale(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# Stale open entries -- an open task, backlog item, question or todo nobody has dated a sign of life on for a long time.
+# `entries-stale` in docs/ai/config.md § Inbox: a number of days, `off` or `0` skips the check, default
+# ENTRIES_STALE_DEFAULT_DAYS. A hint only, never a block; the act-doctor skill asks once about all of them.
+# ---------------------------------------------------------------------------
+
+ENTRIES_STALE_DEFAULT_DAYS = 60
+ENTRIES_STALE_LIMIT = 10
+_ISO_DATE_RE = re.compile(r"(?<!\d)(\d{4})-(\d\d)-(\d\d)(?!\d)")
+_HISTORY_DATE_RE = re.compile(r"^[ \t]*-[ \t]+(\d{4})-(\d\d)-(\d\d)")
+_STATE_STAMP_RE = re.compile(r"^State (\d{4})-(\d\d)-(\d\d) \d\d:\d\d")
+
+
+def entries_stale_days(root: Path) -> Optional[int]:
+    """The age limit in days; None while the check is off. A missing, empty or unreadable value means the default."""
+    value = actlib.read_config(root).get("entries-stale", "").strip().strip("`").strip().lower()
+    if value == "off" or (re.fullmatch(r"\d+", value) and int(value) == 0):
+        return None
+    return int(value) if re.fullmatch(r"\d+", value) else ENTRIES_STALE_DEFAULT_DAYS
+
+
+def _to_date(year: str, month: str, day: str) -> Optional[date]:
+    try:
+        return date(int(year), int(month), int(day))
+    except ValueError:
+        return None
+
+
+def _newest_entry_date(root: Path, path: Path, kind: str, header: str, text: str) -> Optional[date]:
+    """The latest of the header's `created:`/`updated:`, the dated lines of the history section and, for a task, the
+    last state line; None when the entry carries no readable date."""
+    found: list[date] = []
+    for name in ("created", "updated"):
+        stamp = _HEADER_DATE_RE.match(_header_field(header, name))
+        if stamp and (day := _to_date(*stamp.groups())):
+            found.append(day)
+    in_history = False
+    for plain, line in _unfenced_lines(actlib.split_header(text)[1]):
+        if not plain:
+            continue
+        if in_history and (line.startswith("## ") or line.rstrip() == "---"):
+            in_history = False
+        if entries.HISTORY_HEADING_RE.match(line):
+            in_history = True
+        elif in_history:
+            stamp = _HISTORY_DATE_RE.match(line)
+            if stamp and (day := _to_date(*stamp.groups())):
+                found.append(day)
+    if kind == "task":
+        try:
+            state = (root / ".act-local" / "state" / path.name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            state = ""
+        last = next((line.strip() for line in reversed(state.splitlines()) if line.strip()), "")
+        stamp = _STATE_STAMP_RE.match(last)
+        if stamp and (day := _to_date(*stamp.groups())):
+            found.append(day)
+    return max(found) if found else None
+
+
+def check_entries_stale(root: Path) -> list[Finding]:
+    days = entries_stale_days(root)
+    if days is None:
+        return []
+    today = date.today()
+    candidates: list[tuple[Path, str, str, str]] = list(_open_work_entries(root))
+    open_ids: set[str] = set()
+    for _path, _kind, _header, text in candidates:
+        open_ids.update(actlib.entry_ids(text))
+    inbox = root / actlib.INBOX_DIR
+    for path in sorted(inbox.glob("*.md")) if inbox.is_dir() else []:
+        text = _read_text(path)
+        if text is None or path.name.lower() == "readme.md" or actlib.is_collection(text):
+            continue
+        header = actlib.header_block(text)
+        if _header_field(header, "status").lower() != "open":
+            continue
+        open_ids.update(actlib.entry_ids(text))
+        if actlib.inbox_kind(text) in ("question", "todo"):
+            candidates.append((path, "inbox", header, text))
+    stale: list[tuple[int, Path, str]] = []
+    for path, kind, header, text in candidates:
+        newest = _newest_entry_date(root, path, kind, header, text)
+        if newest is None or (today - newest).days <= days:
+            continue
+        own = set(actlib.entry_ids(text))
+        if _header_field(header, "formerly"):
+            own.add(actlib.canonical_id(_header_field(header, "formerly")))
+        section = _open_section(text)
+        if section is not None:
+            planned = any((day := _to_date(*m.groups())) is not None and day >= today
+                          for m in _ISO_DATE_RE.finditer(section))
+            waits = any(entry_id in open_ids and entry_id not in own for entry_id in _named_ids(section))
+            if planned or waits:
+                continue
+        age = (today - newest).days
+        entry_id = _header_field(header, "id") or path.stem
+        first = next((ln.strip() for ln in section.splitlines() if ln.strip()), "") if section is not None else ""
+        summary = (first or _first_heading_of(text))[:100]
+        stale.append((age, path, f"{entry_id} {age} d \u2014 {summary}"))
+    stale.sort(key=lambda item: (-item[0], str(item[1])))
+    findings = [Finding(path=_rel(path, root), line=None, kind="entries-stale", message=message)
+                for _age, path, message in stale[:ENTRIES_STALE_LIMIT]]
+    if len(stale) > ENTRIES_STALE_LIMIT:
+        findings.append(Finding(path=_rel(root / "docs" / "ai" / "config.md", root), line=None, kind="entries-stale",
+                                message=f"{len(stale)} stale entries, the {ENTRIES_STALE_LIMIT} oldest listed above"))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Open tasks and backlog items -- what their "Open" section waits for. Two notes, never a block:
 # (a) it names an entry id (T/B/Q/U + number) that is archived or has `status: done`; (b) its header says
 # `decision: open` (a task always; a backlog item only with `inbox-decisions: immediate`, the default) and it names no
@@ -4829,6 +4945,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_reasoning_none(root)
     findings += check_answered_edits(root)
     findings += check_inbox_stale(root)
+    findings += check_entries_stale(root)
     findings += check_entry_waits_done(root)
     findings += check_decision_without_question(root)
     findings += check_tier_proposal(root)

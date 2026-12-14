@@ -41,6 +41,10 @@ and the `feedback` setting govern any send).
 Every finding is an entry in `docs/ai/inbox/`, never a rewritten file (`R-work-record-now`). Many findings of one
 kind may be one entry with a list; the fix needs the human's choice per item.
 
+For `entries-stale` findings, read each named entry and propose per entry one of: keep (still valid: add a dated
+history line), update (bring it up to date), archive (`entries.py archive`), or ask. Put all of them into one inbox
+question (`entries.py new question …`); never archive before it is answered.
+
 ## Last step
 
 Record the run: `python .act/scripts/recurring.py done act-doctor` (sets the next due day in

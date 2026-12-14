@@ -11,6 +11,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- Skill `act-security`: the whole-project security check (secret scan of every file, dependency scan, Semgrep when installed, a `reviewer` pass); due every 90 days in `recurring.md`, migration `020` adds the row once.
+- `security_secrets.py` scans every tracked or untracked, not ignored file with the patterns and exceptions of `secret-scan`; it prints path, line and kind, never any part of the value.
+- Doctor check `entries-stale` (default 60 days, `off`): open tasks, backlog items, questions and todos without a dated sign of life, the ten oldest; planned ones and those waiting on an open entry are skipped.
 - A note after the main session starts a worker at or past `context-hint`: size, limit and the `R-work-handover` sentence (no worker for a new topic; workers for the running task are fine); it never blocks.
 - Large coding sets with a `paths:` header (2,000+ characters) load path-bound: `.claude/rules/act-<set>.md` (Copilot: `.github/instructions/`) instead of an `@` import, versioned with a lock hash; only when `tools` is Claude Code and Copilot alone.
 - `(import)`/`(copy)` after a `use:` path forces a set's mode; `rules.py --sync-copies` writes the copies (also session start, init, update); doctor check `coding-copies` reports changed, outdated or foreign copies.
@@ -62,6 +65,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `act-release` step 3 runs `act-security` with scope `since <latest tag>`; the blocking rule and the lower-severity list live in that skill now.
+- The `cd-git` row in `config.md` names the rewrite of the plain form `cd <folder> && git …` to `git -C`.
 - `cd-git`: in `block` mode under Claude Code, a call that is just `cd <folder> && git <arguments>` runs as `git -C <folder> <arguments>` once all other checks pass it, instead of being refused; any other form is refused as before.
 - `outside-root`: a `for` loop whose variable is used only behind a written-out `<scheme>://<host>/<path>` keeps its words out of the read scan, as behind the host alone; refusing a loop that puts its variable into a URL names the way out.
 - `R-code-commit`: within a step the affected tests run with lint and typecheck where set up, also for the orchestrator's own fixes after a BLOCK (`topics/code-checks.md`).

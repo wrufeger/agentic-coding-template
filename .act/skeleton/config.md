@@ -156,6 +156,7 @@ committed boards. Empty means `on` with `mode: team`, `off` otherwise.
 | `inbox-decisions` | immediate |
 | `quick-capture` | on |
 | `inbox-stale` | 14 |
+| `entries-stale` | 60 |
 
 `immediate` (default) \| `at-start`. `immediate`: every open decision, and every step only a person
 can take and can take now, goes into `docs/ai/inbox/` as soon as it is booked, so the inbox always
@@ -177,6 +178,13 @@ message reaches the model, which files it itself as `R-human-capture` says.
 open inbox entry whose heading or header names a task, backlog item or question that is archived or has
 `status: done`, and an open report (`kind: report`) older than this many days (counted from `updated:` when it
 has one, else `created:`), each with a hint on what to do; `off` or `0` skips both.
+
+`entries-stale`: a number of days, `off` or `0` (default `60`). `act-doctor` only, never refuses: it names
+open tasks, backlog items, questions and todos whose newest date (the latest of `created:`, `updated:`, the
+dated lines under the history section and a task's last state line) is older than this many days, the ten
+oldest with the first line of their open part. It skips an entry whose open part names a date from today on,
+and one whose open part names another open entry's id in backticks (it waits on that entry); `act-doctor`
+asks you once, for all of them, whether to keep, update, archive or ask about each.
 
 ## Output depth
 
@@ -358,7 +366,7 @@ refuses") treats `block` as `warn`.
 | `throwaway-place` | warn | main session: a command or file write that puts throwaway output in the system temp directory or directly under `.act-local/` gets a note; a worker: a file written directly at the top level of `.act-local/tmp/` gets one naming `.act-local/tmp/<task-id>-<slug>/` or `.act-local/tmp/<YYYYMMDD>-<slug>/`; never refused, `off` silences it (`R-work-throwaway`) |
 | `commit-hashes` | warn | `git commit` only, never refuses: a commit hash in backticks (7 to 40 hex characters, with a digit and a letter) in the commit message or in a line added to a staged journal file (`docs/ai/work/ledger/`) that no repository knows (`git cat-file -e <hash>^{commit}`) and that starts no template commit recorded in `.act-lock.json` (working tree, staged or in its history) is named in a note; `block` counts as `warn`, `off` skips it (`R-work-evidence`, details in `topics/checks.md`) |
 | `commit-hashes-repos` | none | further repositories `commit-hashes` looks in: `none`, or a comma-separated list of paths, each relative to the project root or absolute, e.g. `../agentic-coding-template`; a journal can name commits of another repository; a pipe character inside the value gets a backslash in front of it |
-| `cd-git` | block | a Bash call with `cd`/`pushd` and `git` in one chain is refused and `git -C <folder> <command>` in a call of its own named, because Claude Code asks the owner for approval each time for that combination; runs only when `tools` holds `claude-code`; a `cd` into the folder the call runs in does not count; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
+| `cd-git` | block | a Bash call with `cd`/`pushd` and `git` in one chain is refused and `git -C <folder> <command>` in a call of its own named, because Claude Code asks the owner for approval each time for that combination; under Claude Code the plain form `cd <folder> && git <arguments>` is rewritten to `git -C <folder> <arguments>` instead (`block` only); runs only when `tools` holds `claude-code`; a `cd` into the folder the call runs in does not count; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
 | `inline-substitution` | block | a Bash call whose `python -c` / `node -e` code holds a backtick or `$(` outside single quotes and not escaped is refused and the way named (write the code to a file and pass its path), because the shell runs that part as a command before Python or Node sees the code; `warn` names the way and lets the call pass, `off` skips it (details in `topics/checks.md`) |
 | `update-branch-hint` | warn | update or settings import on a branch other than the default one: one note that the others get it only with the merge — never refuses, `block` counts as `warn`, `off` drops the note |
 | `update-check` | block | at session start: a note if `.act/` was pulled in without `update.py`, and — checked at most once a day — a note that the template has moved on, repeated at every start and shown on the board and in the status line until the update is installed; the same daily run notes the newer template tags and reads the `index.json` of each `packages-sources` entry for the board; never refuses, `off` skips all of it |

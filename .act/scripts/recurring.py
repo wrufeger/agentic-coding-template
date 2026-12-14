@@ -41,7 +41,7 @@ import actlib  # noqa: E402
 
 FILE = "docs/ai/recurring.md"
 MARK = "<!-- act:default -->"
-DEFAULTS: tuple[tuple[str, int], ...] = (("act-doctor", 14), ("act-audit-docs", 30))
+DEFAULTS: tuple[tuple[str, int], ...] = (("act-doctor", 14), ("act-audit-docs", 30), ("act-security", 90))
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SEPARATOR_RE = re.compile(r"^[\s|:-]*-[\s|:-]*$")
 _SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")

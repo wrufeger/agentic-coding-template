@@ -80,7 +80,7 @@ follow them; Claude Code also calls them by name (`/act-bug`). All of them, with
 |:--|:--|
 | Planning | `act-idea` · `act-prepare` (a larger block, all questions up front) |
 | Building and fixing | `act-bug` (failing test first) · `act-refactor` · `act-perf` · `act-test-gap` · `act-deps` |
-| Checking | `act-a11y` · `act-audit-docs` (docs against the code) |
+| Checking | `act-a11y` · `act-audit-docs` (docs against the code) · `act-security` (whole-project security check, every 90 days) |
 | Design | `act-design-ideas` · `act-design-build` · `act-design-assets` |
 | Handing over | `act-handover` (can the session be left now, and the sentence for the new one) |
 | Shipping | `act-commit` · `act-release` · `act-pr` · `act-issue` · `act-integrations` |

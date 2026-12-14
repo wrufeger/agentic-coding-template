@@ -4,7 +4,7 @@
 # Purpose: Gives an existing project the recurring-tasks file docs/ai/recurring.md. A new project gets it
 #          from init.py; a project from before the file existed does not have it. What this does:
 #            - If docs/ai/recurring.md does not exist, it is created with the text recurring.py
-#              (.act/scripts/) holds for a new project: the two default tasks, each first due one
+#              (.act/scripts/) holds for a new project: the default tasks, each first due one
 #              interval from today, LF line endings.
 #            - A file that exists is never touched, whatever it contains. A symbolic link or a Windows
 #              junction at that path, or on the way to it, is never written through: the migration says

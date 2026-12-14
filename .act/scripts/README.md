@@ -41,11 +41,12 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 | `package_load.py` | Loading of the active packages (the lock's `packages` record, folders under .act-local/packages/): what a package brings takes effect in… | library |
 | `package_scan.py` | The static scan of a package folder: what in it can act on the project beyond text. It only reads the folder - it never imports, runs or… | direct (reads the folder only, runs nothing in it) |
 | `packages.py` | Gets a package, reads it and makes it active or inactive: validates a package folder or zip against the template and prints what installing… | direct (`plan`, `list`, `index`, `settings` without pairs and `add`/`remove` without `--yes` write nothing into the project; `settings <id> <key>=<value>` writes `docs/ai/config.md` only; `fetch` writes `.act-local/packages/<id>-<version>.zip`, `.zip.sig` and the provenance record `fetched.json` only; `install` and `update` without `--yes` fetch the same files, nothing else; `add --yes`, `install --yes` and `update --yes` also run the package's `install.py`) |
-| `recurring.py` | Recurring tasks with a due date. The project keeps them in one versioned file, docs/ai/recurring.md: a Markdown table with the task, its… | direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`) |
+| `recurring.py` | Recurring tasks with a due date. The project keeps them in one versioned file, docs/ai/recurring.md: a Markdown table with the task, its… | direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor`, `act-audit-docs` and `act-security` end with `done`) |
 | `rules.py` | Read the *effective* rules — the template's rule sets after the project's own checkboxes, replacements and additions are applied. One… | direct |
 | `script_docs.py` | Generate .act/scripts/README.md — a reference for every script under .act/scripts/, built from each script's own `--help` output plus a… | direct |
-| `security_deep.py` | Security check "Art C": a deep, cross-language scan with Semgrep over the files changed since a ref (default: the latest tag) or the whole… | direct (used by skill `act-release` with `security-check: full`) |
+| `security_deep.py` | Security check "Art C": a deep, cross-language scan with Semgrep over the files changed since a ref (default: the latest tag) or the whole… | direct (used by skill `act-security`, and by `act-release` through it with `security-check: full`) |
 | `security_scan.py` | Security check Art B: a live library-vulnerability lookup against the lock files an ecosystem actually has, run either as a manual command… | direct (also run before a commit that touches a lock file and daily at session start, with `security-check: deps`/`full`) |
+| `security_secrets.py` | Whole-tree secret scan, the first step of the skill `act-security`. The commit check (hooks/checks/secret_scan.py) looks only at what a… | direct (used by skill `act-security`; prints path, line and kind only, never the value) |
 | `seo_check.py` | Code-only SEO checks over a project's HTML, templates, Markdown pages and framework config — the mechanical half of skill `act-seo`. Reads… | skill `act-seo` |
 | `seo_crawl.py` | Crawl of a running site — the crawl half of skill `act-seo`. Starts at one base URL, follows the internal links of the same origin (scheme… | skill `act-seo` |
 | `seo_lighthouse.py` | Lighthouse measurement for the URLs of a running site — the lab-measurement half of skill `act-seo`. Runs a pinned Lighthouse version… | skill `act-seo` |
@@ -1156,7 +1157,7 @@ options:
 
 ## `recurring.py`
 
-Call: direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor` and `act-audit-docs` end with `done`)
+Call: direct (reads and writes only `docs/ai/recurring.md`; session start names what is due, skills `act-doctor`, `act-audit-docs` and `act-security` end with `done`)
 
 ```text
 usage: recurring.py [-h] {list,done,add} ...
@@ -1263,7 +1264,7 @@ options:
 
 ## `security_deep.py`
 
-Call: direct (used by skill `act-release` with `security-check: full`)
+Call: direct (used by skill `act-security`, and by `act-release` through it with `security-check: full`)
 
 ```text
 usage: security_deep.py [-h] [--since REF | --all] [--json] [--force]
@@ -1293,6 +1294,22 @@ options:
   -h, --help  show this help message and exit
   --deps      run the scan and print a summary
   --json      with --deps: print the result as JSON instead of text
+```
+
+## `security_secrets.py`
+
+Call: direct (used by skill `act-security`; prints path, line and kind only, never the value)
+
+```text
+usage: security_secrets.py [-h]
+
+Whole-tree secret scan of the git repository around the current folder: tracked files and
+untracked files that are not ignored. Prints path, line and kind of a finding, never the value.
+Exit 0 clean, 1 finding, 2 not a git repository, 4 no finding but an entry was not scanned, 5
+unexpected error (4 and 5 are not clean).
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ## `seo_check.py`
