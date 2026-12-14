@@ -62,6 +62,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `cd-git`: in `block` mode under Claude Code, a call that is just `cd <folder> && git <arguments>` runs as `git -C <folder> <arguments>` once all other checks pass it, instead of being refused; any other form is refused as before.
 - `outside-root`: a `for` loop whose variable is used only behind a written-out `<scheme>://<host>/<path>` keeps its words out of the read scan, as behind the host alone; refusing a loop that puts its variable into a URL names the way out.
 - `R-code-commit`: within a step the affected tests run with lint and typecheck where set up, also for the orchestrator's own fixes after a BLOCK (`topics/code-checks.md`).
 - `protected-watch` calls a file below `.claude/` or `.github/agents|instructions/` a "Claude settings, role, skill, rule or instruction file" in its messages and incident log.

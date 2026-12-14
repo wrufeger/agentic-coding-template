@@ -15,6 +15,14 @@
 # Reading: the dispatcher's shared parse (`Parse.stripped`: the argv of every simple command, nested
 # subshells and `bash -c` text included). Bash only: the prompt is Claude Code's Bash permission check.
 #
+# Rewrite instead of refusal, for one form only (mode `block`, Claude Code as the host): the whole command is exactly
+# `cd <folder> && git <arguments>` (two simple commands, one `&&`, nothing else, no substitution, no redirection; the
+# folder one literal word, `cd` with no option; no `-C`, `--git-dir` or `--work-tree` among the arguments). The check
+# then leaves `payload["_act_rewrite"]` = {command, note} and returns 0; the dispatcher runs the rewritten call
+# `git -C <folder> <arguments>` through every PreToolUse check again and only then hands it back (`updatedInput`),
+# once per call (`payload["_act_rewritten"]` is set on that second run: no further rewrite, the refusal stays). Any
+# other form, `warn`, and any other host keep the refusal of today.
+#
 # Limits: a `cd` or a `git` made by a program (`python -c`, a script file) is not seen; a `cd` whose folder
 # is a variable or a substitution counts as a `cd` elsewhere. An exception is a crash of the check: the dispatcher
 # refuses the call it was to look at (the check is in its table of refusing checks).
@@ -29,7 +37,7 @@ from typing import Optional
 import actlib
 
 from .command_parse import parse_for
-from .common import _check_mode, _shell_command
+from .common import _check_mode, _shell_command, hook_host
 
 __all__ = ["check_cd_git"]
 
@@ -48,6 +56,15 @@ _BLOCK_MESSAGE = (
     "Run the other steps in a call of their own, then git in a call of its own with the folder written out: "
     "`git -C {folder} <command>`; a `cd` is not needed. Switch `cd-git` in docs/ai/config.md § Checks"
 )
+# What the model is told when its call was rewritten (one line; the dispatcher hands it on).
+_REWRITE_NOTE = (
+    "[act] cd-git: your call `cd <folder> && git <command>` ran as `git -C <folder> <command>`; no `cd` was made, so "
+    "the working directory is unchanged. Next time write git with the folder written out in a call of its own"
+)
+_GIT_DIR_OPTIONS = ("--git-dir", "--work-tree")
+# Unquoted characters outside the rewrite form: a list separator, a pipe, a redirection, a subshell or group, a
+# comment, a negation, a continuation. `&` is read on its own (only `&&`), `$` and the pattern characters per word.
+_FORBIDDEN_UNQUOTED = ";|<>(){}!#"
 
 
 def _norm(path: str) -> str:
@@ -84,6 +101,109 @@ def _is_git(words: list[str]) -> bool:
     return bool(words) and re.split(r"[\\/]", words[0])[-1].lower() in ("git", "git.exe")
 
 
+class _Word:
+    """One word of the rewrite form: where it stands in the command text (`start`, `end`: the text as written), what the
+    shell makes of it (`value`) and what the shell would expand in it (`dollar`: a `$` outside single quotes,
+    `pattern`: an unquoted `*?[`, `tilde`: an unquoted `~` at the start)."""
+
+    def __init__(self, start: int) -> None:
+        self.start = start
+        self.end = start
+        self.value = ""
+        self.dollar = False
+        self.pattern = False
+        self.tilde = False
+
+
+def _two_commands(command: str) -> Optional[tuple[list[list[_Word]], str]]:
+    """The two word lists of `cd <word> && git <word>...` read from the text of `command` (the words as written and
+    their values), and the stripped text; None for anything else. A positive pattern: a backslash, a backtick, `$(`,
+    a line break, an unquoted `; | < > ( ) { } ! #`, a lone `&`, an unterminated quote or a third command is not the
+    form, and neither is anything this reader does not know."""
+    text = command.strip()
+    if not text or any(char in text for char in "\\\n\r`\x00") or "$(" in text:
+        return None
+    segments: list[list[_Word]] = [[]]
+    word: Optional[_Word] = None
+    index, size = 0, len(text)
+
+    def finish(at: int) -> None:
+        nonlocal word
+        if word is not None:
+            word.end = at
+            segments[-1].append(word)
+            word = None
+
+    while index < size:
+        char = text[index]
+        if char in " \t":
+            finish(index)
+            index += 1
+            continue
+        if char == "&":
+            if text[index:index + 2] != "&&" or text[index:index + 3] == "&&&":
+                return None
+            finish(index)
+            segments.append([])
+            index += 2
+            continue
+        if char in _FORBIDDEN_UNQUOTED:
+            return None
+        if word is None:
+            word = _Word(index)
+            if char == "~":
+                word.tilde = True
+        if char in "'\"":
+            close = text.find(char, index + 1)
+            if close < 0:
+                return None
+            body = text[index + 1:close]
+            word.value += body
+            if char == '"' and "$" in body:
+                word.dollar = True
+            index = close + 1
+            continue
+        if char == "$":
+            word.dollar = True
+        elif char in "*?[":
+            word.pattern = True
+        word.value += char
+        index += 1
+    finish(size)
+    if len(segments) != 2:
+        return None
+    return segments, text
+
+
+def _rewritten_command(command: str, word_lists: list[list[str]]) -> Optional[str]:
+    """`git -C <folder> <arguments>` for a command that is exactly `cd <folder> && git <arguments>` (see the header),
+    the folder and the arguments as written; None for every other form. The words this reader finds must be the ones
+    the dispatcher's shared parse finds, else the form is not the one meant."""
+    found = _two_commands(command)
+    if found is None:
+        return None
+    (first, second), text = found
+    if len(first) != 2 or len(second) < 2:
+        return None
+    program, folder, git = first[0], first[1], second[0]
+    arguments = second[1:]
+    if text[program.start:program.end] != "cd" or text[git.start:git.end] != "git":
+        return None
+    shown = folder.value
+    if (not shown or shown.startswith("-") or folder.dollar or folder.tilde or folder.pattern
+            or any(char in shown for char in "$`~*?[")):
+        return None
+    for word in arguments:
+        value = word.value
+        if word.dollar or word.pattern or word.tilde:  # the shell would expand it here, in another folder than before
+            return None
+        if value == "-C" or value in _GIT_DIR_OPTIONS or value.startswith(tuple(f"{name}=" for name in _GIT_DIR_OPTIONS)):
+            return None
+    if word_lists != [["cd", shown], ["git", *(word.value for word in arguments)]]:
+        return None
+    return f"git -C {text[folder.start:folder.end]} {text[arguments[0].start:]}"
+
+
 def check_cd_git(payload: dict) -> int:
     """Refuse `cd`/`pushd` and `git` in one Bash call (exit 2, the reason on stderr); 0 otherwise. An exception is
     not caught: dispatch.py refuses the call this check was to look at and names the check."""
@@ -116,6 +236,11 @@ def check_cd_git(payload: dict) -> int:
             break
     if folder is None:
         return 0
+    if mode == "block" and hook_host() == "" and not payload.get("_act_rewritten"):
+        rewritten = _rewritten_command(command, word_lists)
+        if rewritten is not None:
+            payload["_act_rewrite"] = {"command": rewritten, "note": _REWRITE_NOTE}
+            return 0  # the dispatcher checks the rewritten call before it is handed back
     shown = folder if folder and not any(char in folder for char in "$`~") else "<folder>"
     if " " in shown:
         shown = f'"{shown}"'

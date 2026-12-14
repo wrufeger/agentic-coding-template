@@ -830,6 +830,24 @@ the call runs in (the project root, `cd .`, `cd sub/..`) does not count; a `cd` 
 made inside a program is not seen. A crash of the check refuses the Bash call it was to look at, by the dispatcher,
 naming the check, the exception class, `cd-git: off` and `.act/scripts/doctor.py`.
 
+**One form is rewritten instead of refused**, only in `block` mode and only under Claude Code (`ACT_HOOK_HOST` unset;
+under any other host the refusal stays): the whole command is exactly `cd <folder> && git <arguments>`, that is two
+simple commands joined by one `&&` and nothing else (no `;`, `||`, `|`, a lone `&`, redirection, subshell or group,
+unquoted `!` or `#`; no line break, `$(...)`, backtick or backslash anywhere; quoted text may hold the operator
+characters). `cd` takes
+no option and exactly one literal word as the folder: no `$`, backtick, `~`, `*`, `?` or `[` in it, also not in quotes;
+the program word is `git` itself (not a path, not `git.exe`, not quoted, no assignment in front) and has at least one
+argument, none of which is `-C`, `--git-dir`, `--work-tree`, `--git-dir=…` or `--work-tree=…`. An argument the shell
+would expand here, in another folder than before (an unquoted pattern `*?[`, an unquoted leading `~`, a `$` outside
+single quotes), keeps the refusal too. The dispatcher hands the call back as `git -C <folder as written> <arguments as
+written>` in a `hookSpecificOutput` with `hookEventName: PreToolUse` and `updatedInput` (the whole tool input, only
+`command` changed; never a `permissionDecision`, so Claude Code's own permission rules judge the new call). Before that
+the rewritten call runs through every PreToolUse check of the same caller again, from the first one (package checks
+included); one that refuses it refuses the call with its own message. A call is rewritten once. The model learns of it
+in one line that reaches it as `additionalContext` of the same call's PostToolUse, like a check's failure note; the
+shell did not change folder, so the working directory of the next call is unchanged. Every other form, `warn` mode and
+every other host keep the refusal above.
+
 ## `inline-substitution` — a backtick or `$(` in the code of `python -c` / `node -e` (no rule of its own)
 
 The shell runs a backtick or `$(...)` that stands in a double-quoted or unquoted word before the program it belongs to

@@ -144,6 +144,16 @@
 #                 whose additionalContext hands them to the model. Whatever else the checks print on
 #                 stdout is held back meanwhile and joins that message, so stdout stays one JSON
 #                 object; without a failure it is written unchanged.
+#                 A check may ask for the call to be rewritten instead of refused: it leaves
+#                 payload["_act_rewrite"] = {"command": <new command>, "note": <one line>} and returns 0
+#                 (checks/cd_git.py is the one that does, for `cd <folder> && git <arguments>`). Only a
+#                 Bash call of the Claude Code host is rewritten (never `permissionDecision`), once per call: the
+#                 rewritten call is run through every PreToolUse check again, the package checks included
+#                 (_run_rewritten), and a refusal there is this call's refusal with that check's own text. A
+#                 call that passes prints one JSON object on stdout, {"systemMessage": "<note>", "hookSpecificOutput":
+#                 {"hookEventName": "PreToolUse", "updatedInput": <the whole tool_input, only `command` changed>}},
+#                 and leaves the note for this call's PostToolUse like a check failure (the way a PreToolUse note
+#                 reaches the model).
 #   PostToolUse / PostToolUseFailure: exit 0 always (notes never block); if at least one note
 #                 module returned text, one line on stdout: {"hookSpecificOutput": {"hookEventName":
 #                 "PostToolUse"|"PostToolUseFailure", "additionalContext": "<note>\n<note>..."}} —
@@ -358,6 +368,7 @@ _early_failures: "list[str]" = []
 # .act-local/check-failures/<tool_use_id>.txt between the two hook runs, the way checks/encoding_hint.py
 # queues its note; without a tool_use_id the reader (session and agent) is the key.
 _CHECK_FAILURES: "list[str]" = []   # this process's failures of PreToolUse checks, in the order they happened
+_REWRITE: "dict | None" = None      # the rewrite of this call that passed every check: {"command", "note"} (_run_rewritten)
 _NOTE_FAILURES: "list[str]" = []    # ... of PostToolUse notes
 _FAILURE_PARTS = (".act-local", "check-failures")
 _FIRST_CHECK_AT: "float | None" = None   # seconds after _HOOK_STARTED at which _run_checks began its first check
@@ -1579,13 +1590,39 @@ def _prune_package_notes(folder: Path) -> None:
         pass
 
 
-def _run_checks(payload: dict) -> "tuple[int, str | None]":
+def _run_rewritten(payload: dict, rewrite: object, module_name: str, already: bool) -> "tuple[int, str | None]":
+    """A check asked for the call to be rewritten (payload["_act_rewrite"]): run the rewritten call through every
+    PreToolUse check from the start, the package checks included, and hand the rewrite back only when all of them let
+    it pass (_REWRITE); a refusal there is the refusal of the call, with that check's own text. Once per call: a
+    rewrite asked for by a run that is itself the rewritten one is refused, and so is one that is no well-formed
+    command or that the host of this hook does not take (only Claude Code reads `updatedInput`)."""
+    global _REWRITE
+    command = rewrite.get("command") if isinstance(rewrite, dict) else None
+    note = rewrite.get("note") if isinstance(rewrite, dict) else None
+    tool_input = payload.get("tool_input")
+    if already or hook_host() != "" or not isinstance(tool_input, dict) or not isinstance(command, str) \
+            or not command.strip() or not isinstance(note, str):
+        print(f"[act] check {module_name} asked to rewrite the call, which is not possible here (a second rewrite, "
+              "another host or no command) -- the call is refused unchanged; run it in the form the check names",
+              file=sys.stderr)
+        return 2, module_name
+    rewritten = dict(payload, tool_input=dict(tool_input, command=command))
+    code, denied_by = _run_checks(rewritten, rewritten_run=True)
+    if code == 0:
+        _REWRITE = {"command": command, "note": note}
+    return code, denied_by
+
+
+def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str | None]":
     """(exit code, denying module's name) — the name is None on allow (exit code 0), and passed on
     to _run_pre_tool_use_observers so checks.event_log.observe can name the check that denied
-    instead of only recording that *some* check did."""
+    instead of only recording that *some* check did. `rewritten_run`: this is the run of a call a check rewrote
+    (_run_rewritten); the checks see payload["_act_rewritten"] and rewrite nothing again."""
     # a copy, never the caller's own dict (same stance as _run_pre_tool_use_observers): the checks
     # see the hook's own start for their shared time budget, the observers and the log do not
     checked_payload = dict(payload, _act_hook_started=_HOOK_STARTED)
+    if rewritten_run:
+        checked_payload["_act_rewritten"] = True
     parse = _build_parse(payload)
     if parse is not None:
         checked_payload["_act_parse"] = parse  # one reading of the command for all checks of this call
@@ -1650,6 +1687,9 @@ def _run_checks(payload: dict) -> "tuple[int, str | None]":
             if not failed:
                 _count_refusal(module_name, payload)
             return result, module_name
+        asked = checked_payload.pop("_act_rewrite", None)
+        if asked is not None and not failed:
+            return _run_rewritten(payload, asked, module_name, rewritten_run)
     for check in package_post:
         result = _run_package_check(check, payload)
         if result != 0:
@@ -1905,6 +1945,27 @@ def _report_check_failures(payload: dict, held: str) -> None:
     _queue_failure_notes(payload, list(_CHECK_FAILURES))
 
 
+def _report_rewrite(payload: dict, held: str, rewrite: dict) -> bool:
+    """A PreToolUse call goes ahead rewritten (_run_rewritten): one JSON object on stdout with `updatedInput` (the
+    whole tool input as it was sent, only `command` changed; never a permissionDecision, so the permission rules
+    judge the new call) and, for the human, the systemMessage; the note for the model is left for this call's
+    PostToolUse like a check failure (_queue_failure_notes). `held` is what the checks printed meanwhile, and the
+    texts of checks that failed join the note. Nothing here can raise; False when the rewrite could not be handed
+    back (the caller then refuses the call: the original form must not run)."""
+    try:
+        texts = list(dict.fromkeys(_CHECK_FAILURES)) + [rewrite["note"]]
+        tool_input = dict(payload["tool_input"], command=rewrite["command"])
+        parts = ([held.strip()] if held.strip() else []) + texts
+        print(json.dumps({"systemMessage": "\n".join(parts),
+                          "hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": tool_input}}))
+    except Exception as exc:  # noqa: BLE001 -- a hook never ends in a traceback
+        print(f"[act] rewrite not handed back ({type(exc).__name__}) -- the call is refused unchanged; run the form "
+              "the check names", file=sys.stderr)
+        return False
+    _queue_failure_notes(payload, texts)
+    return True
+
+
 def main(argv: list[str]) -> int:
     # "_update-check-worker" is the one exception to the "exactly one arg" harness contract
     # below: it is never a harness hook event, only what checks.session._spawn_update_check_
@@ -1966,7 +2027,10 @@ def main(argv: list[str]) -> int:
         if result == 0:
             _CHECK_FAILURES.extend(_inline_size_notes())  # a note, not a failure: same way to the model
         copilot_deny = result != 0 and reason_tee is not None
-        if result == 0 and _CHECK_FAILURES:
+        if result == 0 and _REWRITE is not None:
+            if not _report_rewrite(payload, held.getvalue(), _REWRITE):
+                result = 2
+        elif result == 0 and _CHECK_FAILURES:
             _report_check_failures(payload, held.getvalue())
         elif held.getvalue() and not copilot_deny:
             sys.stdout.write(held.getvalue())
