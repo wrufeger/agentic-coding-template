@@ -4205,7 +4205,7 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
     lines.append("")
     for gap in gaps:
         if gap.mark_only:
-            lines.append(f"- ## {gap.heading}: " + actlib.localized(
+            lines.append(f"- `## {gap.heading}`: " + actlib.localized(
                 language,
                 f"the mark `<!-- act:{gap.mark} -->` is missing; if the section exists under any heading, English or "
                 "translated, only the mark is missing",
@@ -4213,11 +4213,11 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
                 "englisch oder übersetzt, fehlt nur die Marke"))
         elif gap.whole:
             rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
-            lines.append(f"- ## {gap.heading} " + actlib.localized(language, "(whole section)", "(ganzer Abschnitt)")
+            lines.append(f"- `## {gap.heading}` " + actlib.localized(language, "(whole section)", "(ganzer Abschnitt)")
                          + ": " + rows)
         else:
             rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
-            lines.append(f"- ## {gap.heading}: {rows}")
+            lines.append(f"- `## {gap.heading}`: {rows}")
     lines += ["", "## " + actlib.localized(language, "Open", "Offen"), "", actlib.localized(
         language,
         "The assistant adds them in `language-docs`: rows into the matching section, a missing section with its "

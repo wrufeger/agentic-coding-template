@@ -77,7 +77,9 @@ unless its name starts with an open task's id or `act-local-keep` lists it. Deta
 summary: bounded assignment, evidence, no commits, no docs/ai/, read-only git, tests only on a Tests: line, nothing outside the Write scope, no sub-workers
 
 A worker (sub-agent) works from a bounded assignment and returns its whole result **plus evidence**
-— at most 40 lines, no raw dumps, never "see above", every assumption marked **assumption**. It never
+— in the reply itself, not in a file (a tool may refuse a sub-agent's report file; the throwaway folder holds
+working material such as output, probes and clones, never the result) — at most 40 lines, no raw dumps, never
+"see above", every assumption marked **assumption**. It never
 commits, never writes to `docs/ai/`, never starts another worker (a better split goes into its
 result), reports a refused access as `R-safe-access-refused` says, and never asks the human directly:
 open questions and faults it notices in how the work runs (`R-work-process-error`) come back with its

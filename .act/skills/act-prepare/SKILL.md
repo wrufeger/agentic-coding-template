@@ -19,7 +19,8 @@ below.
 
 1. **Bound the scope** — what's in, what's explicitly not, both written down.
 2. **Research what exists, in parallel** — several `explorer` roles in one message (the main session
-   reads only their results, `R-cost-delegate`): what already exists, which files are affected, does
+   reads only their results, `R-cost-delegate`; "not there yet" needs the searches and hit counts the explorer
+   role asks for): what already exists, which files are affected, does
    anything in `docs/project/decisions.md` conflict, where does the code differ from the docs. The
    explorer also greps `docs/project/learnings/` (headers `area:`, `tags:`) for the topic and reads
    only the hits; a note whose `retire_when` is met gets reported, not followed.

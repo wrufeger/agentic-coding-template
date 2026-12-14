@@ -26,11 +26,14 @@ so and stop.
 1. **Plan.** `python .act/scripts/entries.py compact --plan` lists what would be merged and writes
    nothing. Entries archived within the last 7 days and `archive/legacy/` stay as they are. Anything
    not committed stops the run: commit pending archive changes first, the full text must be in Git.
-2. **Merge.** `python .act/scripts/entries.py compact`. It writes
+2. **Merge.** `python .act/scripts/entries.py compact > .act-local/tmp/<YYYYMMDD>-compact/out.txt` (create the
+   folder first; the script prints a line per merged entry, which stays out of the context). It writes
    `archive/<Q|T|B|U|other|ledger>-<YYYY-MM>.md`, one section per entry in full, names the commit that
    still holds the single files, and rewrites links. For every month with a Q, T, B or U section it
    writes the overview `archive/<YYYY-MM>.md`, one line per entry with a link to its section, or adds
-   the missing lines to an existing one. Stage every path it prints.
+   the missing lines to an existing one. Read the `left … compare by hand` notes at the top of the file and its
+   last line (the files written), and stage every path the file names; after step 3, remove the folder with
+   `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-compact`.
 3. **Check.** `python .act/scripts/compact_check.py` compares each section with its original from
    Git (ids, hashes, versions, dates, paths, numbers, the human's lines), the overview with the
    month's ids, and every single file the merge commit held against the sections (a deleted section

@@ -559,20 +559,22 @@ def count_backlog(root: Path) -> int:
 
 def answer_in_file(body: str) -> bool:
     """True when text stands under the last answer label (`**Answer:**`, `**Antwort:**`) outside a fenced
-    code block: on the label's own line after it, or on a later line. Blank lines and spaces are no answer."""
+    code block: on the label's own line after it, or on a later line. Blank lines and spaces are no answer, nor
+    is the line that opens a fence."""
     fence: actlib.FenceState = None
     found = False
     last = ""
     for line in body.split("\n"):
         line = line.rstrip("\r")
-        if fence is None:
+        after = actlib.fence_step(fence, line)
+        if fence is None and after is None:
             match = ANSWER_LABEL_RE.match(line)
             if match:
                 found, last = True, match.group(1).strip()
                 continue
             if found and line.strip():
                 last += line.strip()
-        fence = actlib.fence_step(fence, line)
+        fence = after
     return found and bool(last)
 
 

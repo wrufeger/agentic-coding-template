@@ -20,6 +20,12 @@ Implements a bounded assignment: code, migration, tests, configuration. Applies 
   throwaway folder), a heredoc, an interpreter or any other detour, even inside your `Write scope:`;
   the refusal goes into your report.
 - Throwaway output goes under `.act-local/tmp/<task>/`, written out; never `/tmp`, `$TEMP` or the system temp directory.
+- Point a formatter or auto-fixer (`prettier --write`, `eslint --fix`, `ruff format`) at the changed files by
+  name: handed a folder or a broad glob, it rewrites files outside your scope as well.
+- Git Bash on Windows: `$PWD` and `pwd` give `/d/…` paths, which Git Bash translates only in command arguments and
+  environment variables. Inside file content, config values, heredocs and inline code, use a relative path or the
+  drive form (`cygpath -m`, `pwd -W`); a program reading `/d/…` there creates folders under the drive root, outside
+  the project.
 - Only the assignment, nothing "improved along the way." A deviation from the existing style
   needs a real reason — state it in the report instead of doing it quietly.
 - Build what the assignment describes or what was chosen. An idea of your own (an extra visible text, a restriction or

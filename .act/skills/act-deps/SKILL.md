@@ -26,7 +26,9 @@ entry differently if it should not count as covering the whole check.
    proposal. Per package also look for the framework's own update command (for example `nuxi upgrade`,
    `ng update`) and note it.
 2. Split: patch/minor bundle into one step; every major is its own step with its own commit, never
-   combined.
+   combined. A high or critical finding the lockfile carries before the plan, fixed only by a later step, moves
+   forward: its patched version (a transitive or minimal bump) joins the first step that touches the lockfile,
+   or, where only a major fixes it, that major is planned first; the plan names it (step 5 applies it so).
 3. **Propose before applying.** File the split from step 2 as an inbox entry — the patch/minor
    bundle plus one line per major — and wait for the human's answer before executing any of it;
    prepared, not applied, until then.
@@ -51,7 +53,8 @@ together, prepare the migration, and let the check run in step 6 stand as the pr
 
 Accepted findings (`docs/ai/local/security-accepted.md`) are keyed by the id the scanning tool reports:
 `npm audit` uses numbers, osv-scanner and `pnpm audit` use GHSA ids — after a change of package manager,
-re-key the entries, or they no longer match.
+re-key the entries, or they no longer match. Only the human adds an entry there; the assistant never files one to
+get a commit past the gate.
 
 ## Limits
 

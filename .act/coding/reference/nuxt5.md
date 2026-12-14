@@ -36,7 +36,7 @@ Strict nonce CSP in dev: the dev error badge takes the nonce set in `render:html
 
 ## Keep-alive after an early rejection
 
-Keep-alive after an early rejection (413, 401) with an unread body needs no stopgap: the hang is fixed upstream (the body stream is created only when read, in the shared body-buffering wrapper; in Nuxt 4.7.0). Checked on nightly `5.0.0-2611281251` without any workaround: no hang with a handler or a middleware, one keep-alive socket reused, eight parallel raw clients. Remove a `Connection: close` stopgap from that nightly on and note it in the upgrade log.
+Keep-alive after an early rejection (413, 401) with an unread body needs no stopgap: the hang is fixed upstream (the body stream is created only when read, in the shared body-buffering wrapper; in Nuxt 4.7.0). Checked on nightly `5.0.0-2611281251` without any workaround: no hang with a handler or a middleware, one keep-alive socket reused, eight parallel raw clients. Remove a `Connection: close` stopgap from that nightly on and note it in the upgrade log; keeping it is not the safe side, since closing the socket while a client is still uploading a large body costs parallel clients their response (`ECONNRESET`).
 
 Test the keep-alive case with a POST over the limit followed by a second request through the same agent: it checks that the upstream fix holds. The dev case needs several raw `node:http` clients with `agent: false` in parallel against `nuxt dev`, sending a body just above the limit; a probe with keep-alive clients only does not find it.
 

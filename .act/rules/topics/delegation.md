@@ -28,7 +28,9 @@ the checks' parsing details stand in `topics/checks.md` § `R-cost-delegate` and
 
 Before a `builder` assignment, find the tests, probes and checks that already pin the behavior concerned and name
 their assertions in the assignment; decide the design's edge cases first or ask the human; state each check
-criterion as a command with its expected output.
+criterion as a command with its expected output. When the assignment alters a shared type or the signature of a
+function, look up where the code uses it (skip generated output, installed packages and caches) and list each use
+as `path:line`; a file found there either joins the `Write scope:` or the assignment says why it stays out.
 
 ## Cutting assignments
 

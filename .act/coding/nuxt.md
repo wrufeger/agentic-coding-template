@@ -145,16 +145,21 @@ summary: ESLint with `@nuxt/eslint` plus Prettier, whichever the project has set
 
 ## `CR-nuxt-tests` — Unit and end-to-end tests
 
-summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, seeding under `fullyParallel`, closed browser contexts, the local typecheck that leaves `.nuxt/` alone
+summary: vitest/Playwright by default, but whichever suite the project runs must pass; anchored locators, isolated parallel test servers, seeding under `fullyParallel`, closed browser contexts, the local typecheck that leaves `.nuxt/` alone, local unit runs in the CI job's environment
 
 - `vitest` for unit and component tests, `@playwright/test` for end-to-end tests — the template's usual choice; a
   different runner the project has installed and configured (Selenium, Nightwatch, Cypress) is used instead
   (`R-code-tools`).
 - Whichever test suites the project actually has exist and run; a change that breaks them is not done.
-- After a red run, rerun the last failed tests first (Playwright `--last-failed`, Vitest `--lastFailed`), then
-  everything. Tests that depend on another group (a setup or login project) must not drop silently after a failure:
+- After a red run, rerun the failed tests alone first (Playwright `--last-failed`, Vitest `--lastFailed`); once they
+  pass, the tiers of `R-code-commit` follow (affected tests, lint and typecheck within a step, the test command before
+  a commit), the whole suite only where that rule names it (before a push, after a framework or dependency update).
+  Tests that depend on another group (a setup or login project) must not drop silently after a failure:
   run the dependent group once more without the dependency and merge the reports. Stop after N failures (Playwright
   `--max-failures`/`-x`, Vitest `--bail`) only where the project wants it; it hides every further failure.
+- Local unit runs match the CI unit job: variables that job never sets are deleted from `process.env` in the test
+  config before the test workers spawn, since they copy the parent's environment; a test relying on such a variable
+  defines it in its own setup.
 - With Playwright `fullyParallel`, `beforeAll` runs once per worker, not per file, so a seed there runs several times
   at once against the same test database. Seed in `beforeAll` only when all tests of the file share one worker
   (`fullyParallel` off, or `test.describe.configure({ mode: 'serial' })`); otherwise seed per test or idempotently, and

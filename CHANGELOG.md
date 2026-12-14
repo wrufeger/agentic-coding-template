@@ -11,6 +11,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ## [Unreleased]
 
 ### Added
+- `act-a11y`: without `axe-core`, a fallback with the browser tool's own checks (accessibility tree, contrast walk, Tab walk), each proven once on a planted case, and one hint that axe can be added.
+- `worker-cap` reads `Cap: ~120` as 120 and notes a `Cap:` line it cannot read, naming the cap that applies instead; no verdict changes.
 - Skill `act-security`: the whole-project security check (secret scan of every file, dependency scan, Semgrep when installed, a `reviewer` pass); due every 90 days in `recurring.md`, migration `020` adds the row once.
 - `security_secrets.py` scans every tracked or untracked, not ignored file with the patterns and exceptions of `secret-scan`; it prints path, line and kind, never any part of the value.
 - Doctor check `entries-stale` (default 60 days, `off`): open tasks, backlog items, questions and todos without a dated sign of life, the ten oldest; planned ones and those waiting on an open entry are skipped.
@@ -65,6 +67,12 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
 
 ### Changed
+- `R-role-worker`: a worker's result comes in its reply, never as a file; its throwaway folder holds working material only.
+- `R-work-handover`: an instruction that lifts the token limit up to a named end holds until then, recorded with date and hour in the task state.
+- `R-cost-delegate`, `topics/delegation.md`: before a `builder` assignment, list where the code uses a shared type or function it alters; each such file joins the scope or is named.
+- Roles: `explorer` gives its searches and hit counts for an absence finding (asked for in `act-idea`, `act-prepare`); `builder` runs formatters on named files and writes drive or relative paths into files under Git Bash.
+- `CR-nuxt-tests`: local unit runs drop the variables the CI unit job does not set. `CR-nuxt5-channel`: `engines.node` and the peers follow the nightly instead of fixed Node minimums.
+- `act-deps`: a high or critical finding already in the lockfile moves into the first step that touches it; only the human adds accepted findings. `act-compact`: the merge output goes to a throwaway file.
 - `act-release` step 3 runs `act-security` with scope `since <latest tag>`; the blocking rule and the lower-severity list live in that skill now.
 - The `cd-git` row in `config.md` names the rewrite of the plain form `cd <folder> && git …` to `git -C`.
 - `cd-git`: in `block` mode under Claude Code, a call that is just `cd <folder> && git <arguments>` runs as `git -C <folder> <arguments>` once all other checks pass it, instead of being refused; any other form is refused as before.
@@ -117,6 +125,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
 
 ### Fixed
+- `CR-nuxt-tests`, `CR-python-tests`: after a red run the failed tests run alone, then the tiers of `R-code-commit`; the old "then everything" contradicted it.
+- `handover.py`: `answered-inbox` also names an open question with an answer written in the file; `board.py` no longer counts a fence opener as answer text.
+- `doctor.py`: the config-scaffold todo lists missing sections with the heading in backticks, not as a Markdown heading inside a list.
+- `reference/nuxt5.md`: keeping the keep-alive stopgap is no safe default on a fixed nightly; it costs parallel clients their response.
 - `worker-run-watch`: a writing call of the main session marks its activity at its start, so a finding whose worker call ends while that call still runs is `author uncertain`; a call spanning the whole window stays invisible.
 - `commit-hashes`: a hash in backticks directly behind the word `Sitzung` or `session` (any case, spaces and at most one colon between) draws no note; any other hash, also a second one in the same text, keeps it.
 - Board: an open `by: assistant` todo whose `for:` names another identity counts under "For others"; own-work todos no longer make a task they name count as waiting; migrations 014 and 017 show a purpose in `--plan`.

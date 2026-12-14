@@ -158,7 +158,12 @@ _DEFAULT_CAP = _TIER_DEFAULT_CAPS[_DEFAULT_TIER]
 # trailing "." after the number (as in "Cap: 95.") is simply not part of \d+ and left alone.
 _KEY_BOUNDARY = r"(?:^[ \t]*(?:[-*]\s+)?|(?<=[·|;,])\s*)"
 _CAP_LINE_RE = re_compile(
-    _KEY_BOUNDARY + r"(?:\*\*|__)?Cap(?:\*\*|__)?:(?:\*\*|__)?\s*(\d+)",
+    _KEY_BOUNDARY + r"(?:\*\*|__)?Cap(?:\*\*|__)?:(?:\*\*|__)?\s*~?\s*(\d+)",
+    IGNORECASE | MULTILINE,
+)
+# The `Cap:` key alone, with the rest of its line: finds a cap line whose value _CAP_LINE_RE cannot read.
+_CAP_KEY_RE = re_compile(
+    _KEY_BOUNDARY + r"((?:\*\*|__)?Cap(?:\*\*|__)?:[^\n]*)",
     IGNORECASE | MULTILINE,
 )
 _TIER_LINE_RE = re_compile(
@@ -638,8 +643,38 @@ def note_scope_bracket_hint(payload: dict) -> Optional[str]:
         return None
 
 
+def note_unreadable_cap(payload: dict) -> Optional[str]:
+    """One note to the orchestrator after the Agent/Task call that started a worker whose assignment has a `Cap:` key
+    line without a number the check can read (`Cap: many`, `Cap: ~`): it names that line and the cap that applies
+    instead (the default of the tier or role). No verdict changes. Off with `worker-cap` = off."""
+    if _is_worker(payload):
+        return None
+    tool_input = payload.get("tool_input")
+    if payload.get("tool_name") not in _WORKER_TOOL_NAMES or not isinstance(tool_input, dict):
+        return None
+    prompt = tool_input.get("prompt")
+    if not isinstance(prompt, str) or _CAP_LINE_RE.search(prompt):
+        return None
+    key = _CAP_KEY_RE.search(prompt)
+    if not key:
+        return None
+    try:
+        if _check_mode(actlib.read_config(), "worker-cap", default="block") == "off":
+            return None
+        role = _start_role(tool_input)
+        cap = _parse_cap_and_tier(prompt, role)
+    except (OSError, ValueError) as exc:
+        print(f"[act] unreadable-cap note skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None
+    line = key.group(1).strip()[:80]
+    return (f"[act] `{line}` has no number the cap check can read; the cap that applies instead is {cap} "
+            f"(default of the tier or role{f' {role}' if role else ''}) — write it as `Cap: <n>`")
+
+
 def note_worker_cap(payload: dict) -> Optional[str]:
-    """The PostToolUse entry of this module (dispatch.py's _POST_TOOL_USE_NOTES): the cap hints (_note_cap) and the
-    one-time bracket hint (note_scope_bracket_hint), joined when both are due."""
-    notes = [note for note in (_note_cap(payload), note_scope_bracket_hint(payload)) if note]
+    """The PostToolUse entry of this module (dispatch.py's _POST_TOOL_USE_NOTES): the cap hints (_note_cap), the
+    one-time bracket hint (note_scope_bracket_hint) and the unreadable-cap note (note_unreadable_cap), joined when
+    due."""
+    notes = [note for note in (_note_cap(payload), note_scope_bracket_hint(payload), note_unreadable_cap(payload))
+             if note]
     return "\n".join(notes) if notes else None

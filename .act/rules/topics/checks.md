@@ -894,7 +894,8 @@ script (under `.act/hooks/checks/`, named in each bullet); this section keeps wh
 **`Cap:`** (`worker-cap`)
 - Recognized on its own line or right after a `·`/`|`/`;`/`,` further into a line, so a compact header works
   (`Tier: standard · Estimate: ~30 min · ~400k tkn fresh · ~8M tkn cache · Cap: 95.`); `Write scope:` and `Tests:` are
-  read only at the start of a line.
+  read only at the start of a line. The number may follow a `~` (`Cap: ~120` is 120); a `Cap:` line with no readable
+  number gets a note to the orchestrator after the start call, naming the cap that applies instead.
 - Without the line the default of the tier applies (`light` 10, `standard` 40, `elevated` 60, `high`/`expert` 80): the
   tier of a `Tier:` line, else of the worker's role, else `standard`. Role table (a `-high` variant counts as its base
   role), the tier `docs/ai/config.md` § Roles sets for a role and the fallback for an unknown `Tier:` word: header of

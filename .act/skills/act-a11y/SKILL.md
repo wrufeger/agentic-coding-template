@@ -14,7 +14,11 @@ still be unusable.
    worked through.
 2. **Measure automatically where possible**, e.g. an `axe-core` run via a browser-automation tool
    against the running page — catches missing labels, low contrast, duplicate IDs, missing
-   language tags. Green there is not "accessible", only part of it.
+   language tags. Green there is not "accessible", only part of it. Without `axe-core` installed (never
+   installed unasked, `R-code-tools`), fall back on the browser tool's own means: the accessibility tree
+   or an aria snapshot for names and landmarks, a contrast check that walks up to the first opaque background,
+   a Tab walk that records the computed focus style. Prove each of these checks once against a planted case
+   before trusting a clean result. Say once, not on every run, that axe can be added as a dev dependency.
 3. **Check by hand what no tool sees**, heaviest first: keyboard (every control reachable with Tab,
    operable with Enter/Space, content order, no trap you can't tab out of); focus (visibly marked,
    moves into a dialog on open and back on close); structure (headings without skipped levels, a

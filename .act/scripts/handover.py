@@ -82,18 +82,11 @@ def started_tasks(root: Path) -> list[dict]:
 
 
 def answered_inbox(root: Path) -> list[str]:
-    """File names of inbox entries with `status: answered`."""
-    inbox = root / actlib.INBOX_DIR
-    names: list[str] = []
-    if not inbox.is_dir():
-        return names
-    for path in sorted(inbox.glob("*.md")):
-        if path.name.lower() == "readme.md":
-            continue
-        match = board.STATUS_RE.search(_read_header(path))
-        if match and match.group(1).lower() == "answered":
-            names.append(path.name)
-    return names
+    """File names of inbox entries with `status: answered`, and of open questions that already have text
+    under their last answer label (the detection of board.read_inbox_entries)."""
+    entries = board.read_inbox_entries(root) or []
+    return sorted(entry["path"].name for entry in entries
+                  if entry["status"] == "answered" or entry["answer_in_file"])
 
 
 def collect(root: Path) -> dict:

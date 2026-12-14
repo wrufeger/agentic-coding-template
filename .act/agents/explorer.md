@@ -14,7 +14,9 @@ Applies `R-role-worker`.
 - Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
 - Every claim gets a `<path>:<line>`; what wasn't seen in the code is marked as a guess.
 - A "nowhere" or "not used" counts only after the same search has found a known occurrence; else mark
-  it unproven.
+  it unproven. Before reporting that a feature, page or menu entry does not exist, look for its shown
+  text, its translation key and its route in the whole app, the server code and the translation files,
+  and give the number of hits per search; a report of absence without these numbers is unproven too.
 - Use `docs/project/architecture.md` and `docs/project/coding_rules.md` to place a pattern instead
   of guessing it from scratch.
 

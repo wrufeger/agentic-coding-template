@@ -15,7 +15,7 @@ Reported cases, checks tied to a named nightly and workarounds with an upstream 
 
 ## `CR-nuxt5-channel` — Nightly channel and versions
 
-summary: `nuxt-nightly@5x` as a tag, the lockfile as the only pin, pnpm re-resolving the tag, the nightly's `vue` range, majors in step with Nuxt, `nuxt prepare` run by hand, DevTools explicit
+summary: `nuxt-nightly@5x` as a tag, the lockfile as the only pin, pnpm re-resolving the tag, the nightly's `vue` range and peers, `engines.node` from the nightly, majors in step with Nuxt, `nuxt prepare` run by hand, DevTools explicit
 
 - Until the stable release, list `nuxt` as `"npm:nuxt-nightly@5x"` — a tag, never a build number. If `npm install`
   (`pnpm install`) writes a fixed version, set it back to `@5x` by hand and install again (with pnpm that install is
@@ -25,7 +25,8 @@ summary: `nuxt-nightly@5x` as a tag, the lockfile as the only pin, pnpm re-resol
   from `CR-nuxt5-checks`.
 - Direct dependencies that Nuxt brings along stay on the same major as Nuxt does (e.g. `vue-router` 5,
   `@unhead/vue` 3); after every update, `npm ls <package>` (`pnpm why <package>`) shows one copy of each.
-- Node 22.21 or 24.11 at least.
+- The project's `engines.node` follows the nightly's `engines.node` (`npm view <nightly>@<version> engines`); compare
+  them after every move and raise the project's (and `.nvmrc`, where there is one) in the same commit.
 - Install `@nuxt/devtools` explicitly as a devDependency; run it only in the dev server and only with
   `NUXT_DEVTOOLS=1`, and confirm each browser once with the code from the dev terminal. Never set
   `devtools.disableAuthorization`.
@@ -38,7 +39,9 @@ summary: `nuxt-nightly@5x` as a tag, the lockfile as the only pin, pnpm re-resol
 - A nightly can raise its `vue` range and peer ranges such as `vue-router`, also within a major; a project entry
   left on the old minimum keeps a second copy. After every move, read the nightly's ranges (`npm view
   <nightly>@<version> dependencies.vue peerDependencies`, `pnpm view` alike), raise your entries to them, then `npm ls vue` /
-  `pnpm why vue` (and for `vue-router`) shows one version.
+  `pnpm why vue` (and for `vue-router`) shows one version. Packages Nuxt used to ship as its own
+  dependencies (`vue`, `nitro`, `vue-router`) can turn into peers of a newer nightly; after each move, list its
+  `peerDependencies` and make every one the project relies on a direct entry in `package.json`.
 - Run `nuxt prepare` yourself after every update or install: the root `postinstall` does not always run, and lint
   then runs silently against an old generated ESLint config (see `.act/coding/reference/nuxt5.md` § `nuxt prepare`
   after an update or install).
