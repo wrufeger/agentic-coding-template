@@ -59,10 +59,11 @@ production data only with the human's dated approval (`R-safe-approval`).
 
 ## `R-safe-no-shell-delete` — No recursive delete via shell
 
-summary: recursive deletes via language means, not a shell command; no unguarded variable in a delete target
+summary: recursive deletes via language means, not a shell command; a fixed path or guarded variable advised for other delete commands
 
 No recursive deletion through a shell command: use the language's own means (`shutil.rmtree`) or go
-file by file. No delete command takes an unguarded variable in its target: `"${D:?}"` or a fixed path.
+file by file. Any other delete command is better given a fixed path or a guarded variable (`"${D:?}"`) as its
+target; that part is advice, `recursive-delete` checks only the recursive forms.
 
 ## `R-safe-git-metadata` — No writing of hooks, repository config or Claude settings
 

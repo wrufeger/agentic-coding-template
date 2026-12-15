@@ -1185,7 +1185,7 @@ def cmd_state(root: Path, raw_id: str, text_words: list[str], wait: bool = False
     entry_id = _entry_id(_safe_read(path) or "") or _canonical_id(raw_id.strip())
     suffix = " — task marked started" if started else ""
     if link:
-        print(f"entries: state for {entry_id} not written ({link}){suffix}")
+        print(f"entries: state for {entry_id} not written ({link})")
     else:
         print(f"entries: appended state for {entry_id} to {_rel(state_path, root)}{suffix}")
     return 0

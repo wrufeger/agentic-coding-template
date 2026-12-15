@@ -645,15 +645,18 @@ def note_scope_bracket_hint(payload: dict) -> Optional[str]:
 
 def note_unreadable_cap(payload: dict) -> Optional[str]:
     """One note to the orchestrator after the Agent/Task call that started a worker whose assignment has a `Cap:` key
-    line without a number the check can read (`Cap: many`, `Cap: ~`): it names that line and the cap that applies
-    instead (the default of the tier or role). No verdict changes. Off with `worker-cap` = off."""
+    line without a number above 0 the check can read (`Cap: many`, `Cap: ~`, `Cap: 0`): it names that line and the
+    cap that applies instead (the default of the tier or role). No verdict changes. Off with `worker-cap` = off."""
     if _is_worker(payload):
         return None
     tool_input = payload.get("tool_input")
     if payload.get("tool_name") not in _WORKER_TOOL_NAMES or not isinstance(tool_input, dict):
         return None
     prompt = tool_input.get("prompt")
-    if not isinstance(prompt, str) or _CAP_LINE_RE.search(prompt):
+    if not isinstance(prompt, str):
+        return None
+    readable = _CAP_LINE_RE.search(prompt)  # the line _parse_cap_and_tier reads
+    if readable and readable.group(1).strip("0"):  # a digit other than 0; no int() of a huge value
         return None
     key = _CAP_KEY_RE.search(prompt)
     if not key:
@@ -667,7 +670,7 @@ def note_unreadable_cap(payload: dict) -> Optional[str]:
         print(f"[act] unreadable-cap note skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None
     line = key.group(1).strip()[:80]
-    return (f"[act] `{line}` has no number the cap check can read; the cap that applies instead is {cap} "
+    return (f"[act] `{line}` has no number above 0 the cap check can read; the cap that applies instead is {cap} "
             f"(default of the tier or role{f' {role}' if role else ''}) — write it as `Cap: <n>`")
 
 

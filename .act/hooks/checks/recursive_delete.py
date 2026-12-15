@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 #
 # Purpose: Check — a recursive delete run from the shell (PreToolUse, R-safe-no-shell-delete).
-#          R-safe-no-shell-delete: "No `rm -rf` from the shell ...
-#          clean up with the language's own means (`shutil.rmtree` in Python) or file by file."
+#          R-safe-no-shell-delete: "No recursive deletion through a shell command: use the
+#          language's own means (`shutil.rmtree`) or go file by file." The rule's advice on a
+#          guarded variable in other delete targets is not checked here.
 #          For **everyone**, orchestrator included — a shell-level recursive delete is
 #          the risk this check exists for regardless of who runs it. `python -c
 #          "shutil.rmtree(...)"` is deliberately never matched: it is the recommended way and is

@@ -304,6 +304,16 @@ class _Places:
     readonly: list[str] = field(default_factory=list)
     # Entries with glob characters (`outside-root-allow`): (compiled pattern, read-only).
     patterns: list[tuple[re.Pattern, bool]] = field(default_factory=list)
+    # The places the owner or the project opened, as written for a refusal message (project root, `outside-root-allow`
+    # entries, `permissions.additionalDirectories`): (text with forward slashes, read-only). No built-in place.
+    named: list[tuple[str, bool]] = field(default_factory=list)
+
+    def add_named(self, text: str, read_only: bool = False) -> None:
+        if text.startswith(_POSIX_PREFIX):  # a POSIX-rooted entry on Windows: shown as written, without the mark
+            text = text[len(_POSIX_PREFIX):]
+        item = (_forward(text).rstrip("/") or "/", read_only)
+        if item not in self.named:
+            self.named.append(item)
 
     def add(self, key: Optional[str], read_only: bool = False) -> None:
         if not key:
@@ -711,8 +721,8 @@ def _program_folder_entry(part: str, key: str, root: Path) -> bool:
     return not (home_key and _under(key, home_key))
 
 
-def _allow_entries(value: str, root: Path) -> list[tuple[str, bool, bool]]:
-    """The (key or glob regex source, read-only, is a pattern) triples of the `outside-root-allow`
+def _allow_entries(value: str, root: Path) -> list[tuple[str, bool, bool, str]]:
+    """The (key or glob regex source, read-only, is a pattern, text to show) tuples of the `outside-root-allow`
     value: `none` or empty = nothing. An entry with glob characters opens only what its pattern hits
     (`../zone/o*` the folders of `zone` that start with `o`, never `zone` itself). An entry that is an
     absolute path outside the project and the home directory is read-only whatever follows it (see
@@ -720,7 +730,7 @@ def _allow_entries(value: str, root: Path) -> list[tuple[str, bool, bool]]:
     text = value.strip().strip("`").strip()
     if not text or text.lower() == "none":
         return []
-    entries: list[tuple[str, bool, bool]] = []
+    entries: list[tuple[str, bool, bool, str]] = []
     for part in text.split(","):
         part = part.strip().strip("`").strip()
         read_only = False
@@ -736,20 +746,24 @@ def _allow_entries(value: str, root: Path) -> list[tuple[str, bool, bool]]:
             base = _resolve_key(directory or ".", str(root), False, "file")
             if base:
                 entries.append((_forward(base).rstrip("/") + "/" + _forward(os.path.normcase(part[len(directory):])),
-                                read_only, True))
+                                read_only, True, part))
             continue
-        key = _resolve_key(part, str(root), False, "file")
+        resolved = _resolve_text(part, str(root), False, "file")
+        key = _key(resolved) if resolved else None
         if key:
-            entries.append((key, read_only or _program_folder_entry(part, key, root), False))
+            entries.append((key, read_only or _program_folder_entry(part, key, root), False, resolved or part))
     return entries
 
 
 def _build_places(root: Path, payload: dict, config: dict) -> _Places:
     places = _Places()
     places.add(_resolve_key(str(root), None, False))
+    places.add_named(str(root))
+    external: list[Path] = []
     try:
         for directory in _external_directories(root):
             places.add(_key(directory))
+            external.append(directory)
     except Exception:  # noqa: BLE001 - a broken settings file opens nothing, it breaks nothing
         pass
     for temp_root in _system_temp_roots():
@@ -773,11 +787,14 @@ def _build_places(root: Path, payload: dict, config: dict) -> _Places:
                 if first and separator:  # a file inside the project folder, not the folder itself
                     places.add(projects + os.sep + first)
     places.add(_marker_target(root))
-    for key, read_only, is_pattern in _allow_entries(str(config.get("outside-root-allow", "")), root):
+    for key, read_only, is_pattern, shown in _allow_entries(str(config.get("outside-root-allow", "")), root):
         if is_pattern:
             places.add_pattern(_glob_regex(key), read_only)
         else:
             places.add(key, read_only=read_only)
+        places.add_named(shown, read_only)
+    for directory in external:
+        places.add_named(str(directory))
     return places
 
 
@@ -2948,7 +2965,22 @@ def _project_root() -> Optional[Path]:
     return None
 
 
-def _message(findings: list[_Finding], tool: str, mode: str, hint: str = "") -> str:
+_ALLOWED_SHOWN = 6  # places named in a refusal message; the rest is counted
+
+
+def _allowed_places_text(places: Optional[_Places]) -> str:
+    """` (allowed: <place>, <place> (read-only), +<n> more)`: the places the project and its owner opened, or ""."""
+    if places is None or not places.named:
+        return ""
+    items = [f"{text} (read-only)" if read_only else text for text, read_only in places.named[:_ALLOWED_SHOWN]]
+    if len(places.named) > _ALLOWED_SHOWN:
+        items.append(f"+{len(places.named) - _ALLOWED_SHOWN} more")
+    return f" (allowed: {', '.join(items)})"
+
+
+def _message(
+    findings: list[_Finding], tool: str, mode: str, hint: str = "", places: Optional[_Places] = None,
+) -> str:
     lead = "[act] warning --" if mode == "warn" else "[act] outside-root refused --"
     first = findings[0]
     shown = f"`{first.raw}`" if first.raw.replace("\\", "/") == first.shown else f"`{first.raw}` ({first.shown})"
@@ -2965,7 +2997,10 @@ def _message(findings: list[_Finding], tool: str, mode: str, hint: str = "") -> 
         )
     else:
         action = "writes" if first.write else "reads"
-        what = f"{tool} {action} {shown}, outside the project and its allowed places (R-safe-outside-root)."
+        what = (
+            f"{tool} {action} {shown}, outside the project and its allowed places{_allowed_places_text(places)} "
+            "(R-safe-outside-root)."
+        )
         ways = (
             "Ways out, only on the owner's word for this case (never add one yourself): an entry in "
             "`outside-root-allow` (docs/ai/config.md § Checks; `<path>` or `<path> (read)`; for a program "
@@ -3030,7 +3065,7 @@ def check_outside_root(payload: dict) -> int:
     if not judge.found:
         return 0
     hint = _url_loop_hint(shell[1], judge.found) if shell is not None and tool != "PowerShell" else ""
-    message = _message(judge.found, tool, mode, hint)
+    message = _message(judge.found, tool, mode, hint, places)
     if mode == "warn":
         # the incident log counts a hit only when the call wrote (a read outside is a hint nobody needs to act on);
         # reported here, not left to the printed text, so that an override from the environment counts as well

@@ -65,6 +65,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - The `docs/ai/config.md` scaffold carries one default chat shortcut, `chat:...` for "continue (evaluate questions, tasks and whiteboard)", the same in every language; migration `017-chat-shortcut-rows` adds it once where it is missing.
 - `update.py` ends with a note when the `act-update` skill changed with the update: read the installed skill again and carry out the steps after the run from it, not from the version loaded before.
 - Todos a tool files for the assistant itself (such as `config-scaffold`, `translate-scaffold`) carry `by: assistant`; board and session start list them as its own work, not under 'Waiting for you'; migration `018-assistant-todos` marks open ones.
+- `act-doctor` reports the project's Git Bash mirror path (`D:\d\...`) when it exists, which a program creates if it receives a `/d/...` path in file content or a heredoc; it deletes nothing.
 
 ### Changed
 - `R-role-worker`: a worker's result comes in its reply, never as a file; its throwaway folder holds working material only.
@@ -123,6 +124,9 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `CR-nuxt-tests`: `nuxt typecheck` still reads `.nuxt/` with an own `buildDir`; the local way is `vue-tsc -b` over a solution tsconfig. `CR-nuxt-basics`: `vue-tsc` 3.4.1 breaks with TypeScript 7, keep `typescript` below 7.
 - `R-code-checks-intact`: a test that ran red after a behaviour change the human decided is adapted without asking, as strict as before; reason and change go into the journal, the `reviewer` checks both; loosening stays forbidden.
 - `R-human-chat`: a question the human asks in chat comes before all other work and is answered without waiting for running workers, the end of the task or a commit; `R-human-inbox-first` puts `by: assistant` todos after triage.
+- `R-safe-no-shell-delete` bans only what its check sees, a recursive delete through a shell command; a fixed path or a guarded variable (`"${D:?}"`) in any other delete target is advice.
+- `outside-root`: a refusal now lists the allowed places after "its allowed places": the project root, `outside-root-allow` entries (read-only ones marked), `additionalDirectories`; at most 6, then `+<n> more`.
+- The refusal of a write outside the worker's write scope names its kind in the first sentence (shell write, file tool write, inline code, read-only assignment, system temp or scratchpad) and points to writing inside the allowed patterns.
 
 ### Fixed
 - `CR-nuxt-tests`, `CR-python-tests`: after a red run the failed tests run alone, then the tiers of `R-code-commit`; the old "then everything" contradicted it.
@@ -168,6 +172,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `git-metadata-guard` lets a read of a protected file with `Select-String`, `Get-Content`, `cat`, `grep` and the like pass, also behind `$var =` or in a script block; its refusal names `git config --get`; a write stays refused.
 - `secret-scan` no longer takes the target of a redirection (`git add a 2> b`, `2>/dev/null`) behind `git add` or `git commit` for a pathspec.
 - `worker-write-scope`: `-LiteralPath` of nine cmdlets (`Set-Content`, `Out-File` …), path literals in `python`/`node` inline code are no wildcard; `Remove-Item`, `Copy-Item`, `Move-Item` stay. Glob refusal: quote (Bash), `-LiteralPath` (PS).
+- The note on an unreadable `Cap:` line now also comes for `Cap: 0` and `Cap: ~0`, which carry no number above 0.
 
 ## [2.8.0] - 2026-12-05
 

@@ -172,6 +172,10 @@
 #               `created:`, `updated:`, the dated lines of its history section and, for a task, the last state line
 #               in .act-local/state/. Skipped: an entry whose Open section names a date from today on, or the id of
 #               another open entry in backticks. The ten oldest are listed, plus a total line. A hint only, never a block.
+#          35. on Windows, the project's one Git Bash mirror path exists (`D:\dev\x\proj` -> `D:\d\dev\x\proj`;
+#               git-bash-mirror): a program creates it when it gets the Git Bash form `/d/...` inside file
+#               content, a heredoc or inline code. Only that one path is looked up. A hint only, never a
+#               block; nothing is deleted.
 #          Finding 6's `act:ref` scan skips fenced code blocks and inline code spans (D2) — those
 #          markers are illustration, not a live reference, and used to be reported as broken.
 #          The content-based half of the reconcile skill (contradictions, near-duplicate rules,
@@ -311,6 +315,7 @@ KIND_LABELS: dict[str, str] = {
     "local-risky-frontmatter": "Hand-written own role/skill with elevated-permission frontmatter keys",
     "tier-proposal": "Tier proposals from worker outcomes (R-role-outcome)",
     "template-remote": "Git remote pointing at the template while the branch has no upstream",
+    "git-bash-mirror": "Git Bash mirror path of the project folder exists (a program wrote a `/<drive>/...` path)",
     "skill-lint": "Skill descriptions or bodies that break the writing pattern (skills.py --check)",
     "frontmatter-yaml": "Skill/role frontmatter that is not valid YAML",
     "frontmatter-field": "Skill/role frontmatter with missing, mismatched or invalid fields",
@@ -378,6 +383,7 @@ KIND_LABELS_DE: dict[str, str] = {
     "local-risky-frontmatter": "Handgeschriebene eigene Rolle/Skill mit Frontmatter-Schlüsseln erhöhter Berechtigung",
     "tier-proposal": "Stufenvorschläge aus Worker-Ergebnissen (R-role-outcome)",
     "template-remote": "Git-Remote zeigt auf die Vorlage, obwohl der Branch keinen Upstream hat",
+    "git-bash-mirror": "Git-Bash-Spiegelpfad des Projektordners existiert (ein Programm hat einen `/<Laufwerk>/...`-Pfad angelegt)",
     "skill-lint": "Skill-Beschreibungen oder -Rümpfe, die das Schreibmuster verletzen (skills.py --check)",
     "frontmatter-yaml": "Skill-/Rollen-Frontmatter, das kein gültiges YAML ist",
     "frontmatter-field": "Skill-/Rollen-Frontmatter mit fehlenden, abweichenden oder ungültigen Feldern",
@@ -4281,6 +4287,43 @@ def check_template_remote(root: Path) -> list[Finding]:
     return findings
 
 
+def git_bash_mirror_path(root: Path) -> Path | None:
+    """The one path Git Bash's `/d/...` form turns into when a program (not Git Bash) opens it:
+    `D:\\dev\\x\\proj` -> `D:\\d\\dev\\x\\proj`. None off Windows, for a UNC root and for a root that is
+    the drive itself. Pure: touches no file."""
+    if sys.platform != "win32":
+        return None
+    text = str(root)
+    if text.startswith("\\\\") or text.startswith("//"):
+        return None
+    m = re.match(r"^([A-Za-z]):[\\/]+(.+?)[\\/]*$", text)
+    if not m:
+        return None
+    return Path(f"{m.group(1)}:\\{m.group(1).lower()}\\{m.group(2)}")
+
+
+def check_git_bash_mirror(root: Path) -> list[Finding]:
+    """A finding when the project's Git Bash mirror path exists (looked up directly, no search or
+    listing). Only reports; the doctor deletes nothing."""
+    mirror = git_bash_mirror_path(root)
+    if mirror is None:
+        return []
+    try:
+        if not mirror.exists():
+            return []
+    except OSError:
+        return []  # parent not readable (older Python raises): nothing can be said
+    drive = re.match(r"^([A-Za-z]):", str(root))
+    form = f"/{drive.group(1).lower() if drive else 'd'}/..."
+    return [Finding(
+        path=str(mirror), line=None, kind="git-bash-mirror",
+        message=(f"the Git Bash mirror path `{mirror}` of this project exists. A program creates it when it "
+                 f"receives the Git Bash form `{form}` inside file content, a heredoc or inline code (Git "
+                 "Bash converts that form only in arguments and the environment). Check what is in it and "
+                 "delete it by hand if nothing there is needed; the doctor deletes nothing."),
+    )]
+
+
 def check_script_docs(root: Path) -> list[Finding]:
     # The generated README.md embeds each script's own `--help` text, whose exact wording depends
     # on the interpreter's argparse (Python 3.9: "optional arguments:", 3.10+: "options:") — a
@@ -4950,6 +4993,7 @@ def run(root: Path, accept_ids: set[str], accept_all: bool) -> tuple[list[Findin
     findings += check_decision_without_question(root)
     findings += check_tier_proposal(root)
     findings += check_template_remote(root)
+    findings += check_git_bash_mirror(root)
     findings += check_config_scaffold(root)
     findings += check_memory(root)
 

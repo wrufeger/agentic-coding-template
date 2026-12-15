@@ -1425,14 +1425,14 @@ def _shell_expansion_escapes(raw: str, base: Optional[str], root: Path, patterns
     return False
 
 
-def _write_scope_message(target: str, scope: dict, hint: str = "") -> str:
+def _write_scope_message(target: str, scope: dict, hint: str = "", kind: str = "") -> str:
     if scope.get("mode") == "none":
         allowed = "none (read-only assignment)"
     else:
         allowed = ", ".join(scope.get("patterns") or []) or "none"
     shown = target if len(target) <= 200 else f"{target[:200]}..."  # a long command text stays out of the message
     message = (
-        f"[act] outside this assignment's write scope: {shown} (allowed: {allowed}; "
+        f"[act] outside this assignment's write scope{f' ({kind})' if kind else ''}: {shown} (allowed: {allowed}; "
         "Write scope patterns are project-root-relative). The assignment names its scope as one line "
         "`Write scope: <glob>[, <glob> ...]`, e.g. `Write scope: src/**, tests/*.py` (`dir/` means everything "
         "under dir, `none` means read-only); syntax: .act/rules/topics/checks.md"
@@ -1445,7 +1445,8 @@ def _block_text(message: str, tool_name: str, scope: Optional[dict] = None) -> s
     shell call, that nothing of the call ran. A warning, where the call runs, has neither."""
     if scope is not None:
         message += ("; return the content or the change in your result" if scope.get("mode") == "none"
-                    else "; name the file and the change it needs in your result")
+                    else "; write inside the allowed patterns, or name the file and the change it needs "
+                    "in your result")
     return with_nothing_ran(message) if tool_name in _SHELL_TOOL_NAMES else message
 
 
@@ -1523,6 +1524,21 @@ def _refusal_class(scope: dict, in_throwaway_place: bool, kind: str) -> str:
     if scope.get("mode") == "none":
         return "read-only-scope"
     return "system-temp" if in_throwaway_place else kind
+
+
+def _refusal_kind(
+    scope: dict, in_throwaway_place: bool, tool_name: str, language: Optional[str] = None
+) -> str:
+    """The kind a refusal names in the head of its message, from the same class as _refusal_class: `read-only
+    assignment`, `system temp or scratchpad`, `inline <language> code` (inline interpreter code), `file tool write`
+    (a tool that names its path) or `shell write`."""
+    if scope.get("mode") == "none":
+        return "read-only assignment"
+    if in_throwaway_place:
+        return "system temp or scratchpad"
+    if language:
+        return f"inline {language} code"
+    return "file tool write" if tool_name in _TOOL_PATH_FIELDS else "shell write"
 
 
 # A target that starts with a temp-directory variable (`$TEMP`, `${TMPDIR}`, `$env:TMP`, `%TEMP%`); read by
@@ -1937,7 +1953,7 @@ def check_worker_write_scope(payload: dict) -> int:
         if glob_hit:
             glob_hint = _glob_hit_hint(tool_name, str(raw_target) in path_cmdlet_targets)
             hint = "; ".join(part for part in (hint, glob_hint) if part)
-        message = _write_scope_message(offending, scope, hint)
+        message = _write_scope_message(offending, scope, hint, _refusal_kind(scope, in_throwaway_place, tool_name))
         if mode == "warn":
             print(message)
             return 0
@@ -1950,7 +1966,10 @@ def check_worker_write_scope(payload: dict) -> int:
         in_throwaway_place = _names_throwaway_place(
             _inline_literal_path(raw_path, base, root), base, root, scratchpad_dir, literal_brace=True
         )
-        message = _write_scope_message(raw_path, scope, _inline_hint(language, scope, in_throwaway_place, raw_path))
+        message = _write_scope_message(
+            raw_path, scope, _inline_hint(language, scope, in_throwaway_place, raw_path),
+            _refusal_kind(scope, in_throwaway_place, tool_name, language),
+        )
         if mode == "warn":
             print(message)
             return 0
