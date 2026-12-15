@@ -150,7 +150,7 @@
   "migrations/_links.py": "c5c9030cc664644bcee21515776ce98e6992ff1fe9d08f5c6f5d1acef8f75a49",
   "package-signers": "a950f0392a020e6c602827d0d72f5e140022ff90e31dda52c7300600af27a778",
   "rules/orchestrator/00-role.md": "55eece0cf7bf1b278856613e96494bdf04b7f1211a25c1c42f15e4b15d6c3b0c",
-  "rules/orchestrator/10-work.md": "4166b445967a62f3be89d6e2a865dd316d5ca9b5066f947e99cbb5e843de877c",
+  "rules/orchestrator/10-work.md": "2ce077ca61c50ec29790307733ad4c823b4b541b27f5f515db9b9167059f8c21",
   "rules/orchestrator/20-human.md": "85e15deb2063d7461154575172f2b04b5f527457e8e0d5aa72708b25a79975e0",
   "rules/orchestrator/30-cost.md": "b2d2a424b3823f3ffde7c8724c47be91a253de0ee84113b29984fc1703bb2831",
   "rules/shared/00-core.md": "3034132604156125071d6a37957e623cb119e8cc93916da86d7c5c5c939a1035",

@@ -68,7 +68,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ### Changed
 - `R-role-worker`: a worker's result comes in its reply, never as a file; its throwaway folder holds working material only.
-- `R-work-handover`: an instruction that lifts the token limit up to a named end holds until then, recorded with date and hour in the task state.
+- `R-work-handover`: an instruction that lifts the token limit up to a named end holds until then, recorded with date and hour in the task state; "no limit" means the most the context window allows (its 80 % cap).
 - `R-cost-delegate`, `topics/delegation.md`: before a `builder` assignment, list where the code uses a shared type or function it alters; each such file joins the scope or is named.
 - Roles: `explorer` gives its searches and hit counts for an absence finding (asked for in `act-idea`, `act-prepare`); `builder` runs formatters on named files and writes drive or relative paths into files under Git Bash.
 - `CR-nuxt-tests`: local unit runs drop the variables the CI unit job does not set. `CR-nuxt5-channel`: `engines.node` and the peers follow the nightly instead of fixed Node minimums.

@@ -71,7 +71,8 @@ From `context-hint` on, no worker starts for a new topic: a new request is only 
 is finished and committed, then the task boundary with `/clear` follows. A higher limit holds only on the human's
 explicit instruction with a number, for that assignment alone, or on one that names the limit and an end ("no token
 limit until tomorrow morning"), up to that end, recorded with date and hour in the task state; "continue", a release
-assignment or a new request does not lift it.
+assignment or a new request does not lift it. "No limit" counts as a number: the most the context window allows, the
+80 % cap above (without a known window, until the tool compacts on its own).
 
 ## `R-work-memory` — The tool's own memory holds only what is personal
 
