@@ -10,10 +10,27 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-15
+
+A whole-project security check, test servers on ports of their own, a smaller start context and check refusals that say what to do instead; the status line shows whether the session works, waits or idles.
+
+### Highlights
+- **Whole-project security check:** skill `act-security` scans every file for secrets, the dependencies and, when installed, runs Semgrep, then a `reviewer` pass; due every 90 days in the new `docs/ai/recurring.md`.
+- **Smaller start context:** rules about 14 % shorter (details in the new topic pages `records.md`, `human.md`, `delegation.md`, `code-checks.md`, `worker.md`), skill descriptions about a third shorter.
+- **Test servers on own ports:** `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started; ports `run` names count as the owner's.
+- **Refusals say what to do instead:** `worker-write-scope`, `git-metadata-guard`, `ide-mcp`, `secret-read` and `outside-root` name the way out; a refused call is repeated only in the form its message names.
+- **Status line shows activity:** it starts with `RUN`, `WAIT n (agent 1, shell 1)` or `IDLE`, from the session's hooks; no status where the state is unknown; switch `status-activity` (default `on`).
+
+### Upgrading from v2.8.0
+- Run the update while no worker runs: from this version on `update.py` and `packages.py` stop then, but the first update to this version is not checked yet.
+- `context-hint` moves from `180000` to the new default `250000` (migration `019`); any other value or `off` stays. Under Claude Code it is capped at 80 % of the model's context window.
+- New check `inline-substitution` (`block`): `python -c` or `node -e` code with a backtick or `$(` outside single quotes is refused; write the code to a file, or set the row to `warn`.
+- With `tools` only Claude Code and Copilot, coding sets of 2,000+ characters with a `paths:` header load path-bound from `.claude/rules/act-<set>.md` (Copilot: `.github/instructions/`), written by the update; read one before working in its area.
+- The update changes rule files: start a new session or `/clear` after its follow-up work, as its `reload:` line says.
+
 ### Added
 - `act-a11y`: without `axe-core`, a fallback with the browser tool's own checks (accessibility tree, contrast walk, Tab walk), each proven once on a planted case, and one hint that axe can be added.
 - `worker-cap` reads `Cap: ~120` as 120 and notes a `Cap:` line it cannot read, naming the cap that applies instead; no verdict changes.
-- Skill `act-security`: the whole-project security check (secret scan of every file, dependency scan, Semgrep when installed, a `reviewer` pass); due every 90 days in `recurring.md`, migration `020` adds the row once.
 - `security_secrets.py` scans every tracked or untracked, not ignored file with the patterns and exceptions of `secret-scan`; it prints path, line and kind, never any part of the value.
 - Doctor check `entries-stale` (default 60 days, `off`): open tasks, backlog items, questions and todos without a dated sign of life, the ten oldest; planned ones and those waiting on an open entry are skipped.
 - A note after the main session starts a worker at or past `context-hint`: size, limit and the `R-work-handover` sentence (no worker for a new topic; workers for the running task are fine); it never blocks.
@@ -25,12 +42,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - Rule `R-safe-access-refused`: a refused login or permission the work needs is reported at once with code and message, never retried with other values, hosts or encodings; no property of a secret value in a result, log or chat.
 - Coding set `nuxt5`: sporadic 404 and `ECONNRESET` in E2E from a keep-alive race at the dev proxy's idle limit; check the server log first and keep it as a CI artefact.
 - `AGENTS.md`: under Copilot CLI's autopilot the whole answer goes into the completion summary or a message without a tool call.
-- The status line starts with `RUN`, `WAIT n (agent 1, shell 1)` or `IDLE`, from the session's hooks (background tasks at `Stop`, worker register); no status where the state is unknown; switch `status-activity` (default `on`).
 - Bridge: `StopFailure` and `Interrupt` hook entries (Claude Code only) and `statusLine.refreshInterval: 5`; a `refreshInterval` the project set on the template's status line entry is kept.
 - New check `inline-substitution`: a Bash call whose `python -c`/`node -e` code holds a backtick or `$(` outside single quotes is refused, since the shell runs it first; write the code to a file and pass its path.
 - The shared board (`board: shared`) drops the not-installed packages and the About text; an index row marked `red` shows `RED <text>` on the board (not-installed list, Update column).
 - The board shows the template version, channel and newer tags in `## Status`, and gets a `## Feedback` and a `## Configuration` section (paths, addresses and commands appear only as "set").
-- `test_env.py` starts, stops, lists and tidies test servers on slots of the port range in `testing.md`; it ends only a process it started (registered root or its newer descendant); ports `run` names count as the owner's.
 - `act_local_tidy.py --folder <YYYYMMDD>-<slug>` removes a dated throwaway folder; `--task` stops that task's and every expired test server first, and a folder with a live registered test server stays.
 - Session-start note for live test servers, and a note to the orchestrator when a worker ends while its test server still runs.
 - `init.py` and `act-update` add the narrow `test_env.py` stop, list and tidy permission to `.claude/settings.json` (add-only, `start` never); the update plan names each entry.
@@ -86,10 +101,8 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-safe-approval`: a target from an environment or credentials file is not shown to be local; name host and database before the first write, free only loopback (no tunnel) or a test target from `testing.md`.
 - `R-safe-dev-server`: browser checks run headless; the browser tool's launch arguments are checked before the first browser step of a session.
 - `act-update`: the long `update.py` output goes to `.act-local/tmp/<YYYYMMDD>-act-update/`, only the lines the steps need are read, and the folder is removed after the last step.
-- Rules about 14 % shorter: details of large rules (order of sections, commands, exception lists) moved to the new topic pages `records.md`, `human.md`, `delegation.md`, `code-checks.md`, `worker.md`; prohibitions, numbers and deadlines stay.
 - Coding sets `nuxt` and `nuxt5` are about 30 % shorter at start: duplicates point to one text; reported cases and nightly-bound workarounds moved to `.act/coding/reference/`, not loaded at start, named by symptom and section.
 - Rule `R-cost-wait`: when a worker drives a long run, the main session reads its log with the tool's watch (`Monitor`) and reports a red attempt, an abort, a stall or an overrun at once.
-- Skill descriptions are about a third shorter (trigger first, `Not for` pointer kept), so the skill list in every session's start context is smaller.
 - `act-commit` step 7 compares the index with this commit's paths before committing, stops on anything staged outside them, and commits with `-- <paths>` (both sides of a rename).
 - `context-hint` is capped at 80 % of the model's context window under Claude Code too, never raised; the status line shows a larger window in brackets (`ctx 125k/250k(1M)`), the session start names a smaller value to set.
 - CI rules: only a fast pre-stage (critical tests, changed specs) aborts at the first failure; dependent Playwright projects run separately; clone depth keeps the comparison state. `CR-nuxt-tests`: seeding in `beforeAll` under `fullyParallel`.
@@ -103,7 +116,6 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `R-safe-dev-server` and `CR-nuxt-*` test rules point to `test_env.py` (`topics/test-env.md`) for projects with the test-env section.
 - `act-doctor --inbox` no longer asks about checks that refuse workers; `act-update` closes an open, unanswered question of that kind with a note; where the feedback does not send usage, the report names the refusal counts in one line.
 - Feedback with scope `c` also sends the checks' refusal counts (`refusals` per role, `refusal_classes` per class) as growth since the last send, kept per day so that pruned days are not counted twice.
-- Refusals of `worker-write-scope`, `git-metadata-guard`, `ide-mcp`, `secret-read` and `outside-root` say what a worker does instead; `R-role-worker`: a refused call is repeated only in the form its message names.
 - `act-update` replaces a docs scaffold file the template changed when the project copy still carries `<!-- act:default -->` and equals the installed template file; `--plan` names it. A changed or translated copy gets a todo.
 - `entries.py state` also appends the state line, dated, to the task file's `## History` (`## Verlauf`), creating it when missing; with `state`, a BOM and CRLF now stay.
 - A learning note under `docs/project/learnings/` carries `origin:` (task or bug id, or what happened) and `date:` in its head (`act-bug`, `act-commit`, `docs-order.md`); a statement that no longer holds is changed, not contradicted.
@@ -1033,7 +1045,9 @@ First public pre-release of the previous generation (now the branch `v1`), docum
 ### Added
 - Rules in two layers (`AGENTS.md`, `CLAUDE.md`), 8 sub-agents, 6 skills and a `docs/ai/` working folder.
 
-[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.8.0...v2.9.0
+[2.8.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.4.0...v2.5.0
