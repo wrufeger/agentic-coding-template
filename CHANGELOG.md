@@ -10,17 +10,27 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-17
+
+Hook commands get a time limit and an emergency exit, so a hanging Python never locks a session again; chat shortcuts work through the prompt hook, and incidents and tool reports leave the inbox.
+
+### Highlights
+- **Hooks never lock a session:** each Python candidate gets 3 s to start and the whole hook 9 s (session start 14 s); when time runs out, the step goes through with a plain message, a `hook-timeout` record and a troubleshooting request.
+- **Chat shortcuts via the prompt hook:** shortcuts from `docs/ai/config.md` are recognised by the prompt hook, also before the session start line, after `/clear` or compaction; Copilot has no prompt event and keeps the start line.
+- **Incidents as feedback:** incidents go out as feedback entries of kind `incident` (outbox, or a backlog entry with `feedback: local`) instead of an inbox report; names a project chose itself go out as `other`; a failed restore also files a todo.
+- **Fewer inbox reports:** `doctor --inbox` findings without a decision go into one journal entry, the dependency scan after a merge files one todo, and work a tool files for the assistant becomes a task, not an inbox todo.
+
+### Upgrading from v2.9.0
+- The update rewrites the bash hook commands in `.claude/settings.json` (time limit and emergency exit, active where `/usr/bin/timeout` and bash 5 exist); Copilot's PowerShell hook commands keep their form for now.
+- `secret-scan` now refuses a commit whose folder or message file lies on another computer (UNC network path); commit from a local clone, or set `secret-scan: warn` if that is intended.
+- The first update asks once about open inbox reports of earlier versions and offers to move old assistant todos into tasks.
+- The update changes rule files: start a new session or `/clear` after its follow-up work, as its `reload:` line says.
+
 ### Changed
-- Chat shortcuts from `docs/ai/config.md` are recognised by the prompt hook, also when sent before the session start line, after `/clear` or compaction (`[act] chat shortcut: <shortcut> = <text>`); Copilot has no prompt event and keeps the start line.
 - `act-update` strikes a copied refusal sentence itself when the rest of its line is only id brackets, naming `file:line` in its output and commit; every other form stays a question.
-- Incidents are handed on as feedback entries of kind `incident` (outbox, or a backlog entry with `feedback: local`) instead of an inbox report; names a project chose itself go out as `other`; a failed restore also files a todo.
-- `doctor --inbox` writes no inbox report: findings without a decision become one journal entry, only when the set changed; a tier proposal carries its role numbers; missing config settings become a task.
-- The dependency scan after a merge files one todo for the human instead of an inbox report and extends it while it is open; `act-audit-docs` asks one question per security observation.
 - `act-update` asks once about open inbox reports of earlier versions (the adoption report aside): what one still asks for becomes a question or todo, then the report is archived.
-- Work a tool files for the assistant (`translate-scaffold`, `config-scaffold`, scaffold changes) and a reply the assistant waits for are tasks, not inbox todos; `act-update` offers to move old assistant todos into tasks.
 
 ### Fixed
-- A hanging start of Python or run of `dispatch.py` no longer locks a session: hook commands skip a stalled interpreter and, when time runs out, let the call through with a plain message, a `hook-timeout` record and a troubleshooting request.
 - A commit to a folder on another computer (UNC network path) is now refused with a clear message instead of stalling the hook.
 
 ## [2.9.0] - 2026-12-15
@@ -1058,7 +1068,8 @@ First public pre-release of the previous generation (now the branch `v1`), docum
 ### Added
 - Rules in two layers (`AGENTS.md`, `CLAUDE.md`), 8 sub-agents, 6 skills and a `docs/ai/` working folder.
 
-[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.1...HEAD
+[2.9.1]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.6.0...v2.7.0
