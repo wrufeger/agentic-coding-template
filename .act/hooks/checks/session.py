@@ -322,12 +322,18 @@ def _chat_language_short(config: dict[str, str]) -> str:
 def _human_line(state: dict) -> Optional[str]:
     """The `systemMessage`: one line with the rule files loaded, chat language, and the inbox: entries
     answered but not yet processed, and the open ones (the board's "Waiting for you" count) --
-    preceded by one line per active template advisory (state["advisory"]), when there are any."""
+    preceded by one line per active template advisory (state["advisory"]) and the line on hook timeouts
+    (state["hook_timeout"], once), when there are any."""
     advisory_lines = [str(line) for line in state.get("advisory") or []]
     if advisory_lines:
         # a warning of the template author goes first, each on its own line, ahead of the `act ·` line
         rest = _human_line({key: value for key, value in state.items() if key != "advisory"})
         return "\n".join(advisory_lines + ([rest] if rest else []))
+    hook_timeout = state.get("hook_timeout")
+    if hook_timeout:
+        # the stalled hooks of an earlier run come first, on a line of their own like an advisory
+        rest = _human_line({key: value for key, value in state.items() if key != "hook_timeout"})
+        return "\n".join([str(hook_timeout)] + ([rest] if rest else []))
     if not state:
         return None
     parts: list[str] = []
@@ -610,6 +616,14 @@ def _collect_session(payload: dict, state: dict, rules_text: dict) -> bool:
     # handed on as feedback before the inbox is counted below: an outbox entry per kind of incident, a backlog entry with
     # `feedback: local`, nothing with `off` (the start then says how many are kept); a restore that failed is also a todo.
     if mode == "block":
+        try:  # hook runs that hit their time limit since the last start: into the log first, so that they go out below
+            import incidents
+            folded = incidents.fold_hook_timeouts(root)
+            if folded is not None:
+                print(folded.model)
+                state["hook_timeout"] = folded.human
+        except Exception:  # noqa: BLE001 -- informational only, must never block the session
+            pass
         try:
             import incidents
             delivered = incidents.deliver(root)

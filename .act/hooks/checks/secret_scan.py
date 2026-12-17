@@ -243,6 +243,7 @@ from .shell_targets import (
     _cd_bases,
     _command_name,
     _is_dynamic_target,
+    _is_remote_unc,
     _operands,
     _to_native_path,
 )
@@ -842,6 +843,15 @@ def _time_limit_message(seconds: float) -> str:
     return _time_limit_refusal("secret-scan", seconds, "secret-scan")
 
 
+def _remote_unc_message() -> str:
+    """The text of a commit whose folder or message file is on another computer: it is refused unchecked, as a
+    hook makes no network access."""
+    return ("[act] secret-scan: the commit's folder or message file is on another computer (a network path), "
+            "and secret-scan cannot read it from the hook, so the commit is refused unchecked. Commit from a "
+            "local clone instead; or, if that is intended, set `secret-scan: warn` (or `off`) in "
+            "docs/ai/config.md § Checks.")
+
+
 def _strip_ab_prefix(path: str) -> str:
     return path[2:] if path[:2] in ("a/", "b/") else path
 
@@ -1158,7 +1168,10 @@ def _check_deadline(payload: dict, budget: float) -> float:
 def _resolve_dir(raw: str, base: str) -> Optional[str]:
     """`raw` (a `-C`/`cd` argument or a `git add`/commit pathspec) resolved to an absolute native
     path against `base`, or None if it cannot be placed (still shell-expanded, or resolution
-    failed)."""
+    failed). A UNC path to another host (shell_targets._is_remote_unc) is only normalized lexically
+    (os.path.normpath), never resolved: resolving it asks the network (measured at 21 s for an unroutable host), longer
+    than a hook has, and a hook that times out reads as "allow" to the harness. What is done with such a place
+    (_scan_commit_walk) never touches the network either."""
     if _is_dynamic_target(raw):
         return None
     native = _to_native_path(raw)
@@ -1166,6 +1179,8 @@ def _resolve_dir(raw: str, base: str) -> Optional[str]:
     if not path.is_absolute():
         path = Path(_to_native_path(base)) / native
     try:
+        if _is_remote_unc(path):
+            return os.path.normpath(str(path))
         return str(path.resolve())
     except OSError:
         return None
@@ -1759,6 +1774,12 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
     past its limit raises _GitTimedOut."""
     git_failed = timed_out = False
     cwd = invocation["cwd"]
+    if _is_remote_unc(Path(cwd)):
+        # A place on another host: even asking whether it is a folder is a network round trip (21 s for an unroutable
+        # host, longer than a hook has), and git would go there too. It cannot be looked at here, so the commit is not
+        # passed unchecked: the scan counts as not finished, and the refusal says why (invocation["remote_unc"]).
+        invocation["remote_unc"] = True
+        return False, True
     if not os.path.isdir(cwd):
         return False, False
 
@@ -1802,6 +1823,10 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
             timed_out = True  # a message file is still unread
             break
         message_path = Path(message_file) if os.path.isabs(message_file) else Path(cwd) / message_file
+        if _is_remote_unc(message_path):
+            invocation["remote_unc"] = True  # not read (a network round trip): the scan is not finished
+            timed_out = True
+            break
         if message_path.is_file():
             # the key an accept entry is matched against is the path from the top level, as for a new file
             # found by `ls-files`; a file outside the repository keeps its bare name
@@ -1941,7 +1966,10 @@ def check_secret_scan(payload: dict) -> int:
         return 2
 
     if timed_out:
-        message = _time_limit_message(max(deadline - started, 0.0))
+        if any(inv.get("remote_unc") for inv in invocations):
+            message = _remote_unc_message()
+        else:
+            message = _time_limit_message(max(deadline - started, 0.0))
         if mode == "warn":
             print(message)  # `warn` never refuses: the same text as a note
             _queue_note(payload, message)

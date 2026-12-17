@@ -19,6 +19,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `act-update` asks once about open inbox reports of earlier versions (the adoption report aside): what one still asks for becomes a question or todo, then the report is archived.
 - Work a tool files for the assistant (`translate-scaffold`, `config-scaffold`, scaffold changes) and a reply the assistant waits for are tasks, not inbox todos; `act-update` offers to move old assistant todos into tasks.
 
+### Fixed
+- A hanging start of Python or run of `dispatch.py` no longer locks a session: hook commands skip a stalled interpreter and, when time runs out, let the call through with a plain message, a `hook-timeout` record and a troubleshooting request.
+- A commit to a folder on another computer (UNC network path) is now refused with a clear message instead of stalling the hook.
+
 ## [2.9.0] - 2026-12-15
 
 A whole-project security check, test servers on ports of their own, a smaller start context and check refusals that say what to do instead; the status line shows whether the session works, waits or idles.

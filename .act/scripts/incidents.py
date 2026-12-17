@@ -6,7 +6,10 @@
 #          (`restored`) or could not put back (`restore-failed`), a check that crashed or ran out of time
 #          (`check-error`, `check-slow`), a `warn` hit where the call went through and wrote, deleted or
 #          read a secret file (`warn`), a worker outcome `escalated`, a refusal that made the session or a
-#          worker switch model (`model-switch`). Not in it: a refusal (the caller sees it at once; it is
+#          worker switch model (`model-switch`), a hook run that hit its time limit (`hook-timeout`: source the hook
+#          event, message the stage and the interpreter; the shell command of the hook writes it to
+#          .act-local/hook-timeouts.jsonl without Python and fold_hook_timeouts() takes the new lines over at the next
+#          session start or prompt). Not in it: a refusal (the caller sees it at once; it is
 #          only counted, see usage.py), a read-only hint, a hint to the main session.
 #          One line per event is appended to .act-local/incidents.jsonl (per machine, never
 #          versioned); the next session start delivers the new ones as feedback and says so in one
@@ -23,6 +26,10 @@
 # Library: record(root, kind, source, message, role) -- append one event, never raises.
 #          deliver(root) -- hand the events not delivered yet on as feedback; a Delivery or None.
 #          pending(root) -- how many events wait for delivery (reads only).
+#          fold_hook_timeouts(root) -- take the new lines of .act-local/hook-timeouts.jsonl (past the offset in
+#          .act-local/hook-timeouts.offset) into the log as `hook-timeout` events and return the two lines that
+#          name them once (for the model and for the human); None when there is nothing new. An absent file costs
+#          one stat. With ACT_INCIDENT_LOG=off nothing is recorded, the lines still come.
 # Switch:  ACT_INCIDENT_LOG=off in the environment: both write and deliver nothing for that run
 #          (a test suite that drives the hooks keeps the project's own log clean); is_off() tells.
 #          ACT_INCIDENT_ORIGIN=<mark> adds the key `origin` to a line (a test runner sets it to tell its own
@@ -58,6 +65,8 @@ from typing import NamedTuple, Optional
 import actlib
 
 INCIDENTS_FILE = Path(".act-local") / "incidents.jsonl"
+HOOK_TIMEOUTS_FILE = Path(".act-local") / "hook-timeouts.jsonl"
+HOOK_TIMEOUTS_OFFSET = Path(".act-local") / "hook-timeouts.offset"
 OFFSET_FILE = Path(".act-local") / "incidents.offset"
 APPEND_LOCK = Path(".act-local") / "incidents.lock"
 KEEP_DAYS = 30
@@ -191,16 +200,17 @@ class _AppendLock:
 
 
 def record(root: Path, kind: str, source: str, message: str = "", role: str = "",
-           wait: Optional[float] = None) -> None:
+           wait: Optional[float] = None) -> bool:
     """Append one event. Never raises and writes nothing through a linked .act-local or with
     ACT_INCIDENT_LOG=off. `wait` is the longest wait for the append lock (default _APPEND_WAIT; 0 tries it
-    once): a caller with a time limit of its own passes less."""
+    once): a caller with a time limit of its own passes less. False only when the event was not written because
+    the lock did not come free in time (a caller that can try again later knows it should); True otherwise."""
     try:
         if _off():
-            return
+            return True
         path = root / INCIDENTS_FILE
         if not actlib.local_write_ok(root, path.parent):
-            return
+            return True
         event = {"t": actlib.created_stamp(), "kind": _clean(kind, 20), "source": _clean(source, 40),
                  "role": _clean(role, 30), "msg": _clean(message, 100)}
         origin = os.environ.get(ORIGIN_ENV, "").strip()
@@ -210,7 +220,7 @@ def record(root: Path, kind: str, source: str, message: str = "", role: str = ""
         line = (json.dumps(event, ensure_ascii=True) + "\n").encode("ascii")
         with _AppendLock(root / APPEND_LOCK, wait) as lock:
             if not lock.held:
-                return  # an unlocked append could mix two lines: the event is not written
+                return False  # an unlocked append could mix two lines: the event is not written
             fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
             try:
                 os.write(fd, line)
@@ -218,6 +228,7 @@ def record(root: Path, kind: str, source: str, message: str = "", role: str = ""
                 os.close(fd)
     except Exception:  # noqa: BLE001 -- a log that cannot be written must never break a hook or script
         pass
+    return True
 
 
 def _read_offset(root: Path) -> int:
@@ -259,6 +270,107 @@ def pending(root: Path) -> int:
         return len(_undelivered(root)[3])
     except Exception:  # noqa: BLE001 -- informational only
         return 0
+
+
+class HookTimeouts(NamedTuple):
+    """The two lines that name new hook timeouts once: `model` for the model (`[act] hook-timeout: ...`), `human`
+    for the human (a systemMessage)."""
+    model: str
+    human: str
+
+
+_HOOK_STAGES = ("interpreter", "dispatch")
+_HOOK_CANDIDATES = ("python3", "python", "py -3")
+_HOOK_FOLD_BYTES = 1 << 20  # at most this much of the record is read per fold; the rest comes with the next one
+_HOOK_FOLD_RECORDS = 50  # at most this many lines of one fold become events of their own
+_HOOK_FOLD_WAIT = 1.0  # seconds in all that one fold waits for the append lock of the log; what is not folded stays
+
+
+def _hook_timeout_rows(data: bytes) -> list[tuple[str, str, str, str, int]]:
+    """(time, event, stage, candidate, end) of every line of `data` that is a JSON object with those text fields, `end`
+    being the offset in `data` just after the line (its line end included); an event, stage or candidate the template
+    does not write becomes `other` (a hand-made line never brings its own words in)."""
+    rows: list[tuple[str, str, str, str, int]] = []
+    position = 0
+    for line in data.splitlines(keepends=True):
+        position += len(line)
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or not all(isinstance(item.get(key), str) for key in ("t", "event", "stage")):
+            continue
+        event, stage, candidate = item["event"], item["stage"], item.get("candidate")
+        rows.append((_clean(item["t"], 20), event if event in _HOOK_EVENTS else "other",
+                     stage if stage in _HOOK_STAGES else "other",
+                     candidate if candidate in _HOOK_CANDIDATES else "-", position))
+    return rows
+
+
+def fold_hook_timeouts(root: Path) -> Optional[HookTimeouts]:
+    """Take the lines the shell command of a hook appended to .act-local/hook-timeouts.jsonl since the offset
+    (.act-local/hook-timeouts.offset) into the incident log, one `hook-timeout` event per line (at most
+    _HOOK_FOLD_RECORDS, source the hook event, message `stage <stage> candidate <interpreter>`), and move the offset on
+    first, so that a failure never reports the same lines twice. The waits for the log's append lock add up to at
+    most _HOOK_FOLD_WAIT seconds in all: when the lock does not come free in that time, the offset goes back to the end
+    of the last line that was folded and the rest stays for the next time. Returns the lines that name the folded
+    ones once, or None: no file (one stat), nothing new, an unreadable or linked file, an offset that cannot be
+    written, no line that reads as a timeout, or none folded. Never raises."""
+    path = root / HOOK_TIMEOUTS_FILE
+    try:
+        size = path.stat().st_size  # the one stat an absent file costs
+    except OSError:
+        return None
+    try:
+        if actlib.link_problem(root, path):
+            return None
+        try:
+            offset = max(0, int((root / HOOK_TIMEOUTS_OFFSET).read_text(encoding="ascii").strip()))
+        except (OSError, ValueError):
+            offset = 0
+        if offset > size:
+            offset = 0  # the file was replaced by a shorter one
+        if size <= offset:
+            return None
+        with open(path, "rb") as stream:
+            stream.seek(offset)
+            data = stream.read(_HOOK_FOLD_BYTES)
+        end = data.rfind(b"\n") + 1
+        if end == 0:
+            if len(data) < _HOOK_FOLD_BYTES:
+                return None  # a line still being written is left for the next time
+            end = len(data)  # no line end in all that: not a record, skipped
+        rows = _hook_timeout_rows(data[:end])
+        actlib.write_text_atomic(root / HOOK_TIMEOUTS_OFFSET, str(offset + end))
+        deadline = time.monotonic() + _HOOK_FOLD_WAIT
+        folded = 0
+        for _when, event, stage, candidate, _line_end in rows[:_HOOK_FOLD_RECORDS]:
+            if not record(root, "hook-timeout", event, f"stage {stage} candidate {candidate}",
+                          wait=max(0.0, deadline - time.monotonic())):
+                break
+            folded += 1
+        if folded < min(len(rows), _HOOK_FOLD_RECORDS):  # the lock did not come free: the rest is for the next time
+            rows = rows[:folded]
+            actlib.write_text_atomic(root / HOOK_TIMEOUTS_OFFSET, str(offset + (rows[-1][4] if rows else 0)))
+    except Exception:  # noqa: BLE001 -- a log that cannot be read must never break a hook
+        return None
+    if not rows:
+        return None
+    counts: dict[tuple[str, str], int] = {}
+    for _when, event, stage, _candidate, _line_end in rows:
+        counts[(event, stage)] = counts.get((event, stage), 0) + 1
+    named = ", ".join(f"{event} {stage} x{number}" for (event, stage), number in list(counts.items())[:6])
+    if len(counts) > 6:
+        named += ", ..."
+    since = min(row[0] for row in rows).replace("T", " ")[:16] + " UTC"
+    return HookTimeouts(
+        model=(f"[act] hook-timeout: {len(rows)} hook run(s) of the template hit a time limit ({named}), the first at "
+               f"{since}. Stage dispatch: the call went through without the template's checks; stage interpreter: a start "
+               "of Python hung (the next interpreter ran when time was left). Tell the human in plain words that the "
+               "template's checks stalled, then run act-bug for troubleshooting. The records are in "
+               ".act-local/hook-timeouts.jsonl, the stack dumps in .act-local/hook-stacks.log."),
+        human=(f"The template's checks stalled {len(rows)} time(s) since {since}; where needed the session went on "
+               "without them. Troubleshooting follows."))
 
 
 def _event_row(event: dict) -> list:
@@ -312,10 +424,15 @@ _FIXED_WORDS = frozenset({
     "no-snapshot", "unreadable",
     "timeout", "failed", "warned", "raised", "crashed", "LockUnusable", "module", "file", "function", "import", "missing",
     "did", "not", "finish", "has", "no", "checks",
+    "stage", "candidate", "interpreter", "dispatch", "-3",
     "(none)", "(assign)", "(path)", "(quoted)", "(subshell)", "(other)",
 })
 _KINDS = frozenset({"restored", "restore-failed", "check-error", "check-slow", "warn", "escalated", "model-switch",
-                    "worker-run-watch"})
+                    "worker-run-watch", "hook-timeout"})
+# The hook events of .act/bridges/settings.hooks.json: the source of a `hook-timeout` event is one of them.
+_HOOK_EVENTS = frozenset({"SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart",
+                          "SubagentStop", "Stop", "StopFailure", "Interrupt", "UserPromptSubmit", "PermissionDenied",
+                          "Notification", "SessionEnd"})
 _NUMBER_RE = re.compile(r"[xd]\d+\Z")  # a count (`x3`) or the depth of a target class (`d2`)
 # a model of the vendor in its shape: `claude-`, a family word, version digits and an optional date; the family words
 # come from tiers.json (the one place model names live under .act/), so an unreadable table lets no model word pass
@@ -362,7 +479,8 @@ def _known(root: Path) -> _Known:
 
 
 def _public_source(source: str, known: _Known) -> str:
-    return source if source == "-" or source in known.sources or source.removesuffix(".py") in known.sources else "other"
+    return (source if source == "-" or source in known.sources or source in _HOOK_EVENTS
+            or source.removesuffix(".py") in known.sources else "other")
 
 
 def _public_word(word: str, known: _Known, kind: str = "") -> str:

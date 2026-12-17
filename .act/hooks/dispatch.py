@@ -175,7 +175,9 @@
 #                 files loaded per `rules.py --imports`, chat language, inbox entries to
 #                 process). `hookSpecificOutput.sessionTitle` names the session after the project
 #                 (config key `session-name`) on source startup, resume or fork, unless the
-#                 input already carries a `session_title`. The lines: an optional
+#                 input already carries a `session_title`. When the hook commands recorded timeouts since the
+#                 last start, one "[act] hook-timeout: ..." line (once) and one more line of the systemMessage
+#                 name them (see "Emergency exit" above). The lines: an optional
 #                 block of orchestrator-only rules, one line per rule plus where the full text
 #                 lives (main session only, never seen by a sub-agent), zero or more "[act] note: ..."
 #                 lines (a changed/unrefreshable bridge, an unresolvable tier/reasoning value, a
@@ -230,7 +232,8 @@
 #                 {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
 #                 ...}}, carrying what tips, context_hint and chat_shortcut printed (their texts merged by
 #                 _merge_hook_output; nothing when none has anything to say, and a failure in
-#                 any drops its output without a traceback). On a match:
+#                 any drops its output without a traceback), and the one "[act] hook-timeout: ..." line (with a
+#                 systemMessage for the human) when hook timeouts were recorded since the last time. On a match:
 #                 one line on stdout, {"decision": "block", "reason": "<skill list or one skill's
 #                 SKILL.md in full>"} — the format Claude Code is confirmed to read for
 #                 UserPromptSubmit as "show `reason` to the user, never send this prompt to the
@@ -243,6 +246,30 @@
 #                 open`, or a section in the own whiteboard) and the same {"decision": "block"} line
 #                 reports where; off with `quick-capture: off` in docs/ai/config.md, no identity or
 #                 any error means the prompt goes through untouched.
+#
+# Emergency exit and stack dump: the Bash form of every hook command in .act/bridges/settings.hooks.json runs the
+# interpreter probe of each candidate and dispatch.py itself under /usr/bin/timeout (only that file, never a timeout found
+# through PATH; without it the command runs as before). A candidate that does not answer within 3 s is skipped for the next
+# one; a dispatch.py that does not return within the time the hook has left (9 s, SessionStart 14 s, less what the probes
+# used; counted in real time from the start of the command, taken once from EPOCHREALTIME, so a bash without it, like one
+# without that program, runs the command as before) is ended, and the command lets the call through: exit 0 and one JSON line on stdout, a systemMessage in plain words
+# for the human and, on the events that print an additionalContext here (SessionStart, PostToolUse, PostToolUseFailure,
+# UserPromptSubmit, SubagentStart), a hookSpecificOutput.additionalContext; the other events (Stop, SubagentStop,
+# StopFailure, Interrupt, PermissionDenied, Notification, SessionEnd) print nothing, as they do here. Of the 13 SubagentStart
+# entries only the first one (worker rules part 1) says it and writes the records; the others only exit 0. The command counts
+# exit 124 of the timeout program as the emergency, and exit 137 (the child ignored the end signal and was killed after the
+# grace period) once the limit has passed; any other 137, and a 124 without the guard (no timeout program, no
+# EPOCHREALTIME), keep their old meaning. The shell
+# appends one line (time, event, stage `interpreter` or `dispatch`, interpreter) to .act-local/hook-timeouts.jsonl; the
+# next SessionStart or `UserPromptSubmit --act-check` takes the new lines into the incident log
+# (incidents.fold_hook_timeouts, kind `hook-timeout`), moves its offset on and says so once, with one "[act] hook-timeout:"
+# line in additionalContext and one systemMessage. The time left reaches this process as ACT_HOOK_LEFT (decimal seconds, e.g. 8.734);
+# _arm_stack_dump then has faulthandler write the stacks of all threads to .act-local/hook-stacks.log a little before it
+# runs out (local only, never part of a feedback). PreToolUse keeps its own time limit (_hook_budget, 8 s from the start
+# of this process, and never more than ACT_HOOK_LEFT minus 1.0 s when the shell passed one, so that it ends before the
+# shell's limit even after a slow interpreter search; the stack dump comes 0.7 s before that limit, after the budget):
+# it ends first, with exit 2 for a call a check that did not run could have refused. The emergency exit only catches a
+# Python that does not get that far (a start, an import, a check that does not return).
 #
 # Exit-code contract for PreToolUse specifically: a mechanism error while checking a candidate
 # call is NOT swallowed the way a SessionStart error is. The guards in _FAIL_CLOSED — the write-guard
@@ -308,13 +335,13 @@ _PYC_PATH_BUDGET = 240  # characters; Windows' limit is 260 including the drive 
 _PYC_LONGEST_TAIL = 70  # below .act/: "/hooks/checks/<longest module>.cpython-3NN.pyc" is about 50 today
 
 
-def _pyc_way_is_clear(project_root: Path) -> bool:
-    """False when `.act-local` or `.act-local/pyc` is a symbolic link, a Windows junction or another
-    name-surrogate reparse point, or when the real path of the cache folder lies outside the project: Python
+def _pyc_way_is_clear(project_root: Path, parts: "tuple[str, ...]" = (".act-local", "pyc")) -> bool:
+    """False when `.act-local` or `.act-local/pyc` (the folders of `parts`) is a symbolic link, a Windows junction or
+    another name-surrogate reparse point, or when the real path of the last folder lies outside the project: Python
     would write the compiled caches through it. Standard library only (this runs before anything of
     .act/ is imported); the same test as actlib.link_problem."""
     folder = project_root
-    for part in (".act-local", "pyc"):
+    for part in parts:
         folder = folder / part
         try:
             info = os.lstat(folder)
@@ -331,6 +358,41 @@ def _pyc_way_is_clear(project_root: Path) -> bool:
     except (OSError, ValueError):  # a path that cannot be resolved is not safe; ValueError: another drive
         return False
 
+
+_STACK_LOG_LIMIT = 512 * 1024  # bytes; a log over it is emptied before the next dump is armed
+_STACK_MARGIN = 0.7  # seconds before the shell's time limit at which the stacks of all threads are dumped
+_stack_log = None  # the open log: faulthandler writes to its descriptor from a thread, so it has to stay open
+
+
+def _arm_stack_dump(project_root: Path) -> None:
+    """The hook command of the shell gives dispatch.py its time left as ACT_HOOK_LEFT (seconds) and ends it with an
+    emergency exit when it does not return in time (see .act/bridges/settings.hooks.json). With that variable set,
+    the stacks of all threads are written to .act-local/hook-stacks.log (appended; emptied first when over
+    _STACK_LOG_LIMIT) shortly before that time runs out, for troubleshooting; the process goes on (exit=False) and
+    prints nothing to stdout. Without the variable, or on any error, nothing happens. Armed at the very start, before
+    anything is imported, so that a hang in an import is caught too; a run that ends in time never dumps."""
+    global _stack_log
+    if len(sys.argv) < 2 or sys.argv[1].startswith("_"):
+        return  # a detached worker of the dispatcher (`_update-check-worker` ...) inherits the variable: no hook, no dump
+    try:
+        left = float(os.environ.get("ACT_HOOK_LEFT", ""))
+        if not 0.0 < left <= 120.0 or not _pyc_way_is_clear(project_root, (".act-local",)):
+            return
+        import faulthandler
+        folder = project_root / ".act-local"
+        folder.mkdir(exist_ok=True)
+        path = folder / "hook-stacks.log"
+        mode = "wb" if path.is_file() and path.stat().st_size > _STACK_LOG_LIMIT else "ab"
+        _stack_log = open(path, mode)
+        faulthandler.dump_traceback_later(max(left - _STACK_MARGIN, 0.1), repeat=False, file=_stack_log, exit=False)
+    except (OSError, ValueError, ImportError, RuntimeError, OverflowError):
+        pass
+
+
+try:
+    _arm_stack_dump(Path(__file__).resolve().parents[2])
+except (IndexError, OSError, ValueError, RuntimeError):
+    pass
 
 try:
     _project_root = Path(__file__).resolve().parents[2]
@@ -542,6 +604,7 @@ def _merge_hook_output(captured: str, event: str) -> str:
     unchanged. Whatever goes wrong while merging, `captured` is returned as it was; this never raises."""
     try:
         texts: list[str] = []
+        messages: list[str] = []
         other: list[str] = []
         decoder = json.JSONDecoder()
         position = 0
@@ -558,12 +621,18 @@ def _merge_hook_output(captured: str, event: str) -> str:
             context = specific.get("additionalContext") if isinstance(specific, dict) else None
             if isinstance(context, str) and context:
                 texts.append(context)
+                message = obj.get("systemMessage")
+                if isinstance(message, str) and message:
+                    messages.append(message)  # the one for the human rides along with its context
             else:
                 other.append(captured[position:end])
             position = end
         merged = ""
         if texts:
-            merged = json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(texts)}}) + "\n"
+            result = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(texts)}}
+            if messages:
+                result["systemMessage"] = "\n".join(messages)
+            merged = json.dumps(result) + "\n"
         merged += "".join(chunk.rstrip("\n") + "\n" for chunk in other)
         return merged
     except Exception:  # noqa: BLE001 — a hook never ends in a traceback; pass the output through
@@ -622,6 +691,16 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
             pass
         finally:
             sys.stdout = _real_stdout
+        try:  # the hook timeouts the shell command recorded since the last time: said once, with this prompt
+            _root6 = Path(__file__).resolve().parents[2]
+            if (_root6 / ".act-local" / "hook-timeouts.jsonl").exists():  # the one stat of an absent record
+                import incidents as _incidents  # noqa: E402 -- scripts/ is on sys.path since the hints above
+                _folded = _incidents.fold_hook_timeouts(_root6)
+                if _folded is not None:
+                    _held.write(json.dumps({"systemMessage": _folded.human, "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit", "additionalContext": _folded.model}}) + "\n")
+        except Exception:  # noqa: BLE001 -- an observer never blocks
+            pass
         try:
             _hints = _merge_hook_output(_held.getvalue(), "UserPromptSubmit") if _held.getvalue().strip() else ""
             if _hints:
@@ -1283,11 +1362,35 @@ def _build_parse(payload: dict) -> "object | None":
         return None
 
 
-def _hook_budget() -> float:
-    """Seconds of this hook call after which no further check starts: checks.common._HOOK_BUDGET (8 s of the
-    harness' 10), or 8.0 while that module is not loaded or lacks it."""
+_BUDGET_MARGIN = 1.0  # seconds before the shell's time limit (ACT_HOOK_LEFT) after which no further check starts
+
+
+def _fixed_hook_budget() -> float:
+    """checks.common._HOOK_BUDGET (8 s of the harness' 10), or 8.0 while that module is not loaded or lacks it:
+    the budget the checks derive their own deadlines from when the shell passed no time limit."""
     value = getattr(sys.modules.get("checks.common"), "_HOOK_BUDGET", 8.0)
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 8.0
+
+
+def _hook_budget() -> float:
+    """Seconds of this hook call after which no further check starts: _fixed_hook_budget(); with the time the shell
+    gave this process (ACT_HOOK_LEFT, decimal seconds, a positive number) never more than that minus _BUDGET_MARGIN
+    (the interpreter start before _HOOK_STARTED eats into the margin), so that the budget ends the checks (exit 2 for
+    a call a check that did not run could have refused) before the shell ends this process (and lets the call
+    through). The stack dump (_STACK_MARGIN) comes later than that."""
+    budget = _fixed_hook_budget()
+    try:
+        left = float(os.environ.get("ACT_HOOK_LEFT", ""))
+    except ValueError:
+        return budget
+    return min(budget, left - _BUDGET_MARGIN) if 0.0 < left < float("inf") else budget
+
+
+def _checks_started() -> float:
+    """The start time handed to the checks as payload["_act_hook_started"]: _HOOK_STARTED, moved back by what the
+    shortened budget (_hook_budget) lacks of the fixed one, so that every deadline a check derives from it (its start
+    plus a fixed budget) ends at the shortened budget as well. Without ACT_HOOK_LEFT it is _HOOK_STARTED itself."""
+    return _HOOK_STARTED - max(0.0, _fixed_hook_budget() - _hook_budget())
 
 
 def _hook_time_limit(remaining: "tuple[tuple[str, str], ...]", payload: dict) -> int:
@@ -1622,7 +1725,7 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
     (_run_rewritten); the checks see payload["_act_rewritten"] and rewrite nothing again."""
     # a copy, never the caller's own dict (same stance as _run_pre_tool_use_observers): the checks
     # see the hook's own start for their shared time budget, the observers and the log do not
-    checked_payload = dict(payload, _act_hook_started=_HOOK_STARTED)
+    checked_payload = dict(payload, _act_hook_started=_checks_started())
     if rewritten_run:
         checked_payload["_act_rewritten"] = True
     parse = _build_parse(payload)
@@ -1791,7 +1894,7 @@ def _run_post_tool_use_notes(payload: dict) -> list[str]:
     stderr line and kept in _NOTE_FAILURES for the report to the model and the human — never blocks,
     never corrupts the stdout JSON main() builds from the list this returns."""
     notes: list[str] = []
-    timed = dict(payload, _act_hook_started=_HOOK_STARTED)  # the notes' waits stay inside the hook's own time
+    timed = dict(payload, _act_hook_started=_checks_started())  # the notes' waits stay inside the hook's own time
     for module_name, func_name in _POST_TOOL_USE_NOTES:
         func, reason = _load(module_name, func_name)
         if func is None:

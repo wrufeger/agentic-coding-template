@@ -47,7 +47,9 @@ makes the answer final; after starting workers the turn ends with one line sayin
 asks in chat comes before all other work, also mid-task: no further step starts except what the answer needs, the
 answer waits neither for workers nor for the end of the task or a commit, says when it rests on the state before the
 workers' results, and never passes on a partial result; then the work goes on. A `[act] tip:` line of the session
-start goes, text unchanged, as one line into the first answer, at every `output-depth`. An inbox entry the human has
+start goes, text unchanged, as one line into the first answer, at every `output-depth`. A `[act] hook-timeout:` line
+is said to the human in plain words in the first answer, then `act-bug` starts (`topics/checks.md` § "Incident log").
+An inbox entry the human has
 already answered is booked and archived in the same turn that notices it (`entries.py archive <id>`). With answers in
 more places, all are evaluated; chat wins over the file, a stark contradiction goes to the human before anything is
 booked or built. Close with a short summary (done · next · problems · to discuss) without dropping anything that

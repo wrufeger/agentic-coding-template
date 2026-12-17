@@ -1928,6 +1928,16 @@ _HOOK_COMMAND_PREFIX = 'P=""; for c in python3 python \'py -3\''
 # The form before the launcher was added; a project that has not run update.py since still carries
 # it, so is_ours_hook (and the status line check) keep recognizing it and replace it.
 _HOOK_COMMAND_PREFIX_OLD = 'P=""; for c in python3 python'
+# The form since 2.9.1: the interpreter probe and dispatch.py run under /usr/bin/timeout (never a timeout found through
+# PATH: on Windows that is a different program), so a hanging start of Python or a hanging run of dispatch.py ends in
+# an emergency exit that lets the call through instead of locking the session until the harness' own limit; without
+# that program, or in a bash older than 5 (no EPOCHREALTIME), the command behaves as before. The time is the real one:
+# the command takes its start time once from EPOCHREALTIME as its very first step (the fixed start below) and counts
+# every budget in milliseconds from it. The command starts with this text and ends with one of the two tails
+# (PreToolUse keeps dispatch.py's exit code, every other event ends in `true`).
+_HOOK_COMMAND_PREFIX_TIMEOUT = 'S=${EPOCHREALTIME//[!0-9]/}; P=""; X=/usr/bin/timeout; L='
+_HOOK_COMMAND_END_TIMEOUT = "fi; true"
+_HOOK_COMMAND_END_TIMEOUT_PRE = "fi; exit $q"
 
 
 def _hook_command_suffix(event: str) -> str:
@@ -1973,25 +1983,44 @@ def _hook_command_suffixes(event: str) -> list[str]:
     return bases + [f"{base} {extra}" for base in bases for extra in extra_args]
 
 
+def _hook_command_calls_timeout(event: str) -> list[str]:
+    """The text of the dispatch.py call of the 2.9.1 form for `event`, each variant with its fixed extra argument, up
+    to the end of the `if` that runs it (`$W` is empty or the timeout program with its limit)."""
+    calls = [f'$W $P "$D" {event}']
+    calls += [f'$W $P "$D" {event} {extra}' for extra in _HOOK_COMMAND_EXTRA_ARGS.get(event, ())]
+    return [f"{call}; q=$?; fi; " for call in calls]
+
+
+def _is_ours_timeout_form(command: str, event: str) -> bool:
+    """The 2.9.1 form (see _HOOK_COMMAND_PREFIX_TIMEOUT) for `event`: it starts with that prefix, holds this event's
+    dispatch.py call (with one of its fixed arguments) and ends with the tail of its event class."""
+    end = _HOOK_COMMAND_END_TIMEOUT_PRE if event == "PreToolUse" else _HOOK_COMMAND_END_TIMEOUT
+    return (command.startswith(_HOOK_COMMAND_PREFIX_TIMEOUT) and command.endswith(end)
+            and any(call in command for call in _hook_command_calls_timeout(event)))
+
+
 def is_ours_hook(hook, event: str) -> bool:
     """True if `hook` (one item of a settings.json hook-entry's own "hooks" list) is exactly this
-    template's generated wrapper for `event` — matched by its *exact* command text (not a
-    substring
-    check):
-    the fixed interpreter-detection prologue
-    this template always uses, ending in the literal dispatch.py invocation for this event (one of
-    _hook_command_suffixes(event) — current or older form, normally one fixed-argument variant
-    each, see that function), optionally followed by "; true" for the events that must never block
-    the harness. A project's own hook that merely happens to also invoke dispatch.py (e.g.
-    "python3 .act/hooks/dispatch.py PreToolUse --project-flag") does not match any of these exact
+    template's generated wrapper for `event` — matched by its command text, not by a substring
+    of a project's own command: either the 2.9.1 form (_is_ours_timeout_form: its fixed start, this
+    event's dispatch.py call and its fixed end), or one of the older forms: the fixed
+    interpreter-detection prologue this template used, ending in the literal dispatch.py
+    invocation for this event (one of _hook_command_suffixes(event) — normally one fixed-argument
+    variant each, see that function), optionally followed by "; true" for the events that must
+    never block the harness. A project's own hook that merely happens to also invoke dispatch.py
+    (e.g. "python3 .act/hooks/dispatch.py PreToolUse --project-flag") does not match any of these
     forms and is correctly left alone — classification is per *hook*, not per entry, so a project
     hook sharing an entry with a template hook (same matcher) keeps its own hook and entry
     untouched."""
     if not isinstance(hook, dict):
         return False
     command = hook.get("command", "")
-    if not isinstance(command, str) or not command.startswith(_HOOK_COMMAND_PREFIX_OLD):
-        return False  # the current prologue starts with the old one, so one check covers both
+    if not isinstance(command, str):
+        return False
+    if _is_ours_timeout_form(command, event):
+        return True
+    if not command.startswith(_HOOK_COMMAND_PREFIX_OLD):
+        return False  # the 2.9.0 prologue starts with the old one, so one check covers both
     return any(command.endswith(suffix) or command.endswith(suffix + "; true")
                for suffix in _hook_command_suffixes(event))
 
