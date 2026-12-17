@@ -6,8 +6,8 @@ and archived.
 | `kind` | id | who creates it | lifecycle |
 | :--- | :--- | :--- | :--- |
 | `question` | `Q<n>` | assistant (`entries.py new question`); form below | `open` -> `answered` (answer below its `**Answer:**` line) -> `done` -> archive |
-| `todo` | `U<n>` | assistant or human; a task for a human, filed only once it is actionable (code pushed, questions answered) — also a tool's own action item: `init` (open points, the translate-scaffold hint), settings import (`setup-required`, a contradiction), `update` (locally-edited files it reset); also a chat message starting `todo:` (filed by the `UserPromptSubmit` hook, `quick-capture` in `config.md`) | `open` -> `done` -> archive |
-| `report` | none | a tool's own read-only report of what it found or did: `doctor --inbox`, `act-adopt` (adoption report), the incident log (`Incident log <date>`: files `protected-watch` restored, `warn` hits that wrote or read a secret, crashed or slow checks, escalated workers, model switches) | `open` -> `done` (read) -> archive |
+| `todo` | `U<n>` | assistant or human; a task for a human, filed only once it is actionable (code pushed, questions answered) — also a tool's own action item for a person: `init` (open points), settings import (`setup-required`, a contradiction), `update` (locally-edited files it reset); also a chat message starting `todo:` (filed by the `UserPromptSubmit` hook, `quick-capture` in `config.md`) | `open` -> `done` -> archive |
+| `report` | none | a tool's own read-only report, only where a person asked for one: `act-adopt` (adoption report); `doctor --inbox` writes its findings to the journal instead, and the incident log goes out as feedback | `open` -> `done` (read) -> archive |
 | `note` | none | human; the assistant replies below it; also a chat message starting `note:` (filed by the hook, `quick-capture` in `config.md`) | `open` -> `answered` -> `done` -> archive |
 
 An entry without `kind:` counts as `todo`.
@@ -17,12 +17,13 @@ assistant's to process, whatever its status: a `todo` gets its `for:` decided (o
 `note` gets a reply below it and `status: answered`; then the `triage:` line is removed. An answered `note`
 waits for the human.
 
-A todo with `by: assistant` is work a tool filed for the assistant to do itself (such as `config-scaffold`
-or `translate-scaffold`): the board and the session start list it as the assistant's own work, not under "Waiting
-for you", until it is archived.
+Work a tool files for the assistant (such as `config-scaffold` or `translate-scaffold`), and a reply the assistant
+waits for, is a task in `docs/ai/work/tasks/`, not a todo: a todo is for a person. An older todo with `by: assistant`
+stays listed as the assistant's own work until it is archived; `act-update` offers to move it into a task.
 
-Which kind a tool writes follows what it asks of the reader, not who wrote it: nothing but reading
-is asked -> `report`; some action is needed (configure, decide, pick up a hint) -> `todo`.
+Which kind a tool writes follows what it asks of the reader, not who wrote it: a person has to act (configure,
+decide) -> `todo`; the assistant has to act -> a task; nothing but reading -> the journal, or a `report` where a
+person asked for one.
 
 Each file opens with header fields as YAML frontmatter — between two `---` lines, then a blank line and
 the `# Title` — in this order (a field a given entry does not use is left out):
@@ -33,7 +34,7 @@ id: Q<n>            # questions (Q<n>) and todos (U<n>) only
 formerly: T<n>        # an id the entry had in an older numbering (adoption, --formerly)
 kind: todo          # question | todo | report | note; omitted = todo
 for: all            # or a workspace identity - who it is addressed to
-by: assistant       # only on a todo a tool filed for the assistant to do itself (e.g. config-scaffold, translate-scaffold)
+by: assistant       # only on an older todo a tool filed for the assistant (now a task instead)
 status: open        # open -> answered -> done
 triage: open        # only on an entry captured from a chat prefix (todo:/note:); the assistant removes it once it has dealt with the entry
 created: 2026-09-25T18:30

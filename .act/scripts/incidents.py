@@ -9,12 +9,19 @@
 #          worker switch model (`model-switch`). Not in it: a refusal (the caller sees it at once; it is
 #          only counted, see usage.py), a read-only hint, a hint to the main session.
 #          One line per event is appended to .act-local/incidents.jsonl (per machine, never
-#          versioned); the next session start delivers the new ones as one inbox report
-#          "Incident log <YYYY-MM-DD>" (kind: report, for: all) and says so in one line. Equal events
-#          (same kind, source, role and message) are one row with a count. Rows "uncertain findings"
-#          alone open no report: with no open report of the day they count as delivered, silently.
+#          versioned); the next session start delivers the new ones as feedback and says so in one
+#          line. Equal events (same kind, source, role and message) are one key with a count. Per key
+#          one feedback entry of kind `incident` goes into the outbox (never sent from here: no network
+#          from a hook), with `feedback: local` one backlog entry instead (an open one of the same slug
+#          gets a history line with the count), with `feedback: off` nothing is delivered and the offset
+#          stays. `restore-failed` is also a todo for the human, in every mode. Keys `uncertain findings`
+#          are not delivered: they stay in the log only.
+# Privacy: a delivered entry names no word a project chose itself: kind, source, role and message are reduced to
+#          what the template knows (its own hook and script modules and agent roles from .act/MANIFEST.json, the
+#          tool names, tiers, reason classes and the built-in exception classes); any other word
+#          becomes `other`. The raw key must also pass the privacy check of feedback.py, else it is not delivered.
 # Library: record(root, kind, source, message, role) -- append one event, never raises.
-#          deliver(root) -- turn the events not delivered yet into the day's inbox report.
+#          deliver(root) -- hand the events not delivered yet on as feedback; a Delivery or None.
 #          pending(root) -- how many events wait for delivery (reads only).
 # Switch:  ACT_INCIDENT_LOG=off in the environment: both write and deliver nothing for that run
 #          (a test suite that drives the hooks keeps the project's own log clean); is_off() tells.
@@ -25,9 +32,10 @@
 #          `(path)`) -- never a command, a path or a value that could be a secret; message and source are
 #          cut and stripped of anything but plain text.
 # Files:   .act-local/incidents.jsonl (events), .act-local/incidents.offset (bytes already
-#          delivered), .act-local/incidents.lock (held for the instant of one append: on Windows an
-#          append is not atomic, two at once could mix a line). Delivered lines stay for KEEP_DAYS days,
-#          then the next delivery drops them.
+#          delivered), .act-local/incidents.todo-offset (bytes whose `restore-failed` lines already became a
+#          todo while the offset was held back: `feedback: off`, or a failure after the todo),
+#          .act-local/incidents.lock (held for the instant of one append: on Windows an append is not atomic,
+#          two at once could mix a line). Delivered lines stay for KEEP_DAYS days, then the next delivery drops them.
 # Limit:   an event appended while a delivery rewrites the file (only when delivered lines are older than
 #          KEEP_DAYS) waits for the append lock; it is lost only when that wait runs out; two session starts at the same instant may both
 #          deliver the same events; when the offset cannot be written after a delivery, the same events
@@ -37,6 +45,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import re
@@ -44,7 +53,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import actlib
 
@@ -58,13 +67,12 @@ _LOCK_WAIT = 1.0  # seconds to wait for entries.lock: SessionStart has a hard ti
 _APPEND_WAIT = 2.0  # seconds to wait for the append lock; after that the event is not written
 _DENIED_GIVE_UP = 0.25  # seconds of PermissionError in a row after which the lock is given up
 _APPEND_STALE = 5.0  # a lock older than this belongs to a process that died
-TITLE_PREFIX = "Incident log "
+TODO_OFFSET_FILE = Path(".act-local") / "incidents.todo-offset"
+MAX_KEYS = 10  # feedback entries (or backlog entries) of one delivery; the rest is one "N more" entry
 _UNCERTAIN_MSG = "uncertain findings"  # the message of an event that only counts findings whose author is uncertain
 _WORD_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,30}\Z")  # a plain command word: no `=`, path or quote
 _ASSIGN_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\+?=")
 _DRIVE_RE = re.compile(r"\A[A-Za-z]:[\\/]")
-_ROW_RE = re.compile(r"^\| (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| ([^|]*) \| ([^|]*) \| ([^|]*) \| ([^|]*) \|(?: (\d+) \|)?\s*$")
-_GENERATED_RE = re.compile(r"^(?:Counts|Anzahl): |^\| (?:Time|Zeit) \| |^\| :---")  # the lines of a report this module wrote
 
 
 def command_word(command: object) -> str:
@@ -271,33 +279,6 @@ def _merge(rows: list[list]) -> list[list]:
     return list(merged.values())
 
 
-def _body(rows: list[list], language: str, extra: str = "") -> str:
-    kinds: dict[str, int] = {}
-    for row in rows:
-        kinds[row[1]] = kinds.get(row[1], 0) + row[5]
-    counts = " · ".join(f"{kind} {number}" for kind, number in sorted(kinds.items(), key=lambda item: (-item[1], item[0])))
-    heads = actlib.localized(language, "Time | Kind | Source | Role | Message | Count", "Zeit | Art | Quelle | Rolle | Meldung | Anzahl")
-    lines = [f"| {row[0]} | " + " | ".join(row[1:5]) + f" | {row[5]} |" for row in rows]
-    text = (f"{actlib.localized(language, 'Counts', 'Anzahl')}: {counts} ({sum(kinds.values())})\n\n| {heads} |\n"
-            "| :--- | :--- | :--- | :--- | :--- | ---: |\n" + "\n".join(lines) + "\n")
-    return text + (f"\n{extra}\n" if extra else "")
-
-
-def _split_report(body: str) -> tuple[list[list], str]:
-    """(rows, other text) of an open report's body: the table rows this module wrote (a row without a count
-    cell, from an older version, counts once) and everything else except the lines it generates -- what a
-    person wrote into the report stays."""
-    rows: list[list] = []
-    other: list[str] = []
-    for line in body.splitlines():
-        match = _ROW_RE.match(line)
-        if match:
-            rows.append([*match.group(1, 2, 3, 4, 5), int(match.group(6) or 1)])
-        elif not _GENERATED_RE.match(line):
-            other.append(line)
-    return rows, "\n".join(other).strip("\n")
-
-
 def _prune_plan(root: Path, end: int) -> tuple[Optional[bytes], int]:
     """(new file content, offset after the cut) when delivered lines older than KEEP_DAYS are to go, else
     (None, end). Nothing is written here."""
@@ -310,71 +291,254 @@ def _prune_plan(root: Path, end: int) -> tuple[Optional[bytes], int]:
     return kept + data[end:], len(kept)
 
 
-def _open_report_text(root: Path, candidate: Path) -> Optional[str]:
-    """The text of `candidate` (CRLF folded) when it is an open report that may be written, else None. Read as
-    bytes: a report saved with CRLF line endings (an editor on Windows) is still recognised."""
+_TOOL_NAMES = frozenset({"Bash", "PowerShell", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS",
+                         "Agent", "Task", "TodoWrite", "WebFetch", "WebSearch", "Skill", "SlashCommand", "BashOutput",
+                         "KillShell", "ExitPlanMode", "AskUserQuestion"})
+_COMMANDS = frozenset({"git", "gh", "python", "python3", "py", "pip", "pip3", "node", "npm", "npx", "pnpm", "yarn", "bash",
+                       "sh", "zsh", "pwsh", "powershell", "cmd", "cat", "ls", "dir", "type", "rm", "del", "cp", "copy", "mv",
+                       "move", "mkdir", "rmdir", "touch", "echo", "grep", "rg", "find", "sed", "awk", "head", "tail", "sort",
+                       "wc", "diff", "tee", "curl", "wget", "make", "cargo", "go", "dotnet", "docker", "php", "composer",
+                       "ruff", "pytest", "tar", "unzip", "chmod", "cd", "sleep", "env", "export", "set", "test"})
+# The words the template's own hooks and scripts put into a message: reason classes, the kinds of protected file,
+# the rows of the worker run watch, what a crashed or unloadable check says, the classes of a target and of a command
+# word, the tiers. A word of a message that is none of these, no template module or role, no tool, no usual command, no
+# model of the vendor (in a model-switch only) and no built-in exception class becomes `other`.
+_FIXED_WORDS = frozenset({
+    "-", "other", "project", "home", "relative", "main", "worker",
+    "light", "standard", "elevated", "high", "expert",
+    "non-utf8-target", "tool-not-checkable", "reused-warn", "reserved-folder", "outside-write", "outside-read", "secret-file",
+    "git-pointer", "git-hook", "git-config", "claude-files", "package-record", "startup-file",
+    "commit", "ref", "outside-scope", "unchecked", "uncertain", "findings", "too-many-changes", "time", "git-error", "no-git",
+    "no-snapshot", "unreadable",
+    "timeout", "failed", "warned", "raised", "crashed", "LockUnusable", "module", "file", "function", "import", "missing",
+    "did", "not", "finish", "has", "no", "checks",
+    "(none)", "(assign)", "(path)", "(quoted)", "(subshell)", "(other)",
+})
+_KINDS = frozenset({"restored", "restore-failed", "check-error", "check-slow", "warn", "escalated", "model-switch",
+                    "worker-run-watch"})
+_NUMBER_RE = re.compile(r"[xd]\d+\Z")  # a count (`x3`) or the depth of a target class (`d2`)
+# a model of the vendor in its shape: `claude-`, a family word, version digits and an optional date; the family words
+# come from tiers.json (the one place model names live under .act/), so an unreadable table lets no model word pass
+_TIERS_FILE = Path(__file__).resolve().parent.parent / "tiers.json"
+_model_re_cache: list[Optional["re.Pattern[str]"]] = []
+
+
+def _model_re() -> Optional["re.Pattern[str]"]:
+    if not _model_re_cache:
+        families: set[str] = set()
+        try:
+            table = json.loads(_TIERS_FILE.read_text(encoding="utf-8"))
+            for tier in (table.get("claude-code", {}).get("tiers", {}) or {}).values():
+                for name in [tier.get("model", "")] + list(tier.get("models", []) or []):
+                    if isinstance(name, str) and re.fullmatch(r"[a-z]+", name):
+                        families.add(name)
+        except (OSError, ValueError, AttributeError):
+            families = set()
+        _model_re_cache.append(re.compile(
+            r"claude-(?:\d+(?:[.-]\d+)*-)?(?:" + "|".join(sorted(re.escape(f) for f in families)) + r")"
+            r"(?:-\d+(?:[.-]\d+)*)?(?:[-@]\d{8})?\Z") if families else None)
+    return _model_re_cache[0]
+
+
+class _Known(NamedTuple):
+    sources: frozenset  # module names of the template's hooks, checks and scripts
+    roles: frozenset  # the template's agent roles (and their `-high` forms), `main` and `worker`
+
+
+def _known(root: Path) -> _Known:
+    """What the template knows, read from .act/MANIFEST.json (its keys are paths below .act/). Without a manifest
+    nothing is known, so every name becomes `other`."""
+    sources = {"package_loader"}  # the dispatcher's name for the loader of package checks
     try:
-        text = candidate.read_bytes().decode("utf-8").replace("\r\n", "\n")
-    except (OSError, UnicodeDecodeError):
-        return None
-    if re.search(r"^status:\s*open\b", text, re.MULTILINE) and not actlib.link_problem(root, candidate):
+        data = json.loads((root / ".act" / "MANIFEST.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    for rel in data if isinstance(data, dict) else ():
+        parts = str(rel).split("/")
+        if parts[0] in ("hooks", "scripts") and 2 <= len(parts) <= 3 and parts[-1].endswith(".py"):
+            sources.add(parts[-1][:-3])
+    import feedback  # deferred: feedback imports a lot
+    return _Known(frozenset(sources), frozenset(feedback._template_roles(root)) | {"main", "worker"})
+
+
+def _public_source(source: str, known: _Known) -> str:
+    return source if source == "-" or source in known.sources or source.removesuffix(".py") in known.sources else "other"
+
+
+def _public_word(word: str, known: _Known, kind: str = "") -> str:
+    candidate = getattr(builtins, word, None)
+    if (word in _FIXED_WORDS or word in _TOOL_NAMES or word in _COMMANDS or word in known.roles or word in known.sources
+            or _NUMBER_RE.match(word) or (kind == "model-switch" and (_model_re() or re.compile(r"(?!)")).match(word))
+            or (isinstance(candidate, type) and issubclass(candidate, BaseException))
+            or (word.endswith(".py") and word[:-3] in known.sources)):
+        return word
+    return "mcp" if word.startswith("mcp__") else "other"
+
+
+def _public_row(row: list, known: _Known) -> list:
+    """The row with every word a project may have chosen replaced by `other`: source and role unless the template knows
+    them, each word of the message unless it is template vocabulary (see _FIXED_WORDS)."""
+    kind, source, role, message = row[1:5]
+    return [row[0], kind if kind in _KINDS else "other", _public_source(source, known),
+            role if role == "-" or role in known.roles else "other",
+            re.sub(r"[^\s/+]+", lambda match: _public_word(match.group(), known, kind), message), row[5]]
+
+
+class Delivery(NamedTuple):
+    """What one delivery did, for the session start's single line."""
+    mode: str  # the `feedback` mode the events were handed on under
+    events: int  # new events seen
+    written: int = 0  # feedback entries in the outbox, or backlog entries written or extended
+    refused: int = 0  # keys held back by the privacy check (not delivered)
+    more: int = 0  # keys left over after MAX_KEYS, named in one "N more" entry
+    kept: int = 0  # events left undelivered because `feedback` is off
+    todo: bool = False  # a todo for the human was filed (a protected file could not be put back)
+
+    def summary(self) -> str:
+        if self.mode == "off":
+            text = f"{self.kept} incident(s) kept in {INCIDENTS_FILE.as_posix()}"
+        else:
+            where = "in the backlog" if self.mode == "local" else "in the feedback outbox"
+            text = f"{self.events} new event(s): {self.written} entr{'y' if self.written == 1 else 'ies'} {where}"
+            if self.more:
+                text += f", {self.more} more in one summary entry"
+            if self.refused:
+                text += f", {self.refused} not delivered (privacy check)"
+        if self.todo:
+            text += ", 1 todo for you: a protected file could not be put back"
         return text
-    return None
 
 
-def deliver(root: Path) -> Optional[tuple[Path, int]]:
-    """Put the events not delivered yet into the inbox report of today ("Incident log <date>"): an
-    open one of the same day gets the rows merged in (equal rows counted together, counts recomputed,
-    text a person added kept), else a new one is created the way `entries.py new report` does. Returns
-    (entry, number of new events), or None when there was nothing to deliver, the inbox cannot be
-    written or ACT_INCIDENT_LOG=off. Marks the events delivered afterwards: the new offset is written
-    first, then the delivered lines older than KEEP_DAYS are cut (a failure there changes nothing that
-    was delivered). When every new event is an `uncertain findings` count and no open report of the day
-    exists, no report is created: the events still count as delivered (offset, cut) and None is returned,
-    so uncertain findings alone never open a report; with a certain event among them, or with an open
-    report of the day, the delivery is written as above."""
+def _read_todo_offset(root: Path, size: int) -> int:
+    try:
+        value = max(0, int((root / TODO_OFFSET_FILE).read_text(encoding="ascii").strip()))
+    except (OSError, ValueError):
+        return 0
+    return value if value <= size else 0
+
+
+def _file_todo(entries, root: Path, language: str, rows: list[list]) -> bool:
+    """One todo for the human naming the `restore-failed` keys (lock of entries.py held by the caller)."""
+    title = actlib.localized(language, "A protected file could not be put back",
+                             "Eine geschützte Datei konnte nicht zurückgesetzt werden")
+    lines = [actlib.localized(language,
+                              "`protected-watch` found a protected file changed and could not restore it. Check the file "
+                              "and put it back by hand; the incident log lists the events (`.act-local/incidents.jsonl`).",
+                              "`protected-watch` fand eine geschützte Datei verändert und konnte sie nicht zurücksetzen. "
+                              "Datei prüfen und von Hand zurücksetzen; das Vorfallsprotokoll nennt die Ereignisse "
+                              "(`.act-local/incidents.jsonl`)."), ""]
+    lines += [f"- {row[2]} ({row[3]}): {row[4]}, {row[5]}x, {row[0]}" for row in rows]
+    try:
+        entries.create_entry(root, "todo", title, body="\n".join(lines) + "\n", slug="incident-restore-failed",
+                             lock_timeout=0.0)
+    except OSError:
+        return False
+    return True
+
+
+def _backlog_note(entries, root: Path, language: str, slug_text: str, title: str, body: str, history: str) -> None:
+    """A backlog entry for one incident key; an open one (it lies in the backlog folder) of the same slug gets
+    the history line instead of a second entry. The lock of entries.py is held by the caller."""
+    folder = root / entries.KIND_DIR["backlog"]
+    suffix = f"-{entries._slugify(slug_text)}.md"
+    found = sorted(item for item in folder.glob(f"*{suffix}")
+                   if item.is_file() and not actlib.link_problem(root, item)) if folder.is_dir() else []
+    if not found:
+        entries.create_entry(root, "backlog", title, body=body, slug=slug_text, lock_timeout=0.0)
+        return
+    raw = found[0].read_bytes().decode("utf-8")  # a file that is not UTF-8 raises: the session start says so
+    bom = "\ufeff" if raw.startswith("\ufeff") else ""
+    content = entries._append_history(raw.removeprefix("\ufeff").replace("\r\n", "\n"), history, language)
+    if "\r\n" in raw:
+        content = content.replace("\n", "\r\n")
+    actlib.write_text_atomic(found[0], bom + content)
+
+
+def _hand_on(entries, root: Path, mode: str, language: str, keys: list[list]) -> tuple[int, int, int]:
+    """(entries written, keys held back, keys over the limit) -- one feedback entry per key into the outbox, or with
+    `feedback: local` one backlog entry. A key with a field check_text refuses is not delivered; of the others only
+    what the template knows is named (see _public_row), keys that become equal are one key with the counts added."""
+    import feedback
+    import feedback_privacy
+    endpoint = feedback._endpoint()
+    repo = feedback._template_repo(feedback._read_lock_at(root))
+    passed = [row for row in keys
+              if not any(feedback_privacy.check_text(value, endpoint, template_repo=repo)
+                         for value in row[1:5] if value != "-")]
+    known = _known(root)
+    clean = _merge([_public_row(row, known) for row in passed])
+    shown, rest = clean[:MAX_KEYS], clean[MAX_KEYS:]
+    day = time.strftime("%Y-%m-%d")
+    written = 0
+    for row in shown:
+        kind, source, role, message, count = row[1], row[2], row[3], row[4], row[5]
+        title = actlib.localized(language, f"Incident {kind}" + ("" if source == "-" else f" from {source}"),
+                                 f"Vorfall {kind}" + ("" if source == "-" else f" von {source}"))
+        parts = [f"Kind: {kind}.", f"Source: {source}.", f"Role: {role}.", f"Message: {message}.", f"Count: {count}."]
+        text = "A hook or script of the template noted this. " + " ".join(parts)
+        if mode == "local":
+            body = actlib.localized(language, text, f"Ein Hook oder Script der Vorlage hat das vermerkt. Art: {kind}. "
+                                    f"Quelle: {source}. Rolle: {role}. Meldung: {message}. Anzahl: {count}.") + "\n"
+            history = "- " + actlib.localized(language, f"{row[0][:10]}: again, {count} time(s), last {row[0]}",
+                                              f"{row[0][:10]}: erneut, {count} Mal, zuletzt {row[0]}")
+            _backlog_note(entries, root, language, f"incident-{kind}-{source}", title, body, history)
+        else:
+            feedback._write_entry(root, {"kind": "incident", "title": title, "text": text, "date": day})
+        written += 1
+    if rest:
+        title = f"{len(rest)} more incident kinds"
+        text = f"{len(rest)} more kinds of incident were noted and are not listed one by one."
+        if mode == "local":
+            history = "- " + actlib.localized(language, f"{day}: again, {len(rest)} more", f"{day}: erneut, {len(rest)} weitere")
+            _backlog_note(entries, root, language, "incident-more",
+                          actlib.localized(language, title, f"{len(rest)} weitere Arten von Vorfällen"),
+                          actlib.localized(language, text, f"{len(rest)} weitere Arten von Vorfällen wurden vermerkt und "
+                                           "nicht einzeln aufgeführt.") + "\n", history)
+        else:
+            feedback._write_entry(root, {"kind": "incident", "title": title, "text": text, "date": day})
+        written += 1
+    return written, len(keys) - len(passed), len(rest)
+
+
+def deliver(root: Path) -> Optional[Delivery]:
+    """Hand the events not delivered yet on (see the header). Returns what was done, or None when there was nothing
+    to deliver, the inbox cannot be written, the entries lock is busy (the events stay for the next start),
+    ACT_INCIDENT_LOG=off, or nothing worth saying happened (only `uncertain findings` keys). With `feedback: off`
+    nothing is delivered and the offset stays; a `restore-failed` key still becomes a todo (once: the bytes it
+    came from are noted in the todo offset). Otherwise the new offset is written first, then the delivered lines older
+    than KEEP_DAYS are cut (a failure there changes nothing that was delivered)."""
     path = root / INCIDENTS_FILE
     if _off() or not path.is_file() or actlib.link_problem(root, path):
         return None
-    _data, _offset, end, events = _undelivered(root)
+    data, offset, end, events = _undelivered(root)
     if not events:
         return None
-    inbox = root / actlib.INBOX_DIR
-    if actlib.link_problem(root, inbox):
+    if actlib.link_problem(root, root / actlib.INBOX_DIR):
         return None
     import entries  # deferred: entries imports actlib
+    import feedback
+    mode = feedback._mode(actlib.read_config(root))
     language = actlib.docs_language(root)
-    day = datetime.now().strftime("%Y-%m-%d")
-    title = f"{TITLE_PREFIX}{day}"
-    new_rows = [_event_row(event) for event in events]
-    candidates = sorted(inbox.glob(f"report-*-incident-log-{day}.md")) if inbox.is_dir() else []
+    todo_from = max(offset, _read_todo_offset(root, len(data)))
+    failed = _merge([_event_row(event) for event in _new_events(data[todo_from:end]) if event["kind"] == "restore-failed"]) \
+        if end > todo_from else []
+    keys = [row for row in _merge([_event_row(event) for event in events]) if row[4] != _UNCERTAIN_MSG]
+    written = refused = more = 0
     with entries._EntriesLock(root, _LOCK_WAIT) as lock:
         if not lock._held:
             return None  # the lock is busy: the events stay undelivered for the next start
-        # read under the lock, so that what a person saved while this waited is kept
-        target: Optional[Path] = None
-        text = ""
-        for candidate in candidates:
-            found = _open_report_text(root, candidate)
-            if found is not None:
-                target, text = candidate, found
-        if target is None and all(event.get("msg") == _UNCERTAIN_MSG for event in events):
-            entry = None  # only uncertain findings and no open report: no report, the events are still marked delivered
-        elif target is None:
-            # the lock is held here already; lock_timeout=0 keeps create_entry from waiting for itself
-            entry = entries.create_entry(root, "report", title, body=_body(_merge(new_rows), language),
-                                         slug=f"incident-log-{day}", lock_timeout=0.0)[0]
-        else:
-            head = re.search(r"^# .*\n\n", text, re.MULTILINE)
-            if head is None:
-                return None
-            old_rows, extra = _split_report(text[head.end():])
-            actlib.write_text_atomic(target, text[:head.end()] + _body(_merge(old_rows + new_rows), language, extra))
-            entry = target
-    if entry is None:
-        entry_result: Optional[tuple[Path, int]] = None
-    else:
-        entry_result = (entry, len(events))
+        todo = bool(failed) and _file_todo(entries, root, language, failed)
+        if todo:
+            try:  # at once and in every mode: a failure further down must not file this todo a second time
+                actlib.write_text_atomic(root / TODO_OFFSET_FILE, str(end))
+            except OSError:
+                pass  # the todo comes again with the next start
+        if mode == "off":
+            return Delivery("off", len(events), kept=len(events), todo=todo)
+        try:
+            written, refused, more = _hand_on(entries, root, mode, language, keys)
+        except OSError:
+            return None  # nothing marked delivered: the events come again
     with _AppendLock(root / APPEND_LOCK):  # no append lands between reading the file and rewriting it
         try:
             data, new_end = _prune_plan(root, end)
@@ -383,7 +547,11 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
         try:
             actlib.write_text_atomic(root / OFFSET_FILE, str(new_end))
         except OSError:
-            return entry_result  # the offset stays: these events come again with the next delivery
+            return Delivery(mode, len(events), written, refused, more, todo=todo)  # these events come again
+        try:
+            (root / TODO_OFFSET_FILE).unlink(missing_ok=True)  # the offset has passed it
+        except OSError:
+            pass
         if data is not None:
             try:
                 actlib.write_text_atomic(path, data.decode("ascii", "replace"))
@@ -392,4 +560,6 @@ def deliver(root: Path) -> Optional[tuple[Path, int]]:
                     actlib.write_text_atomic(root / OFFSET_FILE, str(end))  # the file was not cut: the old offset fits it
                 except OSError:
                     pass
-    return entry_result
+    if not (written or refused or todo):
+        return None  # only keys that stay in the log: delivered silently
+    return Delivery(mode, len(events), written, refused, more, todo=todo)

@@ -200,7 +200,9 @@ LOCAL_REFUSAL = ("feedback is 'local' (docs/ai/config.md): nothing is sent from 
 # computed in _adaptive_threshold().
 CADENCE_HOURS = {"manual": None, "immediate": 0, "hourly": 1, "daily": 24, "weekly": 168}
 CADENCE_VALUES = tuple(CADENCE_HOURS) + ("adaptive",)
-KINDS = ("rule", "script", "skill", "workflow", "docs", "bug", "mcp", "link")
+# `incident` is written by incidents.py at session start (one entry per kind of incident, straight into the outbox),
+# never by hand and never sent from there.
+KINDS = ("rule", "script", "skill", "workflow", "docs", "bug", "mcp", "link", "incident")
 
 TITLE_MAX = 120
 TEXT_MAX = 1200

@@ -1675,7 +1675,7 @@ def scaffold_section_refs(root: Path, files: list[str]) -> list[str]:
 def translate_note_parts(
     language: str, files: list[str], root: Optional[Path] = None,
 ) -> tuple[str, str]:
-    """(title, body) of the inbox todo asking for the one-time scaffold translation
+    """(title, body) of the task asking for the one-time scaffold translation
     (`R-work-language`) — its own prose follows `language` too: the project reading it has already
     set `language-docs` away from English, so an English-only note would be as stale as the
     scaffold it points at."""
@@ -1751,6 +1751,25 @@ def translate_note_parts(
     return title, "\n".join(lines) + "\n"
 
 
+def translate_task_parts(
+    language: str, files: list[str], root: Optional[Path] = None,
+) -> tuple[str, str]:
+    """(title, body) of the task that does the one-time scaffold translation: the text of
+    translate_note_parts() plus the part a task ends with (`## Open`, after a `---` line), which says
+    what is still missing -- the translation itself. It is the assistant's own work, so it is a task
+    and no inbox todo; in team mode the task has no id yet, so this part is where its waiting stands."""
+    title, body = translate_note_parts(language, files, root)
+    open_heading = localized(language, "## Open", "## Offen")
+    step = localized(
+        language,
+        "Next step: translate the files listed above, one by one; when none is left, complete this task "
+        "(`python .act/scripts/entries.py archive <id or file>`).",
+        "Nächster Schritt: die oben genannten Dateien Datei für Datei übersetzen; ist keine mehr übrig, "
+        "diese Aufgabe abschließen (`python .act/scripts/entries.py archive <Kennung oder Datei>`).",
+    )
+    return title, f"{body}\n---\n\n{open_heading}\n\n- {step}\n"
+
+
 def _extend_translate_entry(entry: Path, files: list[str]) -> list[str]:
     """Add the files not yet named to the file list of an existing scaffold-translation entry
     (the first run of "- `path`" lines); returns the files added. The entry is read and written as
@@ -1758,7 +1777,9 @@ def _extend_translate_entry(entry: Path, files: list[str]) -> list[str]:
     raw = entry.read_bytes().decode("utf-8")
     newline = "\r\n" if "\r\n" in raw else "\n"
     lines = raw.split(newline)
-    missing = [rel for rel in files if f"`{rel}`" not in raw]
+    # named means listed: a path the prose mentions (docs/ai/config.md, in the first sentence) is not on the list
+    listed = {line[3:].split("`", 1)[0] for line in lines if line.startswith("- `")}
+    missing = [rel for rel in files if rel not in listed]
     if not missing:
         return []
     first = next((i for i, line in enumerate(lines) if line.startswith("- `")), None)
@@ -1776,10 +1797,12 @@ def _extend_translate_entry(entry: Path, files: list[str]) -> list[str]:
 
 def note_scaffold_for_translation(root: Path, rel_paths: list[str]) -> Optional[Path]:
     """For a migration that creates scaffold: with `language-docs` other than English, enter the
-    new files (project-relative, posix) into the inbox entry `*-translate-scaffold.md` -- extend
-    the open one, else create it in the form init.py uses (entries.write_translate_note). Only a
-    file whose first line is still the `act:default` mark counts. Returns the entry written or
-    extended, or None when nothing was needed (English docs, no marked file, already named).
+    new files (project-relative, posix) into the task `*-translate-scaffold.md` -- extend the open
+    one, else file it in the form init.py uses (entries.create_assistant_task: work the assistant
+    does itself is a task, never an inbox todo). An open inbox todo of that name from an older
+    template is extended as before, so no second entry is filed beside it. Only a file whose first
+    line is still the `act:default` mark counts. Returns the entry written or extended, or None
+    when nothing was needed (English docs, no marked file, already named, a link in the way).
     The migration reports the returned path as touched so the update commit includes it."""
     language = language_settings(read_config(root))[1]
     if is_english(language):
@@ -1790,22 +1813,29 @@ def note_scaffold_for_translation(root: Path, rel_paths: list[str]) -> Optional[
         return None
     import entries  # deferred: entries imports this module
     inbox = root / INBOX_DIR
-    if link_problem(root, inbox):
-        return None  # a linked inbox is not written through; the migration names it in its description
-    for entry in sorted(inbox.glob(f"*{TRANSLATE_NOTE_SUFFIX}")) if inbox.is_dir() else []:
-        if link_problem(root, entry):
-            continue  # a linked entry is neither read nor extended
+    tasks = root / entries.KIND_DIR["task"]
+    if link_problem(root, tasks) or link_problem(root, inbox):
+        return None  # a linked folder is not written through; the migration names it in its description
+    existing = entries.find_open_task_ending(root, TRANSLATE_NOTE_SUFFIX)
+    if existing is None:  # an older template filed it as an inbox todo; only an open one is extended
+        for entry in sorted(inbox.glob(f"*{TRANSLATE_NOTE_SUFFIX}")) if inbox.is_dir() else []:
+            try:
+                text = entry.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not link_problem(root, entry) and re.search(r"^status:\s*open\b", text, re.MULTILINE):
+                existing = entry
+                break
+    if existing is not None:
+        if link_problem(root, existing):
+            return None  # a linked entry is neither read nor extended
         try:
-            text = entry.read_text(encoding="utf-8")
+            with entries._EntriesLock(root):  # the same lock entries.py takes for a write
+                return existing if _extend_translate_entry(existing, files) else None
         except (OSError, UnicodeDecodeError):
-            continue
-        # only an entry still open is extended; an answered or finished one was acted on already
-        if not re.search(r"^status:\s*open\b", text, re.MULTILINE):
-            continue
-        with entries._EntriesLock(root):  # the same lock entries.py takes for a write
-            return entry if _extend_translate_entry(entry, files) else None
-    title, body = translate_note_parts(language, files, root)
-    return entries.create_todo(root, title, body, slug="translate-scaffold", by=entries.ASSISTANT_BY)[0]
+            return None
+    title, body = translate_task_parts(language, files, root)
+    return entries.create_assistant_task(root, title, body, "translate-scaffold")[0]
 
 
 # `dependency-check: once` (docs/ai/config.md § Dependencies; the default is `regularly`) means "runs during

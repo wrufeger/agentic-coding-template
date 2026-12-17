@@ -976,19 +976,62 @@ def _planned_todo_path(root: Path, slug: str) -> Path:
     return root / actlib.INBOX_DIR / name
 
 
+def _planned_task_path(root: Path, slug: str) -> Path:
+    """The path create_assistant_task(root, ..., slug) would write now, for a plan-mode run: solo
+    "T<next>-<slug>.md", team "T-<identity>-<stamp>-<slug>.md" (the name awaiting `assign`) in
+    docs/ai/work/tasks/. Reads only, like _planned_todo_path()."""
+    slug = _slugify(slug)
+    if _mode(root) == "team":
+        name = f"{KIND_PREFIX['task']}-{_identity_slug(root)}-{actlib.entry_stamp()}-{slug}.md"
+    else:
+        name = f"{_next_id(root, 'task')}-{slug}.md"
+    return root / KIND_DIR["task"] / name
+
+
+def find_open_task_ending(root: Path, suffix: str) -> Optional[Path]:
+    """The open task in docs/ai/work/tasks/ whose file name ends in `suffix` (e.g.
+    "-translate-scaffold.md") — any name form (an id, a team-mode name awaiting its id). A task is
+    open while it lies there: `archive` moves a finished one away. The first by name, else None."""
+    tasks = root / KIND_DIR["task"]
+    if not tasks.is_dir():
+        return None
+    found = sorted(path for path in tasks.glob(f"*{suffix}") if path.is_file())
+    return found[0] if found else None
+
+
+def create_assistant_task(root: Path, title: str, body: str, suffix: str) -> tuple[Path, Optional[str], bool]:
+    """The one way a tool files work the assistant does itself (translate the scaffold, fill in a
+    file, wait for an answer from elsewhere): a task in docs/ai/work/tasks/, never an inbox todo.
+    `suffix` is the slug the file name ends in ("translate-scaffold" gives
+    "T<n>-translate-scaffold.md" in solo mode; team mode writes a name awaiting `assign`, so a
+    waiting step goes into the `## Open` part of `body`, a state line needing an id). An open task
+    whose name already ends in "-<suffix>.md" is returned unwritten, for the caller to extend it;
+    else a new task is written with `body` below its heading.
+    Returns (path, id or None, created)."""
+    existing = find_open_task_ending(root, f"-{_slugify(suffix)}.md")
+    if existing is not None:
+        text = _safe_read(existing)
+        return existing, (_entry_id(text) if text else None), False
+    path, entry_id = create_entry(root, "task", title, body=body, slug=suffix)
+    return path, entry_id, True
+
+
 def write_translate_note(root: Path, language: str, plan: bool = False) -> Optional[Path]:
-    """File the one-time scaffold-translation todo (slug "translate-scaffold") unless the docs
-    language is English, no file carries `act:default`, or such an entry already exists. Returns
-    the path that was (plan: would be) written, else None."""
+    """File the one-time scaffold-translation task (slug "translate-scaffold", work the assistant
+    does itself, so a task and no inbox todo) unless the docs language is English, no file carries
+    `act:default`, an open task of that name exists, or an older template's inbox todo of that name
+    does. Returns the path that was (plan: would be) written, else None."""
     if actlib.is_english(language):
         return None
     files = actlib.scaffold_default_files(root)
     if not files or _inbox_has_entry_ending(root, actlib.TRANSLATE_NOTE_SUFFIX):
         return None
-    title, body = actlib.translate_note_parts(language, files, root)
+    if find_open_task_ending(root, actlib.TRANSLATE_NOTE_SUFFIX) is not None:
+        return None
+    title, body = actlib.translate_task_parts(language, files, root)
     if plan:
-        return _planned_todo_path(root, "translate-scaffold")
-    return create_todo(root, title, body, slug="translate-scaffold", by=ASSISTANT_BY)[0]
+        return _planned_task_path(root, "translate-scaffold")
+    return create_assistant_task(root, title, body, "translate-scaffold")[0]
 
 
 def write_dependency_check_note(root: Path, dependency_check: str, plan: bool = False) -> Optional[Path]:

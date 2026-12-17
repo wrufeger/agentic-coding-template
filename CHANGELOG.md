@@ -10,6 +10,15 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+### Changed
+- Chat shortcuts from `docs/ai/config.md` are recognised by the prompt hook, also when sent before the session start line, after `/clear` or compaction (`[act] chat shortcut: <shortcut> = <text>`); Copilot has no prompt event and keeps the start line.
+- `act-update` strikes a copied refusal sentence itself when the rest of its line is only id brackets, naming `file:line` in its output and commit; every other form stays a question.
+- Incidents are handed on as feedback entries of kind `incident` (outbox, or a backlog entry with `feedback: local`) instead of an inbox report; names a project chose itself go out as `other`; a failed restore also files a todo.
+- `doctor --inbox` writes no inbox report: findings without a decision become one journal entry, only when the set changed; a tier proposal carries its role numbers; missing config settings become a task.
+- The dependency scan after a merge files one todo for the human instead of an inbox report and extends it while it is open; `act-audit-docs` asks one question per security observation.
+- `act-update` asks once about open inbox reports of earlier versions (the adoption report aside): what one still asks for becomes a question or todo, then the report is archived.
+- Work a tool files for the assistant (`translate-scaffold`, `config-scaffold`, scaffold changes) and a reply the assistant waits for are tasks, not inbox todos; `act-update` offers to move old assistant todos into tasks.
+
 ## [2.9.0] - 2026-12-15
 
 A whole-project security check, test servers on ports of their own, a smaller start context and check refusals that say what to do instead; the status line shows whether the session works, waits or idles.

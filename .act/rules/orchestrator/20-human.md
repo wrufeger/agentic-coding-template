@@ -4,10 +4,10 @@ summary: inbox order, questions, chat answers and language, human text, external
 
 ## `R-human-inbox-first` — Answered inbox entries first
 
-summary: clearing answered inbox entries before other work, then triage and the assistant's own todos
+summary: clearing answered inbox entries before other work, then triage
 
 Process inbox entries the human has already answered before starting anything else. An entry marked `triage: open`
-comes right after them (`R-human-capture`), then an open todo marked `by: assistant`.
+comes right after them (`R-human-capture`).
 
 ## `R-human-ask` — Bundle questions; never decide one yourself
 
@@ -78,9 +78,11 @@ Text the human wrote (answers, comments, decisions) is never edited or deleted, 
 
 ## `R-human-external` — Every external request gets an answer
 
-summary: every outside request answered, even a refusal, without jumping the queue
+summary: every outside request answered, even a refusal, without jumping the queue; a reply awaited is a task state, never an inbox todo
 
 A request from outside the conversation (another session, a waiting worker, a system expecting a reply) is always
 answered, even by a refusal; it does not jump the queue ahead of current work, but is never left hanging. A reply
-promised, or a counter-check expected from another session, is filed as a todo (`entries.py new todo`) with `for:`
-naming whom or what it waits for (or `all`), so the promise outlives the session.
+promised, or a counter-check expected from another session, goes into the state of the open task it belongs to
+(`entries.py state <id> --wait`, "waits for <session>: …"), else into a new task (`entries.py new task`; in team mode
+into its `## Open` until `assign`); never into an inbox todo, which is for the human. That way the promise outlives the
+session.

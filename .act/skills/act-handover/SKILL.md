@@ -15,8 +15,8 @@ start a new session at any task boundary. Applies `R-work-handover`, `R-human-ex
    a state line, answered inbox entries, and the started tasks with their last state line.
 2. **Running workers.** Any worker this session started without its completion notice yet means not
    ready: name it. No script knows them; the assistant knows its own workers.
-3. **Anything only in chat.** A promise or an expected reply without a todo: `entries.py new todo`
-   with `for:` (`R-human-external`). An open decision: into the inbox (`R-human-ask`). A finished,
+3. **Anything only in chat.** A promise or an expected reply not yet in a task: `entries.py state <id> --wait`
+   or `entries.py new task` (`R-human-external`). An open decision: into the inbox (`R-human-ask`). A finished,
    accepted but uncommitted change: `act-commit` (this skill never commits).
 4. **Task state.** A started task without a state line, or whose state is older than what was done
    since: `python .act/scripts/entries.py state <id> <text>` with status and next step

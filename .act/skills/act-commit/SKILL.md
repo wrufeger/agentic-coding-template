@@ -88,8 +88,9 @@ secures the result.
    --task <id>` (`R-work-throwaway`); it removes `tmp/<id>` and `tmp/<id>-*` and nothing else. It first stops the task's
    registered test servers and every expired one (`test_env.py tidy --task`) and leaves a folder in which another live
    test server still runs, with a line naming it.
-9. **Anyone waiting?** Is anyone waiting for a reply from this session? Then file or close the todo
-   (`entries.py new todo`, `for:` naming whom, `R-human-external`).
+9. **Anyone waiting?** Is anyone waiting for a reply from this session? Then put it in the task's
+   state (`entries.py state <id> --wait`) or a new task; once the reply is in, a plain `entries.py state <id>` line ends the wait
+   (`R-human-external`).
 10. **Report to the human.** Result first, evidence (hash, test numbers), open points and questions
    by ID (`R-human-chat`).
 

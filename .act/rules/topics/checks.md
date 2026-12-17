@@ -30,10 +30,17 @@ and an origin mark when `ACT_INCIDENT_ORIGIN` is set; never a command or a path)
   worker switch model).
 
 A check's refusal is not logged: whoever made the call sees it at once; it is counted instead (below). The next session
-start puts the new lines into the inbox report `Incident log <date>` (`kind: report`, `for: all`; an open report of the
-same day is extended, text a person added to it stays), equal lines as one row with a count, counts per kind on top, and
-is silent when nothing is new. Rows `uncertain findings` alone open no report: with no open report of the day they count
-as delivered and stay only in the log. Delivered lines are kept 30 days. It is written by
+start hands the new lines on as feedback, no inbox report: equal lines are one key with a count, and each key becomes one
+feedback entry of kind `incident` in the outbox (`.act-local/feedback/entries/`), made from kind, source, role and the
+message only when the privacy check lets them through (a key it refuses is not delivered and is counted in the start
+line); a name a project chose itself (a package's check module, its own role or tier) is written as `other`, only what
+the template knows is named; nothing is sent from the hook, the outbox goes out the usual way (`topics/feedback.md`). At most 10 entries per
+delivery, the rest as one entry "N more". With `feedback: local` each key is a backlog entry instead (slug
+`incident-<kind>-<source>`; an open one of the same slug gets a history line with the count); with `feedback: off`
+(or no `feedback` row) nothing is delivered, the offset stays and the start says `N incident(s) kept in
+.act-local/incidents.jsonl`. A `restore-failed` key is also a todo for the human, in every mode, once. The start says
+what happened in one line and is silent when nothing is new. Keys `uncertain findings` are not delivered, they stay only
+in the log. Delivered lines are kept 30 days. It is written by
 `session-start-refresh: block`; with `warn` the start only says how many events wait. There is no config row of its own,
 but `ACT_INCIDENT_LOG=off` in the environment writes, counts and delivers nothing for one run (a test suite that drives
 the hooks).
@@ -617,8 +624,7 @@ running worker are left out). The orchestrator gets the same facts with the work
 project repository, the way back (`git reset --soft <old id>` after looking at what the commit holds); for a `ref
 changed` it gets the old targets and ids and no such command. The incident log gets identifiers only: a certain finding
 (no other writer in the call's window) one row naming its kinds and counts, a finding marked `author uncertain` no row
-of its own but one count row `uncertain findings`, which the day's incident report shows as one line with the number
-once a certain finding opens it or a report of the day is open; uncertain rows alone open no report.
+of its own but one count row `uncertain findings`, which stays in the log and is not handed on as feedback.
 The note to the worker and the orchestrator is the same either way. The worker must
 not undo a commit or ref change itself and names it in its result. Time: the git calls of one event, and the loops that
 read the changed paths, share 3 s and never more than the hook has left; a time-out, a git error or a call whose
@@ -760,7 +766,8 @@ a German file) in the part after the last `---` line; an id in the history above
 
 Two notes of `doctor.py` read the project's own Claude Code memory, `~/.claude/projects/<project folder>/memory/*.md`
 (`<project folder>` is the project path with every character outside `[A-Za-z0-9]` written as `-`). Neither blocks, and
-nothing is ever written there; with `--inbox` the notes go into the report.
+nothing is ever written there; with `--inbox` the notes go into the doctor's one journal entry
+(`docs/ai/work/ledger/<date>-doctor-findings.md`), no report in the inbox.
 
 - **Allowed reading only.** The folder is read only when `outside-root-allow` in `docs/ai/config.md` has an entry that
   covers it (`~/.claude/projects`, with or without ` (read)`; `R-safe-outside-root`). Without such an entry the check

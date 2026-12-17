@@ -51,7 +51,8 @@ optionally `id`, `formerly`, `body_file`, `status`, `for` (the person who has to
 whole on one problem; a rerun skips items already written. `entries-map.json` lists every written file.
 
 - **Open tasks, backlog items, questions** from `work` rows: `id` keeps the old id; a number from another scheme goes into
-  `formerly`. Done items are no entries.
+  `formerly`. Done items are no entries. The translation task the adoption's `init` filed moves to the next free id when
+  an old task wants its id (`adopt_entries.py` says so).
 - **Tasks only the owner may do**: `kind: "inbox"`, `for: "<owner>"`, `status: "open"`, `formerly`; never `task`, never `id`.
   The body keeps its `Antwort:` line.
 - **A board approval or open point without entry shape**: `kind: "inbox"`, `status: "open"`, `for` the owner or `all`; not

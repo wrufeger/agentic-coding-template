@@ -207,8 +207,9 @@ the question as understood, reasons, notes on code it wrote and what to watch ou
 
 Abbreviations for what you often write in chat, one row each: the key `chat:<abbreviation>`, the value the text it
 stands for. The row above is the default and stands the same in every project, whatever its language; change, add
-or delete rows freely. The session start names them once; a message that is only an abbreviation, in any letter case,
-means its text. The prefix keeps them apart from the settings on this page.
+or delete rows freely. The session start names them once; a message that is only an abbreviation, in any letter case (`…` counts as `...`),
+means its text, and the prompt hook hands that text to the assistant with the message (`[act] chat shortcut:
+<abbreviation> = <text>`). The prefix keeps them apart from the settings on this page.
 
 ## Session length
 

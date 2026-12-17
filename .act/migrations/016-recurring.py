@@ -101,7 +101,7 @@ def plan(root: Path) -> str:
                 f"{TARGET} is left as it is")
     if state == "create":
         return (f"would create {TARGET} with the default tasks; with `language-docs` other than English it would "
-                "also create or extend the inbox entry *-translate-scaffold.md")
+                "also create or extend the task *-translate-scaffold.md")
     if state == "no-source":
         return f"{SOURCE} is missing or unusable — nothing to do"
     return f"{TARGET} exists — nothing to do"

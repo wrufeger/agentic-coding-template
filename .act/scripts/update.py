@@ -23,9 +23,9 @@
 #          docs/project/glossary.md): when the template changed one of them, a project copy that still carries the
 #          `<!-- act:default -->` mark on line 1 and equals the installed template file (line endings aside) is
 #          replaced by the new template file in the same update; any other copy (translated, or marked but changed
-#          by the project) is left as it is and gets one todo with the scaffold diff (see "Scaffold docs of a
+#          by the project) is left as it is and gets one task with the scaffold diff (see "Scaffold docs of a
 #          project" below). docs/ai/config.md has its own scaffold check. The first update from a version
-#          without this replacement (whose script relaunches this one) replaces nothing and files the todos only.
+#          without this replacement (whose script relaunches this one) replaces nothing and files the tasks only.
 #
 #          There is no "template" git remote to update from — the template's address lives
 #          only in .act-lock.json's `template.source`, set by init.py. A project .act/ that got
@@ -72,6 +72,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import difflib
 import hashlib
 import importlib.util
@@ -3093,6 +3094,12 @@ _REFUSAL_SENTENCES_FILES = (".claude/agents/*.md", ".github/agents/*.md", "docs/
 _REFUSAL_ITEM = re.compile(r"^- `(?P<check>[a-z_]+)`(?: \(`(?P<cls>[^`]+)`\))?: (?P<text>\S.*)$")
 _LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?")
 _PAREN_SUFFIXES = re.compile(r"^(?:\s*\([^()]*\))*$")
+# What may stand after a copied sentence for the update to strike the line itself: nothing, or brackets that each
+# hold only a list of ids (a letter code and a number, or adr-<number>; `,` or `;` between), compared on the
+# normalised (lower case) text. Any other bracket text, or a mix of both, keeps the line a question.
+_ID = r"(?:[a-z]{1,3}\d+[a-z]?|adr-\d+)"
+_ID_SUFFIXES = re.compile(rf"^(?:\s*\(\s*{_ID}(?:\s*[,;]\s*{_ID})*\s*\))*\s*$")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
 def _normalise_sentence(text: str) -> str:
@@ -3130,6 +3137,8 @@ class RefusalHit:
     line: str
     label: str
     sentence: str
+    raw: str = ""  # the line with its `\r`, as the file holds it (what a strike compares byte for byte)
+    strikable: bool = False  # a plain copy: nothing after the sentence but id brackets, outside a code block, nothing indented under it
 
     @property
     def key(self) -> str:
@@ -3172,25 +3181,154 @@ def _refusal_sentence_hits(root: Path, sentences: list[tuple[str, str]],
         except OSError:
             continue
         rel = path.relative_to(root).as_posix()
-        for number, raw in enumerate(lines, start=1):
+        fence: Optional[tuple[str, int]] = None  # (character, length) of the code fence the line is inside
+        for index, raw in enumerate(lines):
             line = raw.rstrip("\r")
+            opener = _FENCE.match(line)
+            if opener:
+                mark = opener.group(1)
+                if fence is None:
+                    fence = (mark[0], len(mark))
+                elif mark[0] == fence[0] and len(mark) >= fence[1] and line.strip() == mark:
+                    fence = None
+                continue
             if not line.strip():
                 continue
             norm = _normalise_sentence(_LIST_MARKER.sub("", line, count=1))
             for label, sentence in sentences:
                 if norm.startswith(sentence) and _PAREN_SUFFIXES.match(norm[len(sentence):]):
-                    hits.append(RefusalHit(rel, number, line, label, sentence))
+                    plain = (fence is None and _ID_SUFFIXES.match(norm[len(sentence):]) is not None
+                             and not _deeper_line_follows(lines, index))
+                    hits.append(RefusalHit(rel, index + 1, line, label, sentence, raw, plain))
                     break
     return hits
 
 
-def _report_refusal_sentences(root: Path, notes: Optional[list[str]] = None) -> Optional[Path]:
-    """Files ONE inbox question (docs/ai/inbox/, via entries.py) naming every line of the project's own role files,
-    rules and coding rules that is a sentence of the refusal list in .act/rules/topics/checks.md (the template now
-    carries it in the refusal message of its check and in `R-role-worker`): file, line number, the line, the check.
-    A hit already asked about (REFUSAL_SENTENCES_LOCK_KEY in .act-lock.json) is not asked again; not filed while a
-    question with this heading is open. Without the marks or with an empty list: no question, one note. No project
-    file is changed. Returns the entry's path, None when nothing was filed — best effort."""
+def _indent_width(text: str) -> int:
+    """The width of the whitespace a line starts with (a tab counts as four columns)."""
+    expanded = text.rstrip("\r").expandtabs(4)
+    return len(expanded) - len(expanded.lstrip())
+
+
+def _deeper_line_follows(lines: list[str], index: int) -> bool:
+    """Whether the next line with text under `lines[index]` is indented deeper: it continues or belongs to that
+    line, so striking the line would leave it standing alone."""
+    here = _indent_width(lines[index])
+    for following in lines[index + 1:]:
+        if following.strip():
+            return _indent_width(following) > here
+    return False
+
+
+def _unsaved_refusal_files(root: Path) -> frozenset[str]:
+    """The files holding a refusal-sentence hit that carry changes no commit holds (or that git does not track at
+    all): the owner's work, never struck. Taken before the run writes anything, so a file a step of this run
+    rewrites later does not count as the owner's. Empty without a list of sentences or without a hit."""
+    try:
+        sentences = _refusal_sentence_list(root)
+        files = sorted({h.file for h in _refusal_sentence_hits(root, sentences)}) if sentences else []
+        return frozenset(rel for rel in files if _has_unsaved_changes(root, rel) or not _is_tracked(root, rel))
+    except Exception:
+        return frozenset()
+
+
+def _is_tracked(root: Path, rel: str) -> bool:
+    """Whether git tracks `rel`: without that (a file git ignores, no git) a strike has no way back."""
+    try:
+        result = subprocess.run(["git", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel], cwd=root,
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def _strike_refusal_sentences(root: Path, hits: list[RefusalHit], unsaved: frozenset[str],
+                              notes: Optional[list[str]] = None) -> tuple[list[RefusalHit], list[RefusalHit]]:
+    """Strikes the lines of `hits` that are plain copies (RefusalHit.strikable), in a file without unsaved changes
+    and tracked by git: one line each, never a file. The file is read and written as bytes: line endings and a BOM
+    stay (a BOM stays at the start of the file, so on the new first line); the line is compared byte for byte
+    right before it goes, and one that no longer matches stays; a blank line the strike would leave doubled is
+    folded into one. Returns (struck, left): `left` is every hit that stays and goes into the question; a left hit in
+    a file that lost lines above it carries its number as the file now stands."""
+    struck: list[RefusalHit] = []
+    left: list[RefusalHit] = []
+    by_file: dict[str, list[RefusalHit]] = {}
+    for hit in hits:
+        if hit.strikable and hit.file not in unsaved:
+            by_file.setdefault(hit.file, []).append(hit)
+        else:
+            left.append(hit)
+    removed: dict[str, list[int]] = {}  # per rewritten file: the numbers (as read) of the lines that are gone
+    for rel, group in by_file.items():
+        path = root / rel
+        try:
+            if not _is_tracked(root, rel):
+                raise OSError("not tracked by git")
+            data = path.read_bytes()
+            bom = _BOM if data.startswith(_BOM) else b""
+            pieces = data[len(bom):].split(b"\n")
+            alive = list(range(1, len(pieces) + 1))  # the number each piece had when the file was read
+            done: list[RefusalHit] = []
+            for hit in sorted(group, key=lambda h: h.number, reverse=True):
+                at = hit.number - 1
+                if at >= len(pieces) or pieces[at] != hit.raw.encode("utf-8"):
+                    left.append(hit)  # the file changed since it was read: ask instead
+                    continue
+                if at == len(pieces) - 1:
+                    pieces[at] = b""  # the last line has no line end of its own: the one before keeps its own
+                else:
+                    del pieces[at], alive[at]
+                    if 0 < at < len(pieces) - 1 and not pieces[at - 1].strip() and not pieces[at].strip():
+                        del pieces[at], alive[at]  # the strike doubled a blank line
+                done.append(hit)
+            if done:
+                path.write_bytes(bom + b"\n".join(pieces))
+                removed[rel] = [number for number in range(1, len(data[len(bom):].split(b"\n")) + 1)
+                                if number not in alive]
+        except OSError as exc:
+            if notes is not None:
+                notes.append(f"refusal sentences: {rel} not changed ({exc.__class__.__name__}: {exc})")
+            left.extend(h for h in group if h not in left)
+            continue
+        struck.extend(done)
+    left = [dataclasses.replace(h, number=h.number - sum(1 for gone in removed[h.file] if gone < h.number))
+            if h.file in removed else h for h in left]
+    return sorted(struck, key=lambda h: (h.file, h.number)), sorted(left, key=lambda h: (h.file, h.number))
+
+
+def _lock_list(key: str) -> list[str]:
+    """The strings the lock holds under `key` (a question asked once records what it asked about there)."""
+    recorded = actlib.read_lock().get(key)
+    return [r for r in recorded if isinstance(r, str)] if isinstance(recorded, list) else []
+
+
+def _file_question_once(root: Path, title: str, body: str, other_titles: tuple[str, ...] = (),
+                        lock_key: Optional[str] = None, lock_value: Optional[list[str]] = None) -> Optional[Path]:
+    """Files ONE inbox question (docs/ai/inbox/, via entries.py) with this title and body, unless an open question
+    with the title (or one of `other_titles`, the same question in another language) already stands there. With a
+    `lock_key`, `lock_value` is then recorded in .act-lock.json under it: what the question asked about is not asked
+    about again. Returns the entry's path, None when nothing was filed. The caller decides what goes into the body
+    and the lock; a failure to write raises."""
+    if any(_open_question_titled(root, name) for name in (title, *other_titles)):
+        return None
+    path, _entry_id = entries.create_entry(root, "question", title, status="open", body=body, answer_block=True)
+    if lock_key is not None:
+        actlib.write_lock({lock_key: lock_value or []})
+    return path
+
+
+def _report_refusal_sentences(root: Path, notes: Optional[list[str]] = None,
+                              unsaved: Optional[frozenset[str]] = None,
+                              struck: Optional[list[RefusalHit]] = None) -> Optional[Path]:
+    """Strikes every plain copy of a refusal sentence (see _strike_refusal_sentences; `unsaved`: the files with
+    changes no commit holds, taken before the run, else taken now) and files ONE inbox question naming every other
+    line of the project's own role files, rules and coding rules that is a sentence of the refusal list in
+    .act/rules/topics/checks.md (the template now carries it in the refusal message of its check and in
+    `R-role-worker`): file, line number, the line, the check. The struck hits are appended to `struck`; they are
+    never recorded in the lock. A hit already asked about (REFUSAL_SENTENCES_LOCK_KEY in .act-lock.json) is
+    neither asked about again nor struck; not filed while a question with this heading is open. Without the marks
+    or with an empty list: nothing struck, no question, one note. Returns the question's path, None when nothing
+    was filed — best effort."""
     try:
         sentences = _refusal_sentence_list(root)
         if not sentences:
@@ -3198,13 +3336,16 @@ def _report_refusal_sentences(root: Path, notes: Optional[list[str]] = None) -> 
                 notes.append("refusal sentences: no list between the marks in .act/rules/topics/checks.md; "
                              "own files not compared")
             return None
-        recorded = actlib.read_lock().get(REFUSAL_SENTENCES_LOCK_KEY)
-        recorded = [r for r in recorded if isinstance(r, str)] if isinstance(recorded, list) else []
+        recorded = _lock_list(REFUSAL_SENTENCES_LOCK_KEY)
         hits = [h for h in _refusal_sentence_hits(root, sentences, notes) if h.key not in recorded]
+        if unsaved is None:
+            unsaved = _unsaved_refusal_files(root)
+        done, hits = _strike_refusal_sentences(root, hits, unsaved, notes)
+        if struck is not None:
+            struck.extend(done)
         language = actlib.docs_language(root)
         title = actlib.localized(language, REFUSAL_SENTENCES_TITLE, REFUSAL_SENTENCES_TITLE_DE)
-        if not hits or _open_question_titled(root, title) or _open_question_titled(root, REFUSAL_SENTENCES_TITLE) \
-                or _open_question_titled(root, REFUSAL_SENTENCES_TITLE_DE):
+        if not hits:
             return None
         blocks = [f"- `{h.file}:{h.number}` (`{h.label}`)\n\n  > {h.line}\n" for h in hits]
         body = actlib.localized(
@@ -3222,12 +3363,165 @@ def _report_refusal_sentences(root: Path, notes: Optional[list[str]] = None) -> 
             "- **b)** Alle behalten. Sie werden nicht wieder gefragt.\n\n"
             "- **c)** Nur die in der Antwort genannten streichen.\n",
         )
-        path, _entry_id = entries.create_entry(root, "question", title, status="open", body=body, answer_block=True)
-        actlib.write_lock({REFUSAL_SENTENCES_LOCK_KEY: recorded + [h.key for h in hits]})
-        return path
+        return _file_question_once(root, title, body, (REFUSAL_SENTENCES_TITLE, REFUSAL_SENTENCES_TITLE_DE),
+                                   REFUSAL_SENTENCES_LOCK_KEY, recorded + [h.key for h in hits])
     except Exception as exc:
         if notes is not None:
             notes.append(f"refusal sentences not compared ({exc.__class__.__name__}: {exc})")
+        return None
+
+
+OPEN_REPORTS_TITLE = "Old reports in the inbox"
+OPEN_REPORTS_TITLE_DE = "Alte Berichte in der Inbox"
+# .act-lock.json key: the inbox paths of every open report a question was filed for. A report is asked about once,
+# also when the answer was "keep"; it leaves the list once it is gone, and a new report goes into a new question.
+OPEN_REPORTS_LOCK_KEY = "reports_reported"
+# The report of act-adopt (docs/ai/inbox/report-<stamp>-adoption-report[-n].md) is the record of an adoption, kept
+# on purpose: the question leaves it out.
+_ADOPTION_REPORT = re.compile(r"^report-.*-adoption-report(?:-\d+)?\.md$")
+_STATUS_LINE = re.compile(r"(?im)^status:\s*(\S+)\s*$")
+
+
+def _open_reports(root: Path) -> list[Path]:
+    """The files of docs/ai/inbox/ with `kind: report` and an open status (a missing status counts as open), without
+    the adoption report, by name."""
+    inbox = root / actlib.INBOX_DIR
+    found: list[Path] = []
+    for path in sorted(inbox.glob("*.md")) if inbox.is_dir() else []:
+        if _ADOPTION_REPORT.match(path.name):
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        status = _STATUS_LINE.search(actlib.header_block(text))
+        if actlib.inbox_kind(text) == "report" and (status is None or status.group(1).lower() == "open"):
+            found.append(path)
+    return found
+
+
+def _report_open_reports(root: Path, notes: Optional[list[str]] = None) -> Optional[Path]:
+    """Files ONE inbox question naming every open `kind: report` file of docs/ai/inbox/ (the adoption report left
+    out) that was not asked about before (OPEN_REPORTS_LOCK_KEY): reports are written only on request now, an open
+    one only fills the inbox. What a report still asks of someone becomes a question or todo first, then
+    `entries.py archive <path>` moves it away; nothing is archived or changed by the update itself. Not filed while
+    a question with this heading is open. Returns the entry's path, None when nothing was filed — best effort."""
+    try:
+        found = {path.relative_to(root).as_posix(): path for path in _open_reports(root)}
+        recorded = _lock_list(OPEN_REPORTS_LOCK_KEY)
+        asked = {rel: path for rel, path in found.items() if rel not in recorded}
+        if not asked:
+            return None
+        language = actlib.docs_language(root)
+        title = actlib.localized(language, OPEN_REPORTS_TITLE, OPEN_REPORTS_TITLE_DE)
+        blocks = [f"- `{rel}`: {entries._first_heading(path) or path.stem}\n" for rel, path in asked.items()]
+        body = actlib.localized(
+            language,
+            "These reports in the inbox are still open. A report is now written only on request; an open one only "
+            "fills the inbox. What a report still asks of someone becomes a question or a todo first (a report is "
+            "never archived with something unsaid in it); then `python .act/scripts/entries.py archive <path>` "
+            "moves it to the archive, never deletes it. The reports:\n\n" + "\n".join(blocks) + "\n"
+            "- **a)** (Recommended) For each report: turn what it still asks into a question or todo, then archive "
+            "it.\n\n"
+            "- **b)** Keep all of them. They are not asked about again.\n\n"
+            "- **c)** Archive only the ones named in the answer, the same way.\n",
+            "Diese Berichte in der Inbox sind noch offen. Ein Bericht entsteht jetzt nur noch auf Wunsch; ein "
+            "offener füllt nur die Inbox. Was ein Bericht noch von jemandem verlangt, wird zuerst eine Frage oder "
+            "ein Todo (nie wird ein Bericht mit Ungesagtem darin archiviert); dann verschiebt `python "
+            ".act/scripts/entries.py archive <Pfad>` ihn ins Archiv, löscht ihn nie. Die Berichte:\n\n"
+            + "\n".join(blocks) + "\n"
+            "- **a)** (Empfohlen) Je Bericht: was er noch verlangt, zur Frage oder zum Todo machen, dann "
+            "archivieren.\n\n"
+            "- **b)** Alle behalten. Sie werden nicht wieder gefragt.\n\n"
+            "- **c)** Nur die in der Antwort genannten auf dieselbe Weise archivieren.\n",
+        )
+        kept = [rel for rel in recorded if rel in found]
+        return _file_question_once(root, title, body, (OPEN_REPORTS_TITLE, OPEN_REPORTS_TITLE_DE),
+                                   OPEN_REPORTS_LOCK_KEY, kept + list(asked))
+    except Exception as exc:
+        if notes is not None:
+            notes.append(f"open reports not listed ({exc.__class__.__name__}: {exc})")
+        return None
+
+
+ASSISTANT_TODOS_TITLE = "Inbox todos that look like work for the assistant"
+ASSISTANT_TODOS_TITLE_DE = "Inbox-Todos, die nach Arbeit für den Assistenten aussehen"
+# .act-lock.json key: the inbox paths of every todo a question above was filed for (asked once; a path leaves the
+# list once the todo is gone).
+ASSISTANT_TODOS_LOCK_KEY = "assistant_todos_reported"
+_FOR_LINE = re.compile(r"(?im)^for:\s*(\S+)\s*$")
+_BY_LINE = re.compile(r"(?im)^by:\s*(\S+)\s*$")
+_TRIAGE_LINE = re.compile(r"(?im)^triage:")
+
+
+def _assistant_todos(root: Path) -> list[tuple[Path, str]]:
+    """(path, reason) of every open todo of docs/ai/inbox/ the assistant may be meant to do: one with `by:
+    assistant`, or one whose `for:` is neither `all` nor this checkout's own identity and that carries no `triage:`
+    line (the human strikes what is for a person); the `for:` value is compared in its short form, as the board does,
+    and without an own identity every todo counts as the owner's, so none is listed for its `for:`. A todo for `all`
+    or for the own identity is the human's: never listed unless it says `by: assistant`."""
+    inbox = root / actlib.INBOX_DIR
+    own = entries._own_identity(root)
+    found: list[tuple[Path, str]] = []
+    for path in sorted(inbox.glob("*.md")) if inbox.is_dir() else []:
+        try:
+            text = path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        if actlib.inbox_kind(text) != "todo":
+            continue
+        header = actlib.header_block(text)
+        status = _STATUS_LINE.search(header)
+        if status is not None and status.group(1).lower() != "open":
+            continue
+        by, target = _BY_LINE.search(header), _FOR_LINE.search(header)
+        if by is not None and by.group(1).lower() == entries.ASSISTANT_BY:
+            found.append((path, "by: assistant"))
+        elif (own is not None and target is not None and target.group(1).strip().lower() != "all"
+              and actlib.recipient_slug(target.group(1)) != own and _TRIAGE_LINE.search(header) is None):
+            found.append((path, f"for: {target.group(1)}"))
+    return found
+
+
+def _report_assistant_todos(root: Path, notes: Optional[list[str]] = None) -> Optional[Path]:
+    """Files ONE inbox question naming the open inbox todos `_assistant_todos` finds that were not asked about
+    before (ASSISTANT_TODOS_LOCK_KEY): work of the assistant belongs in a task, not in the inbox. On yes the
+    assistant moves each into a task or into the state line of the open task it belongs to; the update changes no
+    todo itself. Not filed while a question with this heading is open. Returns the entry's path, None when nothing
+    was filed — best effort."""
+    try:
+        found = {path.relative_to(root).as_posix(): (path, why) for path, why in _assistant_todos(root)}
+        recorded = _lock_list(ASSISTANT_TODOS_LOCK_KEY)
+        asked = {rel: value for rel, value in found.items() if rel not in recorded}
+        if not asked:
+            return None
+        language = actlib.docs_language(root)
+        title = actlib.localized(language, ASSISTANT_TODOS_TITLE, ASSISTANT_TODOS_TITLE_DE)
+        blocks = [f"- `{rel}` ({why}): {entries._first_heading(path) or path.stem}\n" for rel, (path, why) in asked.items()]
+        body = actlib.localized(
+            language,
+            "These open todos in the inbox are work of the assistant, or are addressed to someone other than this "
+            "checkout and carry no triage line. Work of the assistant belongs in a task, not in the inbox. Strike "
+            "from the list, in your answer, what is meant for a person. The todos:\n\n" + "\n".join(blocks) + "\n"
+            "- **a)** (Recommended) The assistant moves each todo into a task, or into the state line of the open "
+            "task it belongs to, and archives the todo.\n\n"
+            "- **b)** Leave all of them in the inbox. They are not asked about again.\n\n"
+            "- **c)** Move only the ones named in the answer.\n",
+            "Diese offenen Todos in der Inbox sind Arbeit des Assistenten oder an jemand anderen als diesen "
+            "Checkout gerichtet und tragen keine Triage-Zeile. Arbeit des Assistenten gehört in eine Aufgabe, nicht in "
+            "die Inbox. Streiche in deiner Antwort, was für eine Person gemeint ist. Die Todos:\n\n"
+            + "\n".join(blocks) + "\n"
+            "- **a)** (Empfohlen) Der Assistent zieht jedes Todo in eine Aufgabe um oder in die Zustandszeile der "
+            "offenen Aufgabe, zu der es gehört, und archiviert das Todo.\n\n"
+            "- **b)** Alle in der Inbox lassen. Sie werden nicht wieder gefragt.\n\n"
+            "- **c)** Nur die in der Antwort genannten umziehen.\n",
+        )
+        kept = [rel for rel in recorded if rel in found]
+        return _file_question_once(root, title, body, (ASSISTANT_TODOS_TITLE, ASSISTANT_TODOS_TITLE_DE),
+                                   ASSISTANT_TODOS_LOCK_KEY, kept + list(asked))
+    except Exception as exc:
+        if notes is not None:
+            notes.append(f"assistant todos not listed ({exc.__class__.__name__}: {exc})")
         return None
 
 
@@ -3326,7 +3620,14 @@ def _refresh_copilot_tools(root: Path, new_init: types.ModuleType, tools: list[s
     return changed
 
 
-def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[str]] = None) -> tuple[str, list[Path]]:
+def _struck_names(hits: list[RefusalHit]) -> str:
+    """`file:line` of every struck hit, comma separated (the line numbers are those before the strike)."""
+    return ", ".join(f"{hit.file}:{hit.number}" for hit in hits)
+
+
+def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[str]] = None,
+                                  refusal_unsaved: Optional[frozenset[str]] = None,
+                                  struck: Optional[list[RefusalHit]] = None) -> tuple[str, list[Path]]:
     """Re-derives the `model`/`effort` frontmatter of every already-materialized role bridge (base
     and "-high" variant alike, template role or a project's own named in docs/ai/config.md §
     Roles) from the updated .act/tiers.json and that Roles table — the one part of a role bridge
@@ -3338,7 +3639,10 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
     exactly as it is (tiers.py's refresh_project_bridge_frontmatter() carries that guarantee, and
     also never lets a single unreadable/unwritable file abort this step — it is skipped with a note
     instead, so the update still completes even though `.act/` was already replaced by step 5).
-    `notes`, if given, collects those messages. Returns (summary, touched_paths)."""
+    `notes`, if given, collects those messages. The same step strikes the plain copies of refusal sentences in the
+    project's own files (`refusal_unsaved`: the files with changes no commit holds, taken before the run; `struck`
+    collects what was struck) and files the questions about the other copies, the open reports in the inbox and the
+    inbox todos that are work of the assistant. Returns (summary, touched_paths)."""
     if plan:
         copilot_plan = ""
         try:
@@ -3354,7 +3658,9 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
             "would refresh model/effort frontmatter on every existing role bridge from the "
             "updated tiers table" + copilot_plan
             + ", and compare the own role files and rules with the refusal sentences of the template"
-              " (one inbox question when a line is one of them)",
+              " (a line that is only the sentence, with or without brackets of ids, is struck, one inbox question"
+              " for every other line that is one of them), and list the open reports and the todos of the"
+              " assistant in the inbox (one inbox question each)",
             [],
         )
 
@@ -3378,12 +3684,16 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
     question = _report_copilot_files_without_model(root, new_init) if copilot else None
     described = _refresh_copilot_descriptions(root, new_init, _project_tools(root), notes) if copilot else []
     retooled = _refresh_copilot_tools(root, new_init, _project_tools(root), notes) if copilot else []
-    refusal_question = _report_refusal_sentences(root, notes)
-    touched = [root / rel for rel in dict.fromkeys([*changed, *copilot_changed, *omit_added, *described, *retooled])]
-    if question is not None:
-        touched.append(question)
-    if refusal_question is not None:
-        touched.append(refusal_question)
+    done: list[RefusalHit] = []
+    refusal_question = _report_refusal_sentences(root, notes, refusal_unsaved, done)
+    reports_question = _report_open_reports(root, notes)
+    todos_question = _report_assistant_todos(root, notes)
+    if struck is not None:
+        struck.extend(done)
+    touched = [root / rel for rel in dict.fromkeys([*changed, *copilot_changed, *omit_added, *described, *retooled,
+                                                    *(hit.file for hit in done)])]
+    touched.extend(path for path in (question, refusal_question, reports_question, todos_question)
+                   if path is not None)
     total = len(changed) + len(copilot_changed)
     summary = f"refreshed {total} role bridge(s)" if total else "no role bridge frontmatter changes"
     if copilot_changed:
@@ -3397,8 +3707,14 @@ def step_refresh_role_frontmatter(root: Path, plan: bool, notes: Optional[list[s
                     " (Copilot loads changed agent files only in a new session)")
     if question is not None:
         summary += f"; inbox question filed: {COPILOT_NO_MODEL_TITLE}"
+    if done:
+        summary += f"; struck {len(done)} refusal sentence line(s): {_struck_names(done)}"
     if refusal_question is not None:
         summary += f"; inbox question filed: {REFUSAL_SENTENCES_TITLE}"
+    if reports_question is not None:
+        summary += f"; inbox question filed: {OPEN_REPORTS_TITLE}"
+    if todos_question is not None:
+        summary += f"; inbox question filed: {ASSISTANT_TODOS_TITLE}"
     return summary, touched
 
 
@@ -3994,13 +4310,28 @@ def _is_todo_file(path: Path) -> bool:
     return re.search(r"(?m)^kind:\s*todo\s*$", head) is not None
 
 
+def _is_journal_path(rel: str) -> bool:
+    """Whether the project-relative `rel` lies directly in the journal folder (entries.KIND_DIR["ledger"]): the
+    doctor's findings without a decision stand there as one entry."""
+    return Path(rel).parent.as_posix() == entries.KIND_DIR["ledger"].as_posix()
+
+
+def _is_task_path(rel: str) -> bool:
+    """Whether the project-relative `rel` lies directly in the task folder (entries.KIND_DIR["task"]): the doctor
+    files the settings gaps of docs/ai/config.md as a task for the assistant."""
+    return Path(rel).parent.as_posix() == entries.KIND_DIR["task"].as_posix()
+
+
 def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     """Returns (summary, inbox_paths, touched). doctor.py's own exit codes: 0 = no findings, 1 =
-    findings (not an error — it already wrote docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md and, per new
-    tier proposal, a numbers report plus one question, each announced by a `doctor.py: wrote <path>` line), 2 = a real
-    failure. `inbox_paths` holds every file doctor.py wrote: report, questions and todos (a todo is a
-    written file whose front matter has `kind: todo`; the summary names it as todo(s), never as question(s); the
-    finding count part appears only with a report, or when nothing else was written). `touched` carries
+    findings (not an error — when the set of findings changed it already wrote the ones without a decision as one
+    journal entry in docs/ai/work/ledger/, per new tier proposal and per group of findings with a choice one inbox
+    question, and the settings gaps of docs/ai/config.md as one task in docs/ai/work/tasks/, each announced by a
+    `doctor.py: wrote <path>` line), 2 = a real failure. `inbox_paths` holds every file doctor.py wrote, whatever
+    folder it lies in (they all go into the commit): the journal entry (named by its folder), tasks (named by theirs),
+    questions and todos in the inbox (a todo is a written file whose front matter has `kind: todo`; the summary names
+    it as todo(s), never as question(s); the finding count part appears only with a journal entry, or when nothing
+    else was written). `touched` carries
     the bridge files _refresh_generated_bridges rewrote, so the caller can add them to the commit
     alongside the inbox files."""
     bridge_summary, bridge_touched = _refresh_generated_bridges(root, plan)
@@ -4032,30 +4363,30 @@ def step_doctor(root: Path, plan: bool) -> tuple[str, list[Path], list[Path]]:
     inbox_paths = [root / rel for rel in wrote]
     for old, new in closed_pairs:
         inbox_paths += [root / old, root / new]
-    if result.returncode == 0 and not wrote and not closed_pairs:
-        return f"{bridge_summary}; doctor.py --inbox ran, no findings", [], bridge_touched
+    if result.returncode == 0 and not [rel for rel in wrote if not _is_journal_path(rel)] and not closed_pairs:
+        # a journal entry the doctor still wrote is committed, the run reports no findings all the same
+        return f"{bridge_summary}; doctor.py --inbox ran, no findings", inbox_paths, bridge_touched
 
-    all_reports = [rel for rel in wrote if Path(rel).name.startswith("report-")]
-    # A tier proposal's numbers report belongs to its question; it is not a doctor report with findings.
-    numbers = [rel for rel in all_reports if "-tier-numbers-" in Path(rel).name]
-    reports = [rel for rel in all_reports if rel not in numbers]
-    others = [rel for rel in wrote if rel not in all_reports]
+    # the newest journal entry of this run is the findings entry; a task is the settings gaps; the rest of what the
+    # doctor wrote is in the inbox
+    reports = [rel for rel in wrote if _is_journal_path(rel)][-1:]
+    tasks = [rel for rel in wrote if _is_task_path(rel)]
+    others = [rel for rel in wrote if rel not in reports and rel not in tasks]
     todos = [rel for rel in others if _is_todo_file(root / rel)]
     questions = [rel for rel in others if rel not in todos]
-    # doctor.py's closing count includes the tier proposals (one numbers report and one question each),
-    # which went into questions, not the report. Its other questions (choices) are not
-    # findings of that count: a choice question stands for findings the count holds anyway.
+    # doctor.py's closing count holds every finding; a question (a tier proposal, a group with a choice) stands for
+    # findings the count holds anyway.
     count_match = re.match(r"(\d+) finding", lines[-1].strip()) if lines else None
-    count = str(max(int(count_match.group(1)) - len(numbers), 0)) if count_match else "some"
+    count = count_match.group(1) if count_match else "some"
     parts = []
-    if reports or not (questions or todos or closed_pairs):
-        parts.append(f"{count} finding(s) -> {', '.join(reports) if reports else 'docs/ai/inbox/'}")
+    if reports or not (questions or todos or tasks or closed_pairs):
+        parts.append(f"{count} finding(s) -> {', '.join(reports) if reports else 'docs/ai/work/ledger/ (unchanged)'}")
     if questions:
         parts.append(f"{len(questions)} question(s) -> {', '.join(questions)}")
     if todos:
         parts.append(f"{len(todos)} todo(s) -> {', '.join(todos)}")
-    if numbers:
-        parts.append(f"{len(numbers)} numbers report(s) for the question(s) -> {', '.join(numbers)}")
+    if tasks:
+        parts.append(f"{len(tasks)} task(s) -> {', '.join(tasks)}")
     if closed_pairs:
         parts.append(f"closed {len(closed_pairs)} refusal question{'s' if len(closed_pairs) != 1 else ''} "
                      f"of an earlier version -> {', '.join(new for _, new in closed_pairs)}")
@@ -4154,9 +4485,11 @@ def _never_worth_naming(rel: str) -> bool:
     return "__pycache__" in rel.split("/") or rel.endswith(".pyc")
 
 
-def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path]) -> str:
+def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path],
+                struck: Optional[list[str]] = None) -> str:
     """Commit what the update wrote, by path only (never a tree-wide add), every git call with
-    `--literal-pathspecs`. Per named path:
+    `--literal-pathspecs`. `struck`: `file:line` of each refusal-sentence line the run struck; the commit
+    message names them in a paragraph of their own. Per named path:
     - a file or directory git tracks is staged with `git add -u` (its changes and deletions, even where
       a pattern ignores it; a tracked file a run deleted counts, a directory with tracked files under it
       counts as one path);
@@ -4219,7 +4552,11 @@ def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path]) -> s
         return f"nothing staged, no commit made{note}"
     # The pathspec restricts the commit to these paths, same as the add above — never the whole
     # index, so changes staged elsewhere by something else running concurrently stay untouched.
-    actlib.git_pathspec_stdin(["--literal-pathspecs", "commit", "-m", "chore: update template"], rels, cwd=root)
+    message = ["-m", "chore: update template"]
+    if struck:
+        message += ["-m", "Struck lines that only repeated a refusal sentence the template now carries itself "
+                          "(file:line, one line each):\n" + "\n".join(f"- {name}" for name in struck)]
+    actlib.git_pathspec_stdin(["--literal-pathspecs", "commit", *message], rels, cwd=root)
     sha = _git(["rev-parse", "--short", "HEAD"], cwd=root).stdout.strip()
     return f"committed {len(rels)} path(s) as {sha}{note}"
 
@@ -4400,7 +4737,7 @@ def _relaunch_after_replace(
 # `<!-- act:default -->` mark on line 1 and equals the installed template file (compared with LF line endings; a
 # filled placeholder counts as a difference) was never touched by the project and is replaced by the new template
 # file, written with the copy's own line endings; a copy that is translated (mark gone) or marked but changed gets one
-# `todo` with the scaffold diff and stays as it is. The decision is taken before `.act/` is replaced and handed to
+# task (work of the assistant, in docs/ai/work/tasks/) with the scaffold diff and stays as it is. The decision is taken before `.act/` is replaced and handed to
 # the relaunched process as relative paths with the SHA-256 of the copy at that time; that process replaces a file
 # only if it is still a candidate of the new `.act/`, still marked and unchanged, and takes the content from the new
 # `.act/` only. Only docs/ai/config.md has its own path (the scaffold gap check).
@@ -4477,7 +4814,7 @@ def _classify_scaffold_docs(root: Path, new_act: Path) -> tuple[list[dict[str, s
 
 
 def _changed_scaffold_docs(root: Path, new_act: Path) -> list[dict[str, str]]:
-    """The scaffold files that get a todo (see _classify_scaffold_docs)."""
+    """The scaffold files that get a task (see _classify_scaffold_docs)."""
     return _classify_scaffold_docs(root, new_act)[0]
 
 
@@ -4486,7 +4823,7 @@ def _plan_scaffold_docs_line(changes: list[dict[str, str]]) -> Optional[str]:
         return None
     return ("[act]   [8/10] docs scaffold changed for translated or changed files: "
             + ", ".join(c["project"] for c in changes)
-            + " -- the update leaves them as they are and files one todo each (bring the copy up to date)")
+            + " -- the update leaves them as they are and files one task each (bring the copy up to date)")
 
 
 def _plan_scaffold_replace_line(replacements: list[dict[str, str]]) -> Optional[str]:
@@ -4561,7 +4898,7 @@ def _apply_scaffold_replacements(root: Path, requested: list[dict[str, str]], no
 
 
 def _scaffold_todo_text(language: str, change: dict[str, str]) -> tuple[str, str]:
-    """(title, body) of the todo for one changed scaffold file."""
+    """(title, body) of the task for one changed scaffold file."""
     dest, scaffold, diff = change["project"], change["scaffold"], change["diff"]
     longest = max((len(run) for run in re.findall(r"`+", diff)), default=0)
     fence = "`" * max(3, longest + 1)
@@ -4589,27 +4926,57 @@ def _scaffold_todo_text(language: str, change: dict[str, str]) -> tuple[str, str
     body += actlib.localized(
         language,
         f"- The assistant is to bring the translation up to date: it carries the change over into `{dest}` in the language "
-        "of the file, leaves the marks (`<!-- act:... -->`) as they are, shows the diff and archives this todo.",
+        "of the file, leaves the marks (`<!-- act:... -->`) as they are, shows the diff and completes this task.",
         f"- Der Assistent zieht die Übersetzung nach: er überträgt die Änderung in `{dest}` in der Sprache der Datei, "
-        "lässt die Marken (`<!-- act:... -->`) unverändert, zeigt den Diff und archiviert dieses Todo.")
+        "lässt die Marken (`<!-- act:... -->`) unverändert, zeigt den Diff und schließt diese Aufgabe ab.")
     return title, body + "\n"
 
 
 def _file_scaffold_todos(root: Path, changes: list[dict[str, str]], notes: list[str]) -> list[Path]:
-    """One `todo` in docs/ai/inbox/ (entries.create_todo) per changed scaffold file; the paths written. A todo that
-    cannot be written goes into `notes`; the update goes on."""
+    """One task in docs/ai/work/tasks/ (entries.create_assistant_task: work of the assistant is a task, never an
+    inbox todo) per changed scaffold file; the paths written. A file whose task is still open (a task whose name ends
+    in the file's slug) gets no second one: a newer change is added to that task (_extend_scaffold_doc_task) and the
+    task is in the list. A task that cannot be written goes into `notes`; the update goes on."""
     written: list[Path] = []
     language = actlib.docs_language(root)
     for change in changes:
         title, body = _scaffold_todo_text(language, change)
         slug = "scaffold-" + re.sub(r"[^a-z0-9]+", "-", change["project"].removesuffix(".md").lower()).strip("-")
         try:
-            path, _entry_id = entries.create_todo(root, title, body, slug=slug, by=entries.ASSISTANT_BY)
+            path, _entry_id, created = entries.create_assistant_task(root, title, body, slug)
+            if not created and _extend_scaffold_doc_task(root, path, change, language):
+                created = True  # the open task got the newer change: it is written, so printed and committed
         except (OSError, ValueError) as error:
-            notes.append(f"docs scaffold: no todo for {change['project']} ({error.__class__.__name__}: {error})")
+            notes.append(f"docs scaffold: no task for {change['project']} ({error.__class__.__name__}: {error})")
             continue
-        written.append(path)
+        if created:
+            written.append(path)
     return written
+
+
+def _extend_scaffold_doc_task(root: Path, path: Path, change: dict[str, str], language: str) -> bool:
+    """Add the diff of a newer scaffold change to the still open task at `path` as its own dated section, above the
+    `## Open` part (else at the end), under the entries lock; the file's own line ending is kept. False, and nothing
+    written, when the task already holds this diff."""
+    diff = change["diff"]
+    longest = max((len(run) for run in re.findall(r"`+", diff)), default=0)
+    fence = "`" * max(3, longest + 1)
+    today = date.today().isoformat()
+    with entries._EntriesLock(root):
+        raw = path.read_bytes().decode("utf-8")
+        newline = "\r\n" if "\r\n" in raw else "\n"
+        text = raw.replace("\r\n", "\n")
+        if diff.replace("\r\n", "\n") in text:
+            return False
+        block = ["", actlib.localized(language, f"A further change of the scaffold, found {today}:",
+                                      f"Eine weitere Änderung des Gerüsts, gefunden am {today}:"),
+                 "", f"{fence}diff", diff.rstrip("\n"), fence]
+        split = re.search(r"(?m)^(?:---[ \t]*\n+)?## (?:Open|Offen)[ \t]*$", text)
+        at = split.start() if split else len(text)
+        head, tail = text[:at].rstrip("\n"), text[at:]
+        text = head + "\n" + "\n".join(block) + ("\n\n" + tail if tail else "\n")
+        path.write_bytes(text.replace("\n", newline).encode("utf-8"))
+    return True
 
 
 def _print_tidy_preview(root: Path, notes: list[str]) -> None:
@@ -4719,6 +5086,7 @@ def _finish_update(
     # before any step below writes: what the owner has not committed in the coding rules is theirs
     coding_unsaved = _has_unsaved_changes(root, rules.AREAS["coding"].project_file)
     held_unsaved = _unsaved_owner_files(root)  # rules.md, .gitignore, .gitattributes: same, see the commit below
+    refusal_unsaved = _unsaved_refusal_files(root)  # files with a copied refusal sentence the owner has not committed
     old_rules_unsaved = _has_unsaved_changes(root, actlib.LEGACY_RULES_FILE)  # taken before the move below
     # the lock's record of the act-update skill copies, read before sync_dependent_files rewrites "copies"
     old_skill_copies = _update_skill_copies(actlib.read_lock().get("copies", {}))
@@ -4744,7 +5112,9 @@ def _finish_update(
             sync_summary = "; ".join(filter(None, [sync_summary, f"own skills/roles: {'; '.join(own_messages)}"]))
     except Exception as exc:
         notes.append(f"own skill/role copies not checked ({exc.__class__.__name__}: {exc})")
-    frontmatter_summary, frontmatter_touched = step_refresh_role_frontmatter(root, False, notes)
+    struck: list[RefusalHit] = []
+    frontmatter_summary, frontmatter_touched = step_refresh_role_frontmatter(
+        root, False, notes, refusal_unsaved | held_unsaved, struck)  # held_unsaved: also the file an early migration moved
     coding_summary, coding_touched = step_list_new_coding_entries(root, False, unsaved=coding_unsaved, notes=notes)
     methods_summary, methods_touched = step_sync_methods(root, False, unsaved=coding_unsaved, notes=notes)
     copies_summary, copies_touched = step_sync_coding_copies(root, False, unsaved=coding_unsaved, notes=notes)
@@ -4778,7 +5148,7 @@ def _finish_update(
               + ", ".join(path.relative_to(root).as_posix() for path in scaffold_replaced))
     scaffold_todos = _file_scaffold_todos(root, scaffold_changes or [], notes)
     if scaffold_todos:
-        print(f"[act]   docs scaffold: {len(scaffold_todos)} todo(s) for changed scaffold files of translated or changed docs -> "
+        print(f"[act]   docs scaffold: {len(scaffold_todos)} task(s) for changed scaffold files of translated or changed docs -> "
               + ", ".join(path.relative_to(root).as_posix() for path in scaffold_todos))
 
     _print_step(10, step_lock(root, False, source, new_copies, fetched_commit, keep_commit, ref))
@@ -4808,7 +5178,7 @@ def _finish_update(
     rescue_dir = root / "docs" / "ai" / "local"
     if rescue_active and rescue_dir.is_dir():
         commit_paths.append(rescue_dir)
-    commit_summary = step_commit(root, False, no_commit, commit_paths)
+    commit_summary = step_commit(root, False, no_commit, commit_paths, [f"{hit.file}:{hit.number}" for hit in struck])
     print(f"[act]   commit: {commit_summary}")
     _settle_migration_leftovers(root, [*_first_applied, *newly_applied], no_commit, notes)
 

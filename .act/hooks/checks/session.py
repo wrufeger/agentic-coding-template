@@ -606,16 +606,17 @@ def _collect_session(payload: dict, state: dict, rules_text: dict) -> bool:
 
     branch = _current_branch(root)
 
-    # The incident log (restored files, warn hits that wrote, crashed or slow checks, escalated workers, model switches) goes
-    # into the inbox as one report of the day before the inbox is counted below.
+    # The incident log (restored files, warn hits that wrote, crashed or slow checks, escalated workers, model switches) is
+    # handed on as feedback before the inbox is counted below: an outbox entry per kind of incident, a backlog entry with
+    # `feedback: local`, nothing with `off` (the start then says how many are kept); a restore that failed is also a todo.
     if mode == "block":
         try:
             import incidents
             delivered = incidents.deliver(root)
             if delivered:
-                print(f"[act] incident log: {delivered[1]} new event(s) in {delivered[0].relative_to(root).as_posix()}")
-        except Exception:
-            pass  # informational only, must never block the session
+                print(f"[act] incident log: {delivered.summary()}")
+        except Exception as exc:  # noqa: BLE001 -- must never block the session, but never fails unseen either
+            print(f"[act] incident log: delivery failed ({type(exc).__name__}); the events stay in .act-local/incidents.jsonl")
     elif mode == "warn":
         # nothing is written under `warn`: only say that events wait, so the owner knows they are not delivered
         try:

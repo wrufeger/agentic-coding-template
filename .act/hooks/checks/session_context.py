@@ -184,11 +184,11 @@ def _output_depth_line(config: dict[str, str]) -> Optional[str]:
 _CHAT_SHORTCUT_LIMIT = 600
 
 
-def _chat_shortcuts_line(config: dict[str, str]) -> Optional[str]:
-    """One line naming the chat shortcuts of the project (`chat:<abbreviation>` rows of docs/ai/config.md,
-    value = what it stands for), in the order of the file; the list is cut at whole entries after
-    _CHAT_SHORTCUT_LIMIT characters. None when no usable row exists."""
-    entries: list[str] = []
+def _chat_shortcut_map(config: dict[str, str]) -> list[tuple[str, str]]:
+    """The chat shortcuts of the project as (abbreviation, text) pairs, in the order of the file: the
+    `chat:<abbreviation>` rows of docs/ai/config.md with a usable abbreviation and a text that is not
+    "(not set)". Read by the line at the session start and by checks/chat_shortcut.py at each prompt."""
+    pairs: list[tuple[str, str]] = []
     for key, value in config.items():
         if key[:5].lower() != "chat:":
             continue
@@ -196,7 +196,15 @@ def _chat_shortcuts_line(config: dict[str, str]) -> Optional[str]:
         text = str(value).strip().strip("`").strip()
         if not short or not text or text.lower() == "(not set)":
             continue
-        entries.append(f'{short} = "{text}"')
+        pairs.append((short, text))
+    return pairs
+
+
+def _chat_shortcuts_line(config: dict[str, str]) -> Optional[str]:
+    """One line naming the chat shortcuts of the project (`chat:<abbreviation>` rows of docs/ai/config.md,
+    value = what it stands for), in the order of the file; the list is cut at whole entries after
+    _CHAT_SHORTCUT_LIMIT characters. None when no usable row exists."""
+    entries = [f'{short} = "{text}"' for short, text in _chat_shortcut_map(config)]
     if not entries:
         return None
     shown: list[str] = []
@@ -213,7 +221,7 @@ def _chat_shortcuts_line(config: dict[str, str]) -> Optional[str]:
     if len(shown) < len(entries):
         listed += f" · +{len(entries) - len(shown)} more"
     return (f"[act] chat shortcuts: {listed} (docs/ai/config.md; a message that is only a shortcut, "
-            "in any letter case, means its text)")
+            "in any letter case, means its text; the prompt hook adds it as `[act] chat shortcut:`)")
 
 
 _BOARD_AT_START_VALUES = ("on", "off")

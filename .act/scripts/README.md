@@ -490,10 +490,12 @@ options:
   -h, --help    show this help message and exit
   --target DIR  check this project instead of the current checkout
   --json        machine-readable output
-  --inbox       also write docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md if there are findings (a
-                later run rewrites the newest open one in place), and one inbox question per new
-                tier proposal and per group of findings with a choice; closes an unanswered
-                question about refusing checks of an earlier version
+  --inbox       also write the findings without a decision as one journal entry
+                docs/ai/work/ledger/<YYYY-MM-DD>-doctor-findings.md (only when the set changed
+                since the last run), one inbox question per new tier proposal (with the role's
+                numbers) and per group of findings with a choice, and one task for settings the
+                scaffold has and docs/ai/config.md lacks; closes an unanswered question about
+                refusing checks of an earlier version
   --accept ID   accept the current template text for ID, a rule id or skill:<name> (repeatable)
   --accept-all  accept the current template text for every stale override/off
 ```
@@ -700,8 +702,8 @@ Call: skill `act-feedback` (`--status`/`--due` alone are direct)
 usage: feedback.py [-h] [--status | --enable | --disable | --add | --plan | --send |
                    --direct TEXT | --due | --postpone DAYS | --clear | --discard-harvest]
                    [--contact EMAIL] [--target DIR]
-                   [--kind {rule,script,skill,workflow,docs,bug,mcp,link}] [--title TITLE]
-                   [--text TEXT] [--url URL] [--repo-url REPO_URL]
+                   [--kind {rule,script,skill,workflow,docs,bug,mcp,link,incident}]
+                   [--title TITLE] [--text TEXT] [--url URL] [--repo-url REPO_URL]
                    [--mode {off,confirm,automatic,manual,local}] [--force] [--yes]
 
 Voluntary feedback to the template author - never without consent, never unseen.
@@ -724,7 +726,7 @@ options:
   --discard-harvest     remove --target's .act-local/adopt/harvest.md, add nothing to the outbox
   --contact EMAIL       with --direct: a reply address for this one message (never reused)
   --target DIR          act on the project at DIR instead of the current checkout (act-adopt)
-  --kind {rule,script,skill,workflow,docs,bug,mcp,link}
+  --kind {rule,script,skill,workflow,docs,bug,mcp,link,incident}
                         with --add
   --title TITLE         with --add: one line
   --text TEXT           with --add: two to six sentences

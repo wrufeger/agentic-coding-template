@@ -52,8 +52,8 @@ such a request. The script is `workflow.js.txt` beside `SKILL.md`; the project c
    `not_readable` row or a `cut_deviations` above 0 gets no new data-as-of date), plus
    `changed` for the whole run, the README step's own result as `readme` (`null` when it did not run),
    the `skipped` areas that returned nothing, and for the whole run `plan`, `excluded`, `contradictions`
-   (`null` when that pass failed: compare by hand), `not_readable` and `security`. File every `security` entry as an
-   inbox report (step 7 of the skill) and name the `not_readable` files in the audit report. Check `git diff -- docs` against it: a code finding becomes a
+   (`null` when that pass failed: compare by hand), `not_readable` and `security`. Ask one
+   question per `security` entry (step 7 of the skill) and name the `not_readable` files in the result. Check `git diff -- docs` against it: a code finding becomes a
    task, a skipped area gets an ordinary explorer → doc-writer pair or stays open. Record one outcome
    per agent (`usage.py --outcome explorer|doc-writer standard ...`, `R-role-outcome`), then the
    journal entry and `act-commit` as in the skill.

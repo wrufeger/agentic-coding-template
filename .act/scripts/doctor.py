@@ -146,9 +146,9 @@
 #               (config-scaffold): a whole section or single rows, found by key and by the section's
 #               `<!-- act:<name> -->` mark, never by heading words (a translated config.md has no gap).
 #               Reported once per scaffold state: `.act-local/config-scaffold.json` holds the sha256 of
-#               the scaffold text; while it matches, no finding. With --inbox one todo lists the gaps
+#               the scaffold text; while it matches, no finding. With --inbox one task for the assistant lists the gaps
 #               with their default values, then the marker is written; a plain run writes nothing. The gaps
-#               are not part of the report file. Nothing without docs/ai/config.md or the scaffold.
+#               are not part of the journal entry. Nothing without docs/ai/config.md or the scaffold.
 #          32. what the "Open" section (`## Open` / `## Offen`, in the part after the last `---`) of an open task or
 #               backlog item says, two notes and never a block: it names an entry id (T/B/Q/U + number) that is
 #               archived (any file under docs/ai/work/archive/, monthly files included) or has `status: done`
@@ -166,7 +166,7 @@
 #               (memory-size: the files besides MEMORY.md, plus the list items of MEMORY.md that link to no
 #               file). The folder is read only when `outside-root-allow` in docs/ai/config.md has an entry
 #               that covers it (`~/.claude/projects`, ` (read)` behind it or not); otherwise the check skips
-#               it without a word. Nothing is ever written there. With --inbox the notes go into the report.
+#               it without a word. Nothing is ever written there. With --inbox the notes go into the journal entry.
 #          34. an open task, backlog item, question or todo whose newest date is older than `entries-stale` days
 #               (entries-stale; docs/ai/config.md § Inbox, default 60, `off` or `0` skips it): the latest of its
 #               `created:`, `updated:`, the dated lines of its history section and, for a task, the last state line
@@ -186,22 +186,24 @@
 #   python .act/scripts/doctor.py                  # run every check, human-readable output
 #   python .act/scripts/doctor.py --target <dir>    # same, against <dir> instead of this project
 #   python .act/scripts/doctor.py --json            # same, as one JSON object on stdout
-#   python .act/scripts/doctor.py --inbox            # also write a report-<YYYYMMDD-HHMM>-doctor.md entry
-#                                                     # under docs/ai/inbox/, if there are findings
-#                                                     # (a later run rewrites the newest report that is
-#                                                     # still open in place, `created:` kept and
-#                                                     # `updated:` set, instead of adding another),
+#   python .act/scripts/doctor.py --inbox            # also write the findings without a decision as one
+#                                                     # journal entry docs/ai/work/ledger/<YYYY-MM-DD>-
+#                                                     # doctor-findings.md, only when the set of findings
+#                                                     # changed since the last run (the hash is in
+#                                                     # .act-local/doctor-report-state.json; an unchanged
+#                                                     # set says so and writes nothing; no inbox report),
 #                                                     # one question per group of findings with a choice
 #                                                     # (own-rules-size, docs-file-long, the other
-#                                                     # docs-order kinds), named by the report instead of
-#                                                     # those findings,
-#                                                     # and one question per new tier proposal (16),
-#                                                     # not part of the report; no question about a check
+#                                                     # docs-order kinds) instead of those findings (a group
+#                                                     # with no question now is one line in the journal
+#                                                     # entry),
+#                                                     # and one question per new tier proposal (16) that
+#                                                     # holds the role's numbers; no question about a check
 #                                                     # that refused workers (usage.py counts every refusal
 #                                                     # silently): an open, unanswered one of an earlier
 #                                                     # version (slug worker-refusals-<check>) is closed
 #                                                     # with a note and archived, and where the counts do
-#                                                     # not go out with the feedback the human report
+#                                                     # not go out with the feedback the console output
 #                                                     # names them in one line
 #                                                     # and one question each for a role given the same
 #                                                     # rework reason (edge-case, assignment, decision) at
@@ -267,6 +269,12 @@ class Finding:
     line: Optional[int]
     kind: str
     message: str
+    # What stays the same from one day to the next: the message without the day counts a check renders into it. Empty:
+    # the message itself is the identity. Only the journal entry's change detection reads it.
+    stable: str = ""
+
+    def identity(self) -> tuple[str, str, int, str]:
+        return (self.kind, self.path, -1 if self.line is None else self.line, self.stable or self.message)
 
     def render(self) -> str:
         if self.line is not None:
@@ -350,8 +358,8 @@ KIND_LABELS: dict[str, str] = {
 }
 KIND_ORDER = list(KIND_LABELS)
 
-# German counterpart of KIND_LABELS, same keys — used only for the report *written under docs/*
-# (write_inbox(), R-work-language via actlib.localized()); the console printer (_print_report)
+# German counterpart of KIND_LABELS, same keys — used only for the journal entry *written under docs/*
+# (journal_text(), R-work-language via actlib.localized()); the console printer (_print_report)
 # stays in KIND_LABELS' own English regardless of `language-docs`, since terminal output is not a
 # file under docs/ and so outside that rule's scope.
 KIND_LABELS_DE: dict[str, str] = {
@@ -419,7 +427,7 @@ KIND_LABELS_DE: dict[str, str] = {
 
 
 def _kind_label(kind: str, language: str) -> str:
-    """The heading text for `kind` in the docs/ report (write_inbox()), picked by `language`
+    """The heading text for `kind` in the docs/ journal entry (journal_text()), picked by `language`
     (`language-docs`) via actlib.localized() — KIND_LABELS' own English for any language that
     resolves to it, KIND_LABELS_DE for German."""
     return actlib.localized(language, KIND_LABELS[kind], KIND_LABELS_DE[kind])
@@ -3106,9 +3114,9 @@ def _config_role(role: str) -> str:
     return role[:-len("-high")] if role.endswith("-high") else role
 
 
-def tier_report_text(store: dict, role: str, tier: str, language: str) -> tuple[str, str]:
-    """(title, body) of the inbox report that carries the numbers of the tier proposal for `role`
-    at `tier`: the finding, the table, what applying it means. The question names this report."""
+def tier_numbers_text(store: dict, role: str, tier: str, language: str) -> str:
+    """The numbers of the tier proposal for `role` at `tier` that go into its question: the finding, the
+    table, what applying it means."""
     def loc(en: str, de: str) -> str:
         return actlib.localized(language, en, de)
 
@@ -3116,7 +3124,6 @@ def tier_report_text(store: dict, role: str, tier: str, language: str) -> tuple[
     trouble, window_size, total = facts["trouble"], facts["window_size"], facts["total"]
     percent, nxt = facts["percent"], facts["nxt"]
     no_tier = loc("(no tier)", "(ohne Stufe)")
-    title = loc(f"Tier proposal numbers: {role}", f"Zahlen zum Stufenvorschlag: {role}")
     at_tier = loc(f"at tier `{tier}`", f"auf der Stufe `{tier}`") if tier else loc("with no tier", "ohne Stufe")
     rows = [loc("| Role | Tier | accepted | reworked | escalated | reworked or escalated, since the start "
                 f"| reworked or escalated, last {_TIER_PROPOSAL_WINDOW} |",
@@ -3178,12 +3185,12 @@ def tier_report_text(store: dict, role: str, tier: str, language: str) -> tuple[
         + next_numbers,
         "", applied,
     ]
-    return title, "\n".join(lines) + "\n"
+    return "\n".join(lines)
 
 
-def tier_question_text(store: dict, role: str, tier: str, language: str, report_name: str) -> tuple[str, str]:
+def tier_question_text(store: dict, role: str, tier: str, language: str) -> tuple[str, str]:
     """(title, body) of the inbox question for the proposal to raise `role` at `tier`. The hint is
-    two sentences and names the report `report_name`, which holds the numbers (tier_report_text).
+    two sentences; the numbers (tier_numbers_text) follow it in the question itself, then the options.
     The recommended option comes first, as a), marked `(Recommended)` right after the letter."""
     def loc(en: str, de: str) -> str:
         return actlib.localized(language, en, de)
@@ -3208,13 +3215,12 @@ def tier_question_text(store: dict, role: str, tier: str, language: str, report_
     renew_at = total + _TIER_PROPOSAL_RENEW_AFTER
     hint = loc(f"`{role}` had {trouble} of its last {window_size} outcomes reworked or escalated "
                f"(`R-role-outcome`; a proposal starts at {percent}% of the last {_TIER_PROPOSAL_WINDOW}). "
-               f"The numbers, the table and what a higher tier costs are in the report `{report_name}` in this inbox.",
+               "The numbers, the table and what a higher tier costs follow.",
                f"`{role}` hatte {trouble} der letzten {window_size} Ergebnisse nachgearbeitet oder eskaliert "
                f"(`R-role-outcome`; ein Vorschlag beginnt bei {percent} % der letzten {_TIER_PROPOSAL_WINDOW}). "
-               f"Die Zahlen, die Tabelle und was eine höhere Stufe kostet, stehen im Bericht `{report_name}` "
-               "in diesem Eingang.")
+               "Es folgen die Zahlen, die Tabelle und was eine höhere Stufe kostet.")
     lines = [
-        hint, "",
+        hint, "", tier_numbers_text(store, role, tier, language), "",
         "- **a)** " + loc("(Recommended) Look at the cases first: check the journal and transcripts of the reworked "
                           "and escalated runs for the cause, then decide. Effort: about 15 minutes of reading. The "
                           "numbers alone do not show whether a higher tier helps.",
@@ -3236,11 +3242,10 @@ def tier_question_text(store: dict, role: str, tier: str, language: str, report_
 
 
 def file_tier_questions(root: Path) -> list[Path]:
-    """Write one inbox question (kind: question, answer line last) for every proposal not filed
-    yet, each preceded by an inbox report (kind: report) with its numbers that the question names,
-    note the outcome count of each one actually written, and return the files (report, then question). A proposal
+    """Write one inbox question (kind: question, answer line last, the role's numbers inside it) for every
+    proposal not filed yet, note the outcome count of each one actually written, and return the files. A proposal
     whose question is written never comes back until _TIER_PROPOSAL_RENEW_AFTER more outcomes are
-    recorded, however many reports are written or archived meanwhile. Each question is noted right
+    recorded, however many questions are archived meanwhile. Each question is noted right
     after it is written. Best effort: a question that cannot be written is skipped with a warning
     and returns with the next run; a memory that cannot be written is warned about, since the same
     question would then be filed again with every run."""
@@ -3256,21 +3261,13 @@ def file_tier_questions(root: Path) -> list[Path]:
     written: list[Path] = []
     for key, total, _ in new:
         role, _, tier = key.partition("|")
-        report_title, report_body = tier_report_text(store, role, tier, language)
-        report_path: Optional[Path] = None
         try:
-            # The report first: the question names it, and without it the numbers would be lost.
-            report_path, _ = entries.create_entry(
-                root, "report", report_title, recipient="all", body=report_body,
-                slug=f"tier-numbers-{role}-{tier or 'none'}")
-            title, body = tier_question_text(store, role, tier, language, report_path.name)
+            title, body = tier_question_text(store, role, tier, language)
             path, _ = entries.create_entry(root, "question", title, body=body, answer_block=True)
         except (OSError, ValueError) as exc:
-            if report_path is not None:  # no orphan report, and no second one with the next run
-                report_path.unlink(missing_ok=True)
             print(f"doctor.py: tier proposal {key!r} not filed as a question: {exc}", file=sys.stderr)
             continue
-        written += [report_path, path]
+        written.append(path)
         if not remember_tier_proposals(root, {key: total}):
             print(f"doctor.py: could not write {_TIER_MEMORY_FILE.as_posix()} -- the question for {key!r} "
                   "will be filed again with the next run", file=sys.stderr)
@@ -3299,7 +3296,7 @@ def remember_tier_proposals(root: Path, filed: dict[str, int]) -> bool:
 # --- Worker refusals ------------------------------------------------------------------------------
 # The dispatcher counts every refusal of a check silently (usage.py record_refusal). --inbox files no question about
 # them any more: it closes a still-open, unanswered question of the earlier kind (slug worker-refusals-<check>) with
-# a note, and the human report names the counts in one line when they do not go out with the feedback. A count is only
+# a note, and the console output names the counts in one line when they do not go out with the feedback. A count is only
 # identifiers (check, role), no command, no path. _REFUSAL_WINDOW_DAYS and _REFUSAL_THRESHOLD also serve the two
 # kinds of question below.
 _REFUSAL_WINDOW_DAYS = 7
@@ -3828,6 +3825,7 @@ def check_inbox_stale(root: Path) -> list[Finding]:
                         message=(f"open report older than {days} days ({age} days since "
                                  f"{'it was last updated' if _header_field(header, 'updated') else 'it was created'}) "
                                  "— archive it once covered (documented, built, recorded) or act on it"),
+                        stable=f"open report older than {days} days",
                     ))
     return findings
 
@@ -3912,7 +3910,7 @@ def check_entries_stale(root: Path) -> list[Finding]:
         open_ids.update(actlib.entry_ids(text))
         if actlib.inbox_kind(text) in ("question", "todo"):
             candidates.append((path, "inbox", header, text))
-    stale: list[tuple[int, Path, str]] = []
+    stale: list[tuple[int, Path, str, str]] = []
     for path, kind, header, text in candidates:
         newest = _newest_entry_date(root, path, kind, header, text)
         if newest is None or (today - newest).days <= days:
@@ -3931,10 +3929,10 @@ def check_entries_stale(root: Path) -> list[Finding]:
         entry_id = _header_field(header, "id") or path.stem
         first = next((ln.strip() for ln in section.splitlines() if ln.strip()), "") if section is not None else ""
         summary = (first or _first_heading_of(text))[:100]
-        stale.append((age, path, f"{entry_id} {age} d \u2014 {summary}"))
+        stale.append((age, path, f"{entry_id} {age} d \u2014 {summary}", f"{entry_id} \u2014 {summary}"))
     stale.sort(key=lambda item: (-item[0], str(item[1])))
-    findings = [Finding(path=_rel(path, root), line=None, kind="entries-stale", message=message)
-                for _age, path, message in stale[:ENTRIES_STALE_LIMIT]]
+    findings = [Finding(path=_rel(path, root), line=None, kind="entries-stale", message=message, stable=stable)
+                for _age, path, message, stable in stale[:ENTRIES_STALE_LIMIT]]
     if len(stale) > ENTRIES_STALE_LIMIT:
         findings.append(Finding(path=_rel(root / "docs" / "ai" / "config.md", root), line=None, kind="entries-stale",
                                 message=f"{len(stale)} stale entries, the {ENTRIES_STALE_LIMIT} oldest listed above"))
@@ -4093,7 +4091,7 @@ def check_tier_proposal(root: Path) -> list[Finding]:
     proposes raising a role's tier once its outcomes cross the threshold above.
     A proposal only, surfaced as a finding -- deciding and editing docs/ai/config.md stays with the
     human/orchestrator. With --inbox the proposal becomes an inbox question (file_tier_questions)
-    instead of a line in the report; one already filed stays quiet until new outcomes have piled
+    instead of a line in the journal entry; one already filed stays quiet until new outcomes have piled
     up. Silent if usage.py cannot be imported or the store is empty."""
     return [finding for _, _, finding in _new_tier_proposals(root)]
 
@@ -4110,6 +4108,7 @@ def _git_out(root: Path, *args: str) -> Optional[str]:
 
 _CONFIG_SCAFFOLD_MARKER = Path(".act-local") / "config-scaffold.json"
 _CONFIG_SCAFFOLD_KIND = "config-scaffold"
+_CONFIG_SCAFFOLD_TASK_SUFFIX = "config-scaffold"  # the task file name ends in this slug
 
 
 def _scaffold_sha256(root: Path) -> str:
@@ -4194,11 +4193,13 @@ def _todo_row(key: str, value: str, language: str) -> str:
     return f"`{key}` [{label}: {applies or '-'} · {scaffold}: {value or '-'}]"
 
 
-def file_config_scaffold_todo(root: Path) -> list[Path]:
-    """With --inbox: one todo listing the gaps of check_config_scaffold with the value that applies
-    now and, where it differs, the scaffold's (_todo_row), then the marker with the scaffold's sha256, so the same scaffold state is not filed
-    again. Returns the todo written, none without a gap or while the marker matches. Best effort: a
-    todo that cannot be written is skipped with a warning and no marker, so the next run tries again."""
+def file_config_scaffold_task(root: Path) -> list[Path]:
+    """With --inbox: one task for the assistant (entries.create_assistant_task) listing the gaps of
+    check_config_scaffold with the value that applies now and, where it differs, the scaffold's (_todo_row),
+    then the marker with the scaffold's sha256, so the same scaffold state is not filed again. An open task
+    of this kind gets the new gaps added instead of a second one. Returns the task written or extended,
+    none without a gap or while the marker matches. Best effort: a task that cannot be written is skipped
+    with a warning and no marker, so the next run tries again."""
     digest = _scaffold_sha256(root)
     gaps = _config_scaffold_gaps(root)
     if not gaps or _config_scaffold_marker_matches(root, digest):
@@ -4224,14 +4225,14 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
         else:
             rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
             lines.append(f"- `## {gap.heading}`: {rows}")
-    lines += ["", "## " + actlib.localized(language, "Open", "Offen"), "", actlib.localized(
+    open_text = actlib.localized(
         language,
         "The assistant adds them in `language-docs`: rows into the matching section, a missing section with its "
-        "heading and explanation translated, marks (`<!-- act:... -->`) unchanged. It shows the diff and archives "
-        "this todo.",
+        "heading and explanation translated, marks (`<!-- act:... -->`) unchanged. It shows the diff and completes "
+        "this task.",
         "Der Assistent trägt sie in `language-docs` ein: Zeilen in den passenden Abschnitt, ein fehlender Abschnitt "
         "mit übersetzter Überschrift und Erklärung, Marken (`<!-- act:... -->`) unverändert. Er zeigt den Diff und "
-        "archiviert dieses Todo.") + " " + actlib.localized(
+        "schließt diese Aufgabe ab.") + " " + actlib.localized(
             language,
             "Where only a mark is missing, the mark goes on the line after the existing heading and nothing else is added.",
             "Fehlt nur eine Marke, kommt sie in die Zeile nach der vorhandenen Überschrift, sonst wird nichts ergänzt.") + " " + actlib.localized(
@@ -4241,17 +4242,36 @@ def file_config_scaffold_todo(root: Path) -> list[Path]:
             "each key with the choices: keep the value that applies now (recommended) · take the scaffold's value.",
             "Eine Zeile ohne Abweichung wird sofort eingetragen. Eine Zeile mit `Gerüst:` wird mit dem Wert eingetragen, "
             "der jetzt gilt, damit sich nichts still ändert, und alle zusammen kommen in eine gebündelte Inbox-Frage, die "
-            "je Schlüssel nennt: den Wert behalten, der jetzt gilt (empfohlen) · den Wert des Gerüsts übernehmen."), ""]
+            "je Schlüssel nennt: den Wert behalten, der jetzt gilt (empfohlen) · den Wert des Gerüsts übernehmen.")
+    heading = actlib.localized(language, "Open", "Offen")
+    body = "\n".join(lines) + f"\n\n---\n\n## {heading}\n\n{open_text}\n"
     title = actlib.localized(language, "Add missing settings to docs/ai/config.md",
                              "Fehlende Einstellungen in docs/ai/config.md ergänzen")
     try:
-        path, _ = entries.create_todo(root, title, "\n".join(lines), slug="config-scaffold", by=entries.ASSISTANT_BY)
+        path, _, created = entries.create_assistant_task(root, title, body, _CONFIG_SCAFFOLD_TASK_SUFFIX)
+        if not created:
+            _extend_scaffold_task(path, lines[2:], language)
         actlib.write_text_atomic(root / _CONFIG_SCAFFOLD_MARKER,
                                  json.dumps({"scaffold_sha256": digest}, indent=2) + "\n")
     except (OSError, ValueError) as exc:
-        print(f"doctor.py: config.md settings todo not filed: {exc}", file=sys.stderr)
+        print(f"doctor.py: config.md settings task not filed: {exc}", file=sys.stderr)
         return []
     return [path]
+
+
+def _extend_scaffold_task(path: Path, gap_lines: list[str], language: str) -> None:
+    """Add `gap_lines` (the list of a newer scaffold state) to the open settings task at `path`, under a dated
+    line, above the `---` that opens its Open part (else at the end); the file's own line ending is kept."""
+    raw = path.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    text = raw.replace("\r\n", "\n")
+    block = ["", actlib.localized(language, f"Further settings, found {date.today().isoformat()}:",
+                                  f"Weitere Einstellungen, gefunden am {date.today().isoformat()}:"), "", *gap_lines]
+    split = re.search(r"(?m)^---[ \t]*\n+## (?:Open|Offen)[ \t]*$", text)
+    at = split.start() if split else len(text)
+    head, tail = text[:at].rstrip("\n"), text[at:]
+    text = head + "\n" + "\n".join(block) + ("\n\n" + tail if tail else "\n")
+    path.write_bytes(text.replace("\n", newline).encode("utf-8"))
 
 
 def check_template_remote(root: Path) -> list[Finding]:
@@ -4649,10 +4669,10 @@ def check_frontmatter(root: Path) -> list[Finding]:
 
 # --- Findings with a choice ---------------------------------------------------------------------------
 # A finding the owner can answer in more than one way (shorten, raise a limit, switch the check off, split, keep) is
-# a decision, so --inbox files one question per group instead of leaving it in the report (the human is asked, R-human-ask). The
+# a decision, so --inbox files one question per group instead of leaving it in the journal entry (the human is asked, R-human-ask). The
 # groups: the own-rules size, the over-long project docs files, and the other docs-order kinds. A question is not
 # filed again while one with the group's slug is open, nor within _CHOICE_WINDOW_DAYS days of the last one; the
-# report then names the question in one line per group instead of the findings. A plain run is not changed.
+# journal entry then has one line per group without a question instead of its findings. A plain run is not changed.
 _CHOICE_GROUPS: dict[str, tuple[str, ...]] = {
     "own-rules-size": ("own-rules-size",),
     "docs-file-long": ("docs-file-long",),
@@ -4670,6 +4690,15 @@ class ChoiceQuestion:
     ident: str      # the question's id (or its file name where it has none yet)
     path: Path
     new: bool       # filed by this run
+
+
+@dataclass
+class HeldGroup:
+    """A group of findings with a choice that has neither an open nor a new question now."""
+    group: str
+    count: int      # findings of the group
+    filed: str      # date its last question was filed (YYYY-MM-DD), "" when none was or it could not be written
+
 
 
 def _choice_memory(root: Path) -> dict[str, str]:
@@ -4745,9 +4774,9 @@ def choice_question_text(group: str, findings: list[Finding], language: str, bud
                 "(Empfehlung) Jede Datei in einen Ordner mit `README.md` und Teilen aufteilen (`R-docs-order`); eine "
                 "Datei, die die Vorlage über ihren Pfad liest (etwa `testing.md`), bleibt als Einstieg stehen, ihre "
                 "Teile kommen in den Ordner gleichen Namens. Aufwand: etwa 10 Minuten je Datei."),
-            loc(f"Keep them as they are. The findings stay in the report; a new question comes at the earliest "
+            loc(f"Keep them as they are. The findings stay as one line in the journal entry; a new question comes at the earliest "
                 f"{_CHOICE_WINDOW_DAYS} days after this one. Effort: none.",
-                f"So lassen. Die Befunde bleiben im Bericht; eine neue Frage kommt frühestens {_CHOICE_WINDOW_DAYS} "
+                f"So lassen. Die Befunde bleiben als eine Zeile im Journal; eine neue Frage kommt frühestens {_CHOICE_WINDOW_DAYS} "
                 "Tage nach dieser. Aufwand: keiner."),
         ]
         hint = loc("`doctor.py` found project docs files at or over the length limit (`R-docs-order`). The findings:",
@@ -4774,15 +4803,17 @@ def choice_question_text(group: str, findings: list[Finding], language: str, bud
     return title, "\n".join(lines) + "\n"
 
 
-def file_choice_questions(root: Path, findings: list[Finding]) -> list[ChoiceQuestion]:
+def file_choice_questions(root: Path, findings: list[Finding]) -> tuple[list[ChoiceQuestion], list[HeldGroup]]:
     """One inbox question for each group of findings with a choice (_CHOICE_GROUPS) that has findings now, no open
-    question and none filed within _CHOICE_WINDOW_DAYS days. Returns the questions the report names: the ones
-    written by this run and the open ones. Best effort: a question that cannot be written is skipped with a
-    warning and returns with the next run."""
+    question and none filed within _CHOICE_WINDOW_DAYS days. Returns the questions written by this run and the
+    open ones, and the groups with findings that have neither (HeldGroup: the journal entry names them in one
+    line each). Best effort: a question that cannot be written is skipped with a warning and returns with the
+    next run."""
     language = actlib.docs_language(root)
     memory = _choice_memory(root)
     first_again = date.today().toordinal() - _CHOICE_WINDOW_DAYS
     named: list[ChoiceQuestion] = []
+    held: list[HeldGroup] = []
     for group, kinds in _CHOICE_GROUPS.items():
         group_findings = [f for f in findings if f.kind in kinds]
         if not group_findings:
@@ -4793,6 +4824,7 @@ def file_choice_questions(root: Path, findings: list[Finding]) -> list[ChoiceQue
             continue
         try:
             if date.fromisoformat(memory.get(group, "")).toordinal() > first_again:
+                held.append(HeldGroup(group, len(group_findings), memory[group]))
                 continue
         except ValueError:
             pass
@@ -4802,6 +4834,7 @@ def file_choice_questions(root: Path, findings: list[Finding]) -> list[ChoiceQue
                                                slug=f"doctor-{group}")
         except (OSError, ValueError) as exc:
             print(f"doctor.py: question for the {group!r} findings not filed: {exc}", file=sys.stderr)
+            held.append(HeldGroup(group, len(group_findings), ""))
             continue
         named.append(ChoiceQuestion(group, len(group_findings), ident or path.name, path, True))
         memory[group] = date.today().isoformat()
@@ -4810,119 +4843,109 @@ def file_choice_questions(root: Path, findings: list[Finding]) -> list[ChoiceQue
         except OSError:
             print(f"doctor.py: could not write {_CHOICE_MEMORY_FILE.as_posix()} -- the question for {group!r} "
                   "will be filed again with the next run", file=sys.stderr)
-    return named
+    return named, held
 
 
-_REPORT_STATE_FILE = Path(".act-local") / "doctor-report-state.json"
+# --- Findings without a decision: one journal entry --------------------------------------------------
+# What a run finds that needs no decision from anyone is written as one journal entry (docs/ai/work/ledger/
+# <YYYY-MM-DD>-doctor-findings.md, kind ledger), not as an inbox report. Only when the set of findings changed since the
+# last run: the sha256 of the set's identity (not of the text, which holds growing day counts) is kept in
+# _FINDINGS_STATE_FILE, and an unchanged set writes nothing.
+_FINDINGS_STATE_FILE = Path(".act-local") / "doctor-report-state.json"
+_FINDINGS_STATE_KEY = "journal-findings"
+_JOURNAL_SLUG = "doctor-findings"
 
 
-def _report_state(root: Path) -> dict[str, str]:
-    """report path (relative to the project, forward slashes) -> sha256 of the text doctor last wrote there; empty
-    when there is none or it cannot be read (every report then counts as changed)."""
+def _findings_state(root: Path) -> dict[str, str]:
+    """key -> digest of the set the last journal entry held; empty when there is none or it cannot be read (the
+    findings then count as changed)."""
     try:
-        data = json.loads((root / _REPORT_STATE_FILE).read_text(encoding="utf-8"))
+        data = json.loads((root / _FINDINGS_STATE_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return {str(key): value for key, value in data.items() if isinstance(value, str)} if isinstance(data, dict) else {}
 
 
-def _remember_report(root: Path, path: Path, data: bytes) -> None:
-    """Note the hash of the text just written to `path`, so a later run can tell whether anyone changed it. Best
-    effort: without the note the report counts as changed and the next run writes a fresh one."""
-    state = _report_state(root)
-    state[_rel(path, root)] = hashlib.sha256(data).hexdigest()
+def _remember_findings(root: Path, digest: str) -> None:
+    """Note the hash of the text just written (`""`: no findings now, so the same ones count as changed when they
+    return). Best effort: without the note the next run writes another entry."""
+    state = _findings_state(root)
+    if digest:
+        state = {_FINDINGS_STATE_KEY: digest}
+    elif _FINDINGS_STATE_KEY in state:
+        state = {}
+    else:
+        return
     try:
-        actlib.write_text_atomic(root / _REPORT_STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
+        actlib.write_text_atomic(root / _FINDINGS_STATE_FILE, json.dumps(state, indent=2, sort_keys=True) + "\n")
     except OSError:
-        print(f"doctor.py: could not write {_REPORT_STATE_FILE.as_posix()}", file=sys.stderr)
+        print(f"doctor.py: could not write {_FINDINGS_STATE_FILE.as_posix()} -- the next run writes the journal "
+              "entry again", file=sys.stderr)
 
 
-def _open_doctor_report(root: Path) -> Optional[tuple[Path, str, bool]]:
-    """The newest doctor report in the inbox that is still `status: open`: (path, its `created:` value, whether it
-    is byte-equal to what doctor last wrote there). A person's note, an added header field or a missing or unreadable
-    state all make it "changed"; such a report is never rewritten. None when there is no open one."""
-    inbox_dir = root / actlib.INBOX_DIR
-    best: Optional[tuple[str, str, Path, bytes]] = None
-    for candidate in sorted(inbox_dir.glob("report-*-doctor.md")) if inbox_dir.is_dir() else []:
-        try:
-            raw = candidate.read_bytes()
-            text = raw.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        header = actlib.header_block(text)
-        status = re.search(r"(?im)^status:\s*(.*?)\s*$", header)
-        if not status or status.group(1).strip() != "open":
-            continue
-        created = re.search(r"(?im)^created:\s*(.*?)\s*$", header)
-        named = re.fullmatch(r"report-(\d{8}-\d{4})-(?:(\d+)-)?doctor\.md", candidate.name)
-        order = f"{named.group(1)}-{int(named.group(2) or 1):06d}" if named else candidate.name
-        key = (created.group(1) if created else "", order, candidate, raw)
-        if best is None or key[:2] > best[:2]:
-            best = key
-    if best is None:
-        return None
-    unchanged = _report_state(root).get(_rel(best[2], root)) == hashlib.sha256(best[3]).hexdigest()
-    return best[2], best[0], unchanged
+def journal_text(findings: list[Finding], held: list[HeldGroup], language: str) -> tuple[str, str]:
+    """(title, body) of the journal entry for the findings without a decision and the groups with a choice that
+    have no question now (one line each)."""
+    def loc(en: str, de: str) -> str:
+        return actlib.localized(language, en, de)
 
-
-def write_inbox(root: Path, findings: list[Finding], questions: Optional[list[ChoiceQuestion]] = None) -> Optional[Path]:
-    # A tool's own report of what it found (finding 12 in the module docstring is one input to
-    # this, not a decision by itself) — no action is asked of anyone but reading it, so `kind:
-    # report` (a plain notice), never `todo`. A new run rewrites the newest doctor report that is
-    # still `status: open` in place (body replaced, `created:` kept, `updated:` set) instead of
-    # piling up another file, but only while the file is byte-equal to what doctor last wrote
-    # there (a hash kept in _REPORT_STATE_FILE): once a person has answered it, added a note or a
-    # header field (or it was archived), it is left alone — overwriting it would erase their words
-    # (R-human-text) and silently reopen a closed entry — and a fresh file is written.
-    # `questions` are the questions filed for findings with a
-    # choice (file_choice_questions): the report names them in one line each, their findings are not
-    # in `findings`. With neither findings nor questions nothing is written and an old report stays.
-    questions = questions or []
-    if not findings and not questions:
-        return None
-    inbox_dir = root / actlib.INBOX_DIR
-    found = _open_doctor_report(root)
-    existing = found if found and found[2] else None  # a changed report is left as it is
-    created = existing[1] if existing and existing[1] else actlib.created_stamp()
-    dest = existing[0] if existing else None
-    if dest is None:
-        # Within the same minute as a report that must not be reused (answered, or no longer
-        # open), the stamped name is the same — count up instead of writing over it.
-        stamp = actlib.entry_stamp()
-        dest = inbox_dir / actlib.inbox_entry_filename("report", "doctor")
-        n = 2
-        while dest.exists():  # the counter goes before the slug, so the glob above still finds it
-            dest = inbox_dir / f"report-{stamp}-{n}-doctor.md"
-            n += 1
-    language = actlib.docs_language(root)
-    title = actlib.localized(language, "# doctor findings", "# Doctor-Befunde")
-    fields = ["kind: report", "for: all", "status: open", f"created: {created}"]
-    if existing:
-        fields.append(f"updated: {actlib.created_stamp()}")
-    header = actlib.format_header(fields, actlib.writes_frontmatter("report"))
-    lines = [header.rstrip("\n"), "", title, ""]
-    if questions:
-        lines.append(f"## {actlib.localized(language, 'Findings with a choice, asked as a question', 'Befunde mit einer Wahl, als Frage gestellt')}")
-        lines.append("")
-        for item in questions:
-            lines.append("- " + actlib.localized(
-                language,
-                f"`{item.group}`: {item.count} finding(s), see question {item.ident}",
-                f"`{item.group}`: {item.count} Befund(e), siehe Frage {item.ident}"))
+    title = loc("Doctor findings without a decision", "Doctor-Befunde ohne Entscheidung")
+    lines = [loc(f"`doctor.py --inbox` found {len(findings)} finding(s) that need no decision and "
+                 f"{len(held)} group(s) with a choice that have no question now. They are written once and again only "
+                 "when the set changes; the live list is `python .act/scripts/doctor.py`.",
+                 f"`doctor.py --inbox` hat {len(findings)} Befund(e) ohne Entscheidung und {len(held)} Gruppe(n) mit "
+                 "einer Wahl ohne aktuelle Frage gefunden. Sie stehen hier einmal und wieder nur, wenn sich die Menge "
+                 "ändert; die aktuelle Liste liefert `python .act/scripts/doctor.py`."), ""]
+    if held:
+        lines += [f"## {loc('Findings with a choice, no question now', 'Befunde mit einer Wahl, ohne aktuelle Frage')}", ""]
+        for item in held:
+            if item.filed:
+                why = loc(f"the last question was filed on {item.filed}; a new one comes {_CHOICE_WINDOW_DAYS} days "
+                          "after that at the earliest",
+                          f"die letzte Frage wurde am {item.filed} gestellt; eine neue kommt frühestens "
+                          f"{_CHOICE_WINDOW_DAYS} Tage danach")
+            else:
+                why = loc("the question could not be written, the next run tries again",
+                          "die Frage konnte nicht geschrieben werden, der nächste Lauf versucht es erneut")
+            lines.append(f"- `{item.group}`: " + loc(f"{item.count} finding(s), ", f"{item.count} Befund(e), ") + why)
         lines.append("")
     for kind in KIND_ORDER:
         group = [f for f in findings if f.kind == kind]
         if not group:
             continue
-        lines.append(f"## {_kind_label(kind, language)}")
-        lines.append("")
-        lines.extend(f"- {f.render()}" for f in group)
-        lines.append("")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    data = ("\n".join(lines).rstrip("\n") + "\n").encode("utf-8")
-    dest.write_bytes(data)
-    _remember_report(root, dest, data)
-    return dest
+        lines += [f"## {_kind_label(kind, language)}", "", *(f"- {f.render()}" for f in group), ""]
+    return title, "\n".join(lines).rstrip("\n") + "\n"
+
+
+def findings_digest(findings: list[Finding], held: list[HeldGroup]) -> str:
+    """sha256 over what identifies the set, not over the entry text: that text holds day counts that grow every day,
+    so an unchanged set would look changed tomorrow. Per finding its identity (kind, path, line, message without day
+    counts), per held group (group, count, filed)."""
+    identity = {
+        "findings": sorted(f.identity() for f in findings),
+        "held": sorted((h.group, h.count, h.filed) for h in held),
+    }
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def write_journal(root: Path, findings: list[Finding], held: list[HeldGroup]) -> tuple[Optional[Path], bool]:
+    """Write the journal entry (create_entry kind "ledger") for `findings` and `held` unless it would say what the
+    last one said. Returns (path written, whether the set was unchanged): (None, True) for an unchanged set, (None,
+    False) with nothing to write or a failed write, whose warning goes to stderr."""
+    if not findings and not held:
+        _remember_findings(root, "")
+        return None, False
+    title, body = journal_text(findings, held, actlib.docs_language(root))
+    digest = findings_digest(findings, held)
+    if _findings_state(root).get(_FINDINGS_STATE_KEY) == digest:
+        return None, True
+    try:
+        path, _ = entries.create_entry(root, "ledger", title, body=body, slug=_JOURNAL_SLUG)
+    except (OSError, ValueError) as exc:
+        print(f"doctor.py: journal entry for the findings not written: {exc}", file=sys.stderr)
+        return None, False
+    _remember_findings(root, digest)
+    return path, False
 
 
 # ---------------------------------------------------------------------------
@@ -5033,7 +5056,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--target", metavar="DIR", help="check this project instead of the current checkout")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
-    parser.add_argument("--inbox", action="store_true", help="also write docs/ai/inbox/report-<YYYYMMDD-HHMM>-doctor.md if there are findings (a later run rewrites the newest open one in place), and one inbox question per new tier proposal and per group of findings with a choice; closes an unanswered question about refusing checks of an earlier version")
+    parser.add_argument("--inbox", action="store_true", help="also write the findings without a decision as one journal entry docs/ai/work/ledger/<YYYY-MM-DD>-doctor-findings.md (only when the set changed since the last run), one inbox question per new tier proposal (with the role's numbers) and per group of findings with a choice, and one task for settings the scaffold has and docs/ai/config.md lacks; closes an unanswered question about refusing checks of an earlier version")
     parser.add_argument("--accept", action="append", default=[], metavar="ID", help="accept the current template text for ID, a rule id or skill:<name> (repeatable)")
     parser.add_argument("--accept-all", action="store_true", help="accept the current template text for every stale override/off")
     return parser
@@ -5085,33 +5108,34 @@ def main(argv: list[str]) -> int:
         return 2
 
     if args.inbox:
-        # A tier proposal is a decision, so it goes into a question of its own, not into the
-        # doctor report; its numbers go into a report of their own that the question names. The
-        # doctor report carries the other findings and is skipped when there are none.
+        # A tier proposal is a decision, so it goes into a question of its own, with its numbers in it. The
+        # findings without a decision go into one journal entry (write_journal) when their set changed.
         for question in file_tier_questions(root) + file_count_questions(root):
             print(f"doctor.py: wrote {_rel(question, root)}")
         # No question about refusing checks any more: an old one nobody answered is closed with a note and archived.
         for old, new in close_refusal_questions(root):
             print(f"doctor.py: closed {old} (the template no longer asks about refusing checks), archived as {new}")
-        # The settings todo holds the config-scaffold gaps: once it is filed they are neither in the report nor
+        # The settings task holds the config-scaffold gaps: once it is filed they are neither in the journal entry nor
         # in the count and exit code below; if it was not filed they stay findings like any other.
-        filed = file_config_scaffold_todo(root)
-        for todo in filed:
-            print(f"doctor.py: wrote {_rel(todo, root)}")
+        filed = file_config_scaffold_task(root)
+        for task in filed:
+            print(f"doctor.py: wrote {_rel(task, root)}")
         if filed:
             findings = [f for f in findings if f.kind != _CONFIG_SCAFFOLD_KIND]
-        # A finding with a choice is a decision too: one question per group, and the report names it instead of
-        # listing those findings (none for a group whose question is not filed now and not open: its findings
-        # stay in the report).
+        # A finding with a choice is a decision too: one question per group. A group with no question now (one was
+        # filed within the window, or could not be written) is one line in the journal entry instead of its findings.
         reportable = [f for f in findings if f.kind != "tier-proposal"]
-        asked = file_choice_questions(root, reportable)
+        asked, held = file_choice_questions(root, reportable)
         for item in asked:
             if item.new:
                 print(f"doctor.py: wrote {_rel(item.path, root)}")
-        asked_kinds = {kind for item in asked for kind in _CHOICE_GROUPS[item.group]}
-        written = write_inbox(root, [f for f in reportable if f.kind not in asked_kinds], asked)
+        covered = {kind for item in asked for kind in _CHOICE_GROUPS[item.group]}
+        covered |= {kind for item in held for kind in _CHOICE_GROUPS[item.group]}
+        written, unchanged = write_journal(root, [f for f in reportable if f.kind not in covered], held)
         if written is not None:
             print(f"doctor.py: wrote {_rel(written, root)}")
+        elif unchanged:
+            print("doctor.py: findings without a decision unchanged since the last journal entry, none written")
 
     if args.json:
         payload = {

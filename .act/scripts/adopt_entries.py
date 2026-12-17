@@ -52,6 +52,13 @@
 # bridge"/"git-ignored/local": a local, git-ignored file adopt.py itself never moves or deletes) is
 # refused for every kind, on the script's own account — not merely because the skill text said so.
 #
+# One exception to "a kept id that is taken is refused": the adoption's init step files the open task
+# `T<n>-translate-scaffold.md` (assistant work, first free id) before this script runs, so it can hold an
+# id the old material kept. When a batch task wants exactly that id and no other entry holds it, the
+# translation task moves to the next free id (file renamed, `id:` line changed, one "moved task" line in
+# the output; --plan says "would move task") and the adopted task keeps its old id. Any other taken id is
+# still refused.
+#
 # Output format:
 #   A "refused:" block listing every problem (stderr, exit 1), or one line per entry
 #   ("would create" / "created" <kind> <id> <path> <- <source>, "reserved"/"already reserved
@@ -487,13 +494,58 @@ def _row_matches(root: Path, row: dict, item: dict) -> bool:
     return _strip_volatile(text) == _strip_volatile(_expected_text(row, item, root))
 
 
-def check_target(root: Path, items: list[dict], mapping: dict) -> tuple[list[str], dict[int, str]]:
+def translate_task_in_the_way(root: Path, items: list[dict]) -> Optional[tuple[Path, str]]:
+    """(path, id) of the open translate-scaffold task when a batch task wants exactly its id and no
+    other entry (or the archive) holds that id — the one taken id that is freed instead of refused
+    (see the header comment); else None. Reads only."""
+    task = entries.find_open_task_ending(root, actlib.TRANSLATE_NOTE_SUFFIX)
+    if task is None or actlib.link_problem(root, task):
+        return None
+    text = entries._safe_read(task)
+    held = entries._entry_id(text) if text is not None else None
+    if held is None or not any(item["kind"] == "task" and item["id"] == held for item in items):
+        return None
+    for path in entries._entry_files(root):
+        if path == task:
+            continue
+        other = entries._safe_read(path)
+        if other is not None and held in actlib.entry_ids(other):
+            return None
+    return task, held
+
+
+def free_task_id(root: Path, items: list[dict]) -> str:
+    """The next task id used neither by the target nor wanted by the batch (a kept id or a
+    reserved one): one past the highest of all of them."""
+    return entries._next_id(root, "task", tuple(item["id"] for item in items if item["id"]))
+
+
+def move_translate_task(root: Path, task: Path, new_id: str) -> Path:
+    """Give the translate-scaffold task `new_id`: its `id:` header line first, then the file name
+    ("<id>-<slug>.md" keeps its slug), under the entries lock. Returns the new path; a failure is an
+    OSError/UnicodeError for the caller to report before anything else is written."""
+    with entries._EntriesLock(root):
+        head, rest = actlib.split_header(task.read_bytes().decode("utf-8"))
+        head, count = re.subn(r"(?im)^(id:[ \t]*)[A-Za-z]+\d+[a-z]?([ \t]*\r?)$", rf"\g<1>{new_id}\g<2>", head, count=1)
+        if count != 1:
+            raise OSError(f"{task.name}: no id: line in the header")
+        dest = task.with_name(re.sub(r"^[A-Za-z]+\d+[a-z]?-", f"{new_id}-", task.name, count=1))
+        if dest == task or dest.exists():
+            raise OSError(f"{task.name}: cannot rename to {dest.name}")
+        task.write_bytes((head + rest).encode("utf-8"))
+        task.rename(dest)
+    return dest
+
+
+def check_target(root: Path, items: list[dict], mapping: dict,
+                 freed_id: Optional[str] = None) -> tuple[list[str], dict[int, str]]:
     """(problems, skip): conflicts with what is already on disk — a kept id that is taken (an
     entry or the archive — never a legacy collection file, see entries.used_ids()), an item
     adopted before with different content — and, separately, `skip`: index -> file for an item a
     previous run already wrote byte-for-byte (see _row_matches()). A reserved item (no
     file, entries.RESERVED_IDS_PATH instead) is never "done" here — merging it is idempotent on
-    its own, checked in run()."""
+    its own, checked in run(). `freed_id`: the id of the translate-scaffold task that run() moves
+    out of the way (translate_task_in_the_way()) — a batch task wanting it is no conflict."""
     problems: list[str] = []
     used = {kind: entries.used_ids(root, kind) for kind in entries.KIND_PREFIX}
     done = {}
@@ -523,7 +575,8 @@ def check_target(root: Path, items: list[dict], mapping: dict) -> tuple[list[str
                     skip[index] = old_row["file"]
                     continue
                 row = old_row
-        if item["id"] and item["id"] in used.get(item["kind"], set()):
+        if item["id"] and item["id"] in used.get(item["kind"], set()) \
+                and not (freed_id and item["kind"] == "task" and item["id"] == freed_id):
             problems.append(f"{_label(src)}: id {item['id']} already taken (an entry or the archive)")
         if row:
             problems.append(f"{_label(src)}: already adopted as {row['file']} with different content "
@@ -568,16 +621,25 @@ def write_map(root: Path, mapping: dict) -> None:
 def run(root: Path, batch_path: Path, plan: bool) -> int:
     items = load_batch(batch_path, root)
     mapping = read_map(root)
-    problems, skip = check_target(root, items, mapping)
+    in_the_way = translate_task_in_the_way(root, items)
+    problems, skip = check_target(root, items, mapping, in_the_way[1] if in_the_way else None)
     if problems:
         raise Refused(problems)
+    moved_id = free_task_id(root, items) if in_the_way else None
+    moved_to: Optional[Path] = None
+    if in_the_way and not plan:
+        try:
+            moved_to = move_translate_task(root, in_the_way[0], moved_id)
+        except (OSError, UnicodeError) as exc:
+            raise Refused([f"cannot move the translation task {in_the_way[0].name} out of the way of "
+                           f"{in_the_way[1]}: {exc}"])
     # A "reserved" item writes no file, just an id that must stay unused — merged into
     # entries.RESERVED_IDS_PATH separately below, never through create_entry()/plan_ids().
     # An item a stopped earlier run already wrote byte-for-byte (`skip`) is left alone —
     # neither rewritten nor allowed to consume a fresh id.
     reserved_idx = [i for i, item in enumerate(items) if item["kind"] == RESERVED_KIND]
     write_items = [item for i, item in enumerate(items) if i not in skip and i not in set(reserved_idx)]
-    plan_ids(root, write_items, tuple(items[i]["id"] for i in reserved_idx))
+    plan_ids(root, write_items, tuple(items[i]["id"] for i in reserved_idx) + ((moved_id,) if plan and moved_id else ()))
     order = [i for i in write_items if i["id"]] + [i for i in write_items if not i["id"]]
     counts: dict[str, int] = {}
     for item in order:
@@ -589,6 +651,9 @@ def run(root: Path, batch_path: Path, plan: bool) -> int:
         summary += (", " if summary else "") + f"{len(skip)} skipped (already written)"
 
     if plan:
+        if in_the_way:
+            print(f"[adopt-entries] would move task {in_the_way[1]} -> {moved_id} ({in_the_way[0].name}, the "
+                  f"translation task) — the adopted task keeps {in_the_way[1]}")
         for i in sorted(skip):
             print(f"[adopt-entries] skip {items[i]['kind']} (already written, unchanged) {skip[i]} "
                   f"<- {_label(items[i]['source'])}")
@@ -605,6 +670,9 @@ def run(root: Path, batch_path: Path, plan: bool) -> int:
         print(f"[adopt-entries] {summary} — plan only, nothing written")
         return 0
 
+    if moved_to is not None:
+        print(f"[adopt-entries] moved task {in_the_way[1]} -> {moved_id} ({moved_to.relative_to(root).as_posix()}, "
+              f"the translation task) — the adopted task keeps {in_the_way[1]}")
     for i in sorted(skip):
         print(f"[adopt-entries] skipped {items[i]['kind']} (already written, unchanged) {skip[i]} "
               f"<- {_label(items[i]['source'])}")

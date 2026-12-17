@@ -38,7 +38,9 @@ already past the newest release keeps its state.
 4. A project from before the changelog file is offered `CHANGELOG.md` by migration `007-changelog-file` (the plan
    lists it). Tell the human before step 3 that the row `changelog` = `off` under § Formats in `docs/ai/config.md`
    declines it; `config.py` cannot set a missing row, `.act/skeleton/config.md` shows its shape.
-5. The script's findings land in `docs/ai/inbox/`, never as a silent fix; the commit is made unless `--no-commit`.
+5. The script's findings never become a silent fix: the doctor step writes a journal entry for its findings
+   (`docs/ai/work/ledger/`), an inbox question for what needs a decision, and a task in `docs/ai/work/tasks/` for work
+   the assistant does itself; the commit is made unless `--no-commit`.
    Add a journal line with the base-commit change and the finding count (`R-work-record-now`).
    In a Copilot project (`copilot` in `tools`) the update also writes `.github/agents/<role>.agent.md`, and
    `update.py --catch-up --yes` refreshes them after a change in `docs/ai/config.md` § Roles; an own file there named
@@ -49,30 +51,49 @@ already past the newest release keeps its state.
    check (§ Content) on exactly those. All hits go into **one** inbox question for this update: one sub-item per
    hit, quoting both texts (cut to the matching lines), options drop · keep (name the difference) · adapt.
    Nothing is deleted or switched off (`R-work-override`). No such rule or skill in the plan: skip the step.
-7. The run files at most one inbox question about refusal sentences copied into the project's own files (title
-   `Refusal sentences copied into your own files`, in a German project `Gesperrte Sätze in eigenen Dateien kopiert`): if it did, name it in the summary. When it is answered: a) remove
-   exactly the quoted lines (the line only, never a file), c) only the ones the answer names, b) nothing; commit with
-   the answer.
-8. Packages. With `packages-update` (`docs/ai/config.md` § Packages) `ask` and active packages
+7. Refusal sentences copied into the project's own files. The run itself strikes a line that is only such a sentence,
+   or the sentence plus brackets that hold only entry ids, such as `(<id>, <id>)`, one line each, never a file, and
+   names every struck `file:line` in its `[6/10]` output and in the update commit (taking the commit back undoes it);
+   name them in the summary. It leaves a line with other brackets or text, inside a code block, with deeper-indented text under it, in a
+   file with changes not yet committed, or already answered "keep". It files at most one inbox question for the lines
+   it left (title `Refusal sentences copied into your own files`, in a German project `Gesperrte Sätze in eigenen
+   Dateien kopiert`): if it did, name it in the summary. When it is answered: a) remove exactly the quoted lines (the
+   line only, never a file; skip a line that is already gone), c) only the ones the answer names, b) nothing; commit
+   with the answer.
+8. Old reports and todos of the assistant in the inbox. The run files at most one inbox question per kind; name each in
+   the summary.
+   - Open reports (title `Old reports in the inbox`, in a German project `Alte Berichte in der Inbox`; the
+     adoption report is left out). When it is answered a) or c): for each report named, first turn what it still asks
+     of someone into an inbox question or todo, then `python .act/scripts/entries.py archive <path>`; b) nothing.
+     Commit with the answer.
+   - Todos of the assistant (title `Inbox todos that look like work for the assistant`, in a German project
+     `Inbox-Todos, die nach Arbeit für den Assistenten aussehen`): open todos with `by: assistant`, and open todos
+     whose `for:` is neither `all` nor this checkout's own identity and that carry no `triage:` line. When it is
+     answered a) or c) (the human strikes in the answer what is for a person): move each todo named into a task
+     (`entries.py new task`), or into the state line of the open task it belongs to (`entries.py state <id> --wait` for
+     one that waits on another session), then `entries.py archive` the todo; b) nothing. A todo for the own identity or
+     for `all` is never moved. Commit with the answer.
+9. Packages. With `packages-update` (`docs/ai/config.md` § Packages) `ask` and active packages
    (`python .act/scripts/packages.py list`): run `/act-packages update` (skill `act-packages`): one plan and diff over every
    package with a newer version (a local source first, else fetched from the sources; a source that cannot deliver is named
    in one line and skipped), the human's yes to that plan, only then `--yes` — one yes for the whole set. Nothing newer: one
    line saying so. `off`, or no active package: skip.
    `update.py`'s own package lines (a `requires-template` the new template no longer meets, a newer zip already there)
    come first and fetch nothing; show them with the rest.
-9. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's todo (slug `config-scaffold`)
-   names scaffold sections or keys, add them at once in `language-docs`: rows into the matching section, a missing
-   section with heading and explanation translated, marks (`<!-- act:... -->`) unchanged. Show the diff, archive the
-   todo (`entries.py archive`) and commit the config.md change as its own commit right after the update's commit, its
+10. Settings missing from `docs/ai/config.md`: when the plan's `[8/10]` or the doctor's task (a file in
+   `docs/ai/work/tasks/` whose name ends in `-config-scaffold.md`) names scaffold sections or keys, add them at once
+   in `language-docs`: rows into the matching section, a missing section with heading and explanation translated,
+   marks (`<!-- act:... -->`) unchanged. Show the diff, complete the task (`entries.py archive <path>`) and commit the
+   config.md change as its own commit right after the update's commit, its
    message naming the update. A gap that is only a missing mark gets only the mark under the existing heading.
-   Each row of the todo names the value that applies now; a row without `scaffold:` goes in as it stands, a row marked
+   Each row of the task names the value that applies now; a row without `scaffold:` goes in as it stands, a row marked
    `scaffold: <value>` goes in with the value that applies now (behavior unchanged) and all of them get one bundled
    inbox question, per key: keep the value that applies now (recommended) · take the scaffold's value.
    After this step, and not before, remove the output folder with `python .act/scripts/act_local_tidy.py --folder
-   <YYYYMMDD>-act-update` (steps 6 and 9 read the plan in it).
-10. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
-11. The run's closing `reload:` line says whether the session must start over. Claude Code reloads hooks, roles and
-    skills itself, but reads the rule texts only at session start. The reload comes only after steps 5–9, because
+   <YYYYMMDD>-act-update` (steps 6 and 10 read the plan in it).
+11. A template bug noticed along the way: an `act-feedback` entry right away (its immediate trigger).
+12. The run's closing `reload:` line says whether the session must start over. Claude Code reloads hooks, roles and
+    skills itself, but reads the rule texts only at session start. The reload comes only after steps 5–10, because
     that follow-up needs this session's plan: then `/clear` at the task boundary or a new session, as the line names
     it, and afterwards the restart check of `R-work-session-start`. A line saying no restart is needed: nothing more
     to do here.

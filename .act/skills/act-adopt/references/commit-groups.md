@@ -8,7 +8,7 @@ git-ignored file (not with `-f` either), in this order:
    path `init.py` filled again belongs to group 2 or 3.
 2. **Template layer**: `created`, `dirty_after_apply` and `removed_at_apply` of `state.json`, minus `.act-local/`,
    legacy, group 1 and table targets: `.act/`, bridges, skeleton, tool copies, `.act-lock.json`, init notes, scaffold
-   files translated in step 7 (a table target goes to group 3), the translate-scaffold todo at its archive path only,
+   files translated in step 7 (a table target goes to group 3), the translate-scaffold task at its archive path only,
    `.gitignore`, template copies now standing where an old unit was moved, and `.claude/settings.json` whole, since a
    pathspec commit takes the whole file.
 3. **One commit per target**: an `adopt` row's `target` files; for a `legacy` row the entry files `entries-map.json`

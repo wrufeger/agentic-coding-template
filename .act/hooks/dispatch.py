@@ -131,8 +131,8 @@
 #   (R-safe-block: every block is logged). Anything else exits 0 — an unknown event must never
 #   break the caller's hook chain. "UserPromptSubmit --act-check" is a second, separate invocation
 #   of this same event (its own synchronous entry in .act/bridges/settings.hooks.json, alongside
-#   the plain "UserPromptSubmit" one, which stays async and no longer runs the prompt hints tips and
-#   context_hint: the synchronous invocation does, so a hint arrives with its own prompt) — see the fast-path block
+#   the plain "UserPromptSubmit" one, which stays async and no longer runs the prompt hints tips,
+#   context_hint and chat_shortcut: the synchronous invocation does, so a hint arrives with its own prompt) — see the fast-path block
 #   near the top of this file, before the heavy imports, and "Output format" below.
 #
 # Output format:
@@ -228,9 +228,9 @@
 #                 for every prompt this entry answers itself, nothing on stdout. For a prompt
 #                 that goes on to the model, stdout holds at most one JSON object,
 #                 {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
-#                 ...}}, carrying what tips and context_hint printed (their texts merged by
-#                 _merge_hook_output; nothing when neither has anything to say, and a failure in
-#                 either drops its output without a traceback). On a match:
+#                 ...}}, carrying what tips, context_hint and chat_shortcut printed (their texts merged by
+#                 _merge_hook_output; nothing when none has anything to say, and a failure in
+#                 any drops its output without a traceback). On a match:
 #                 one line on stdout, {"decision": "block", "reason": "<skill list or one skill's
 #                 SKILL.md in full>"} — the format Claude Code is confirmed to read for
 #                 UserPromptSubmit as "show `reason` to the user, never send this prompt to the
@@ -533,7 +533,7 @@ if len(sys.argv) == 2 and sys.argv[1] == "PostToolUse":
 # synchronous `UserPromptSubmit --act-check` invocation (below), where the output reaches the model with the
 # prompt it belongs to, and never in the async plain entry (its output would arrive with the NEXT prompt,
 # possibly in another session after /clear).
-_PROMPT_HINT_OBSERVERS = ("tips", "context_hint")
+_PROMPT_HINT_OBSERVERS = ("tips", "context_hint", "chat_shortcut")
 
 
 def _merge_hook_output(captured: str, event: str) -> str:
@@ -572,9 +572,9 @@ def _merge_hook_output(captured: str, event: str) -> str:
 
 # UserPromptSubmit "/act" fast intercept — a second, synchronous hook entry dedicated to
 # this one check (.act/bridges/settings.hooks.json's "--act-check" entry), kept apart from the
-# plain "UserPromptSubmit" entry below (still async, feeds the observers except tips and context_hint:
+# plain "UserPromptSubmit" entry below (still async, feeds the observers except tips, context_hint and chat_shortcut:
 # an async hook's output reaches the model only with the NEXT prompt, which after /clear is another
-# session, so those two run here, synchronously, for a prompt that goes on to the model). A
+# session, so those three run here, synchronously, for a prompt that goes on to the model). A
 # normal prompt must never pay for manifest.py/tiers.py/checks.session just to rule itself out
 # here — checked before any of that is imported, same early-exit shape as the PostToolUse block
 # above. Only on an actual "/act"/"/act <name>" match is .act/scripts/skills.py imported and run;
@@ -597,7 +597,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
 
     def _observe_prompt() -> None:
         """Only where the prompt goes on to the model (never where this entry answers it): RUN for the status line,
-        then the prompt hints (tips, context_hint) in this same invocation, merged into one JSON object on stdout.
+        then the prompt hints (tips, context_hint, chat_shortcut) in this same invocation, merged into one JSON object on stdout.
         Nothing that goes wrong in here blocks or delays the prompt beyond the call: output dropped, no traceback."""
         try:
             from checks import status_activity as _status_activity2  # noqa: E402 -- standard library only until it writes
@@ -612,7 +612,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
             import importlib as _importlib
             _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
             if _scripts not in sys.path:
-                sys.path.insert(0, _scripts)  # tips and context_hint import actlib
+                sys.path.insert(0, _scripts)  # tips, context_hint and chat_shortcut import actlib
             for _name in _PROMPT_HINT_OBSERVERS:
                 try:
                     _importlib.import_module(f"checks.{_name}").observe("UserPromptSubmit", _payload2)
@@ -893,6 +893,8 @@ _OBSERVERS = (
     ("status_activity", "observe"),  # RUN / WAIT / IDLE per session for the status line (PreToolUse, PostToolUse*, Stop, StopFailure, Interrupt; the prompt start is written by the --act-check entry)
     ("context_hint", "observe"),  # one-time /clear hint per context-size step on UserPromptSubmit;
                                   # same kind of object and same place as tips (run by --act-check)
+    ("chat_shortcut", "observe"),  # a message that is only a chat shortcut of config.md brings its text on UserPromptSubmit;
+                                   # same kind of object and same place as tips (run by --act-check)
 )
 
 
@@ -1090,8 +1092,8 @@ def _incident_wait() -> float:
 
 
 def _note_incident(kind: str, source: str, payload: dict, detail: str = "") -> None:
-    """Append one event to the incident log (.act/scripts/incidents.py), delivered to the inbox at the next
-    session start. Identifiers only: the tool name, a shell command's first word when it is a plain word.
+    """Append one event to the incident log (.act/scripts/incidents.py), handed on as feedback at the next session
+    start (names a project chose itself are reduced to `other` there). Identifiers only: the tool name, a shell command's first word when it is a plain word.
     Never raises."""
     try:
         import incidents  # noqa: E402 -- .act/scripts/ is on sys.path

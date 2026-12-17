@@ -100,7 +100,8 @@ ID_RE = re.compile(r"(?im)^id:\s*(\S+)\s*$")
 TRIAGE_RE = re.compile(r"(?im)^triage:\s*open\s*$")
 # A header line "by: assistant" marks a todo a tool filed for the assistant to do itself (config-scaffold,
 # translate-scaffold, scaffold-<file>): nothing for the human, so it is listed apart and never counted as waiting,
-# except one whose `for:` names another identity, which counts under "For others".
+# except one whose `for:` names another identity, which counts under "For others". Tools now file such work as a
+# task (entries.create_assistant_task); this block stays for the entries an older template left in the inbox.
 ASSISTANT_BY = "assistant"
 BY_RE = re.compile(r"(?im)^by:\s*(\S+)\s*$")
 # A working-state line as entries.py state writes it: "State 2026-10-09 14:30: text", or with the

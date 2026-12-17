@@ -20,7 +20,8 @@
 #          that needs a decision but can't be asked (non-interactive run) is written to
 #          docs/ai/inbox/ instead of guessed.
 #          A `language-docs` other than English leaves the scaffold English (marked `act:default`)
-#          plus one inbox entry asking to translate it (R-work-language) — init has no model to do
+#          plus one task (docs/ai/work/tasks/T<n>-translate-scaffold.md, the assistant's own work, so
+#          no inbox todo) asking to translate it (R-work-language) — init has no model to do
 #          that itself. Stdlib only.
 #
 # Usage:
@@ -4209,13 +4210,14 @@ def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path],
 
 
 # ---------------------------------------------------------------------------
-# Inbox note for a docs scaffold that stays English (`R-work-language`)
+# Task for a docs scaffold that stays English (`R-work-language`)
 # ---------------------------------------------------------------------------
 
 def step_translate_note(root: Path, plan: bool, cfg: ProjectConfig) -> tuple[Optional[Path], str]:
     """With a docs language other than English, the scaffold just written still carries the
     template's English text and its `act:default` mark — init has no model to translate it, so it
-    leaves one inbox entry asking for that instead. Reads the language from the config.md actually
+    files one task asking for that instead (work the assistant does itself is a task, never an inbox
+    todo; entries.write_translate_note). Reads the language from the config.md actually
     on disk (docking onto a project keeps its own), falling back to the answer from step 1."""
     config_path = root / "docs" / "ai" / "config.md"
     docs_language = cfg["language_docs"]
@@ -4224,10 +4226,10 @@ def step_translate_note(root: Path, plan: bool, cfg: ProjectConfig) -> tuple[Opt
     if actlib.is_english(docs_language):
         return None, ""
     if plan and not (root / "docs").is_dir():
-        return None, f"would note in the inbox: translate the docs scaffold into {docs_language}"
+        return None, f"would file a task: translate the docs scaffold into {docs_language}"
     dest = entries.write_translate_note(root, docs_language, plan)
     if dest is None:
-        return None, f"docs scaffold: no `act:default` file left, or a translation entry exists ({docs_language})"
+        return None, f"docs scaffold: no `act:default` file left, or a translation task exists ({docs_language})"
     verb = "would create" if plan else "created"
     return dest, f"{_relative_label(dest, root)}: {verb} (docs scaffold still English, translate into {docs_language})"
 

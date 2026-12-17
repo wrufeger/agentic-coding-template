@@ -89,7 +89,8 @@
 #          checked too, but only afterwards (`note_deps_merge_scan`, a PostToolUse note, also run for
 #          PostToolUseFailure, which is how a merge that stops on conflicts arrives): before the
 #          call the tree has not changed yet. Nothing is held; a finding goes into the inbox as one
-#          `report` entry (`entries.create_entry`), once per lock-file state and day. A clean result,
+#          todo for the human (`entries.create_todo`, slug `dependency-scan-after-merge`), once per lock-file
+#          state; while that todo is open or answered, a later merge's findings are appended to it. A clean result,
 #          a missing scan tool or a tool error writes nothing. The command is recognised through
 #          `command_words` (`git -C dir pull` and `cd x && git merge y` included); a PowerShell call is
 #          read from PowerShell's own words (Parse.commands, a backslash kept): `Set-Location ..\x; git merge y`
@@ -820,7 +821,8 @@ def note_deps_scan(payload: dict) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # After `git merge`, `git pull` and `git cherry-pick` (PostToolUse): the lock files the command
 # brought in are scanned like a commit's, but nothing is held -- the tree has already changed. A
-# finding goes into the inbox as one report entry; a clean result, a missing tool or a tool error
+# finding goes into the inbox as one todo for the human (only one at a time; a later merge's findings
+# are appended to it); a clean result, a missing tool or a tool error
 # writes nothing (the commit check and the daily scan keep reporting those). PostToolUseFailure
 # runs the same note, which covers a merge that stops on conflicts.
 # ---------------------------------------------------------------------------
@@ -1113,10 +1115,40 @@ def _claim_reported_marker(marker: Path) -> bool:
     return True
 
 
+_SCAN_TODO_SLUG = "dependency-scan-after-merge"
+_SCAN_TODO_SUFFIX = f"-{_SCAN_TODO_SLUG}.md"
+
+
+def _open_scan_todo(root: Path) -> Optional[Path]:
+    """The todo of this kind in the inbox whose header status is open or answered (first by name), else
+    None -- a todo with status done is finished and does not block a new one."""
+    inbox = root / actlib.INBOX_DIR
+    for path in sorted(inbox.glob(f"*{_SCAN_TODO_SUFFIX}")) if inbox.is_dir() else []:
+        try:
+            head = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        found = re.search(r"^status:\s*(\w+)", head, re.MULTILINE)
+        if found and found.group(1) in ("open", "answered"):
+            return path
+    return None
+
+
+def _append_section(path: Path, section: str) -> None:
+    """Appends `section` to the entry as UTF-8, its line endings kept."""
+    raw = path.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    if not raw.endswith("\n"):
+        raw += newline
+    path.write_bytes((raw + section.replace("\n", newline)).encode("utf-8"))
+
+
 def _report_result(root: Path, state_hash: str, result: security_scan.ScanResult, paths: "list[Path]") -> bool:
-    """One inbox report entry for the unaccepted findings in `result`; False (nothing written) for
+    """One inbox todo for the human for the unaccepted findings in `result`; False (nothing written) for
     a clean result, only accepted findings, a state already reported (the marker never expires: the
-    same lock-file state is reported once), or a failed write -- which releases the marker again. A
+    same lock-file state is reported once), or a failed write -- which releases the marker again. A todo
+    of this kind that is open or answered (found by its name's ending) gets the findings as a dated
+    section appended instead of a second todo; one with status done does not count. A
     tool that signalled findings with an unreadable report is reported like a finding."""
     findings = _unaccepted_findings(root, result)
     unreadable = result.unreadable_reports
@@ -1152,10 +1184,20 @@ def _report_result(root: Path, state_hash: str, result: security_scan.ScanResult
         unread_count = (
             f", {len(unreadable)} unreadable report{'s' if len(unreadable) != 1 else ''}" if unreadable else ""
         )
-        entries.create_entry(
-            root, "report",
+        existing = _open_scan_todo(root)
+        if existing is not None:
+            section = (
+                f"\n## Later merge ({date.today().isoformat()}): {shown_files}, "
+                f"{count} unaccepted finding{'s' if count != 1 else ''}{unread_count}\n\n"
+                + (f"{lines}{more}\n\n" if findings else "") + unread
+            )
+            with entries._EntriesLock(root):  # the lock entries.py takes for a write
+                _append_section(existing, section)
+            return True
+        entries.create_todo(
+            root,
             f"Dependency scan after merge: {count} unaccepted finding{'s' if count != 1 else ''}{unread_count}",
-            body=body, slug="dependency-scan-after-merge",
+            body=body, slug=_SCAN_TODO_SLUG,
         )
     except Exception:  # noqa: BLE001 -- best effort: a failed report must never disturb the hook chain
         try:

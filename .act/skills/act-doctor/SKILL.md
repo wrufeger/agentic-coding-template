@@ -38,8 +38,13 @@ and the `feedback` setting govern any send).
 
 ## Result
 
-Every finding is an entry in `docs/ai/inbox/`, never a rewritten file (`R-work-record-now`). Many findings of one
-kind may be one entry with a list; the fix needs the human's choice per item.
+Never a rewritten file (`R-work-record-now`). What needs the human's choice is an entry in `docs/ai/inbox/`: a
+finding of the content half, one entry per kind with a list (the fix needs the human's choice per item); from
+`doctor.py --inbox` one question per group of findings with a choice and one per tier proposal, with the role's
+numbers in the question. Findings without a decision are no inbox report: `--inbox` writes them as one journal entry,
+`docs/ai/work/ledger/<YYYY-MM-DD>-doctor-findings.md`, only when the set of findings changed since the last run (an
+unchanged set writes nothing and says so). Settings the scaffold has and `docs/ai/config.md` lacks become one task for
+the assistant, not a todo.
 
 For `entries-stale` findings, read each named entry and propose per entry one of: keep (still valid: add a dated
 history line), update (bring it up to date), archive (`entries.py archive`), or ask. Put all of them into one inbox

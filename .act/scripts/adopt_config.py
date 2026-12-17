@@ -24,8 +24,8 @@
 #   kept: project value / not set: reason), "No counterpart" (old key, value, section, note), and
 #   "Free text" (each passage verbatim with its section and lines) — also written to
 #   <target>/.act-local/adopt/config-report.md; then one "[adopt-config] ..." summary line. A
-#   `language-docs` other than English also leaves a docs/ai/inbox/U<n>-translate-scaffold.md
-#   entry (the scaffold init wrote is still English, R-work-language) unless one exists already. An
+#   `language-docs` other than English also leaves a docs/ai/work/tasks/T<n>-translate-scaffold.md
+#   task (the scaffold init wrote is still English, R-work-language) unless one exists already. An
 #   old AI-CONFIG.md without any language row sets `language-docs` to `de` — the old template was
 #   always German — and its "Mapped" row says that this is an assumption. A language given to
 #   adopt.py --apply (state.json "languages") is a project value instead: no assumption, no
@@ -883,7 +883,7 @@ def main(argv: list[str]) -> int:
         (root / REPORT).write_bytes(report.encode("utf-8"))
     would = sum(1 for r in data["mapped"] if r["result"].startswith("would set"))
     # A docs language other than English leaves the scaffold init wrote to translate (R-work-language):
-    # one inbox entry, the same one init.py writes when it is asked for that language itself.
+    # one task, the same one init.py writes when it is asked for that language itself.
     note = entries.write_translate_note(root, docs_language, args.plan)
     init_notes = _update_init_notes(root, data["mapped"], args.plan, docs_language)
     print(f"[adopt-config] {changed or would} value(s) {'would be ' if args.plan else ''}set, "

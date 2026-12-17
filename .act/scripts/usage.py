@@ -1125,7 +1125,7 @@ def cmd_outcome(root: Path, role: str, tier: str, outcome: str, reason: Optional
               file=sys.stderr)
         return 1
     if outcome == "escalated":
-        import incidents  # the incident log: delivered to the inbox at the next session start
+        import incidents  # the incident log: handed on as feedback at the next start; unknown roles and tiers read `other`
         incidents.record(root, "escalated", "usage.py", f"{role}/{tier or '-'}")
     suffix = f" ({reason})" if reason is not None else ""
     print(f"usage: {role}/{tier or '(no tier)'} outcome recorded: {outcome}{suffix}")

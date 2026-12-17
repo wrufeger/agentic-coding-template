@@ -19,8 +19,8 @@ Without the hook: `todo:` and `note:` with `entries.py new todo|note --triage --
 <title>` (first line of the wording as title, all of it as body); `idea:` as a new `## <title>` section at the end of
 the writer's `docs/ai/whiteboard-<identity>.md`, text untouched. Triage: a `todo` gets its `for:` decided or becomes a
 backlog entry that keeps the wording (inbox file archived); a `note` gets a reply below it in the block form of the
-inbox README and `status: answered`. Finally the `triage:` line comes out. Work a tool filed for the assistant
-(`by: assistant`, such as `config-scaffold` or `translate-scaffold`) is done by the assistant itself.
+inbox README and `status: answered`. Finally the `triage:` line comes out. Work a tool files for the assistant
+(such as `config-scaffold` or `translate-scaffold`) is a task, not a todo; the assistant does it itself.
 
 ## Chat depth
 

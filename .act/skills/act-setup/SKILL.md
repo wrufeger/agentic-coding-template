@@ -50,11 +50,11 @@ takes no `--root`: the window is that of this session's own status line, not of 
 one once a window is known.
 
 **Translate the scaffold in this same run.** With a `language-docs` other than `en`, `init.py` files
-`docs/ai/inbox/U<n>-translate-scaffold.md` listing the files still in English (`<!-- act:default -->` on line 1);
-it has no model to translate with, so the todo is only the fallback, never something to hand to the owner.
-Translate every listed file following the todo (`R-work-language`) and drop that line. Set the todo to
-`status: done`, `git mv` it to `docs/ai/work/archive/` (with `--no-commit` the todo is untracked: move it as a plain
-file), and commit the translated files and both paths of the todo
+the task `docs/ai/work/tasks/T<n>-translate-scaffold.md` listing the files still in English (`<!-- act:default -->` on line 1);
+it has no model to translate with, so the task is only the fallback, never something to hand to the owner.
+Translate every listed file following the task (`R-work-language`) and drop that line. Archive the task with
+`python .act/scripts/entries.py archive <path>` (it moves the file to `docs/ai/work/archive/` and sets `finished:`, also
+for a task still untracked), and commit the translated files and both paths of the task
 by pathspec in one commit (`docs: translate scaffold into <code>`); with `--no-commit` leave everything
 uncommitted together with `init.py`'s changes.
 

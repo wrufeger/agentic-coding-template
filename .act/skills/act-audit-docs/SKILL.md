@@ -72,12 +72,13 @@ by `act-doctor`.
    or no longer matches the headings, and one it does not ask for. `doc-writer` fixes what is a plain format
    deviation; what the README says about the project stays the human's text.
 
-7. **Security observations.** The report closes with a section `Security observations`: every bullet the checkers
+7. **Security observations.** The result closes with a section `Security observations`: every bullet the checkers
    and the contradiction pass listed under that heading (a secret in a file, an open permission, an unsafe
-   default, a missing check), each with `path:line`, never the secret value; `none` when there were none. File each
-   observation as its own inbox report so it gets checked: write the text (what, where, why it matters) to a file
+   default, a missing check), each with `path:line`, never the secret value; `none` when there were none. Ask one
+   question per observation so it gets checked: write the text (what, where, why it matters) to a file
    under `.act-local/tmp/<YYYYMMDD>-audit-docs/` and run
-   `python .act/scripts/entries.py new report "<short title>" --body-file <that file>`. Fixing one is a separate task
+   `python .act/scripts/entries.py new question "<short title>" --body-file <that file>`; no report file is
+   written. Fixing one is a separate task
    (`act-bug` once it is confirmed as a defect), never part of this audit. When the observations are filed, remove the folder:
    `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-audit-docs`.
 

@@ -36,7 +36,7 @@ original language; translating it is a separate, explicit assignment. Marks (`<!
 fields and their values (`status: open|answered|done`, in examples too), config keys and values, code, paths
 and common English technical terms (Skill, Worker, Override, Inbox, Backlog, Board, Hook, Commit, Branch …,
 above all in headings) stay as they are; a file whose line 1 is `<!-- act:default -->` is translated only
-through the inbox entry `*-translate-scaffold.md`.
+through the task `*-translate-scaffold.md`.
 
 ## `R-work-second-check` — A workaround needs a second, independent check
 

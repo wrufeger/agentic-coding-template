@@ -159,9 +159,9 @@ from `--apply`'s. It bridges adopted `ai-config` files, removes the other adopte
   owner's to clean. Afterwards `python .act/scripts/doctor.py --target <dir>` reports 0 findings.
 - **Harvest:** when `--finish` names `harvest.md`, read `references/harvest.md`; the owner's consent comes now.
 - **Translate the scaffold in this same run** when `language-docs` is not `en`: translate every file listed in
-  `docs/ai/inbox/U<n>-translate-scaffold.md` that still has `<!-- act:default -->` on line 1 (what carries it is pure
-  scaffold), following the todo (`R-work-language`), drop that line, set the todo `status: done` and move it to
-  `docs/ai/work/archive/`. Adopted content is never translated here.
+  `docs/ai/work/tasks/T<n>-translate-scaffold.md` that still has `<!-- act:default -->` on line 1 (what carries it is pure
+  scaffold), following the task (`R-work-language`), drop that line, and archive the task with
+  `python .act/scripts/entries.py archive <path>`. Adopted content is never translated here.
 
 ## 7b. Baseline check — once, before the first commit
 
@@ -198,7 +198,7 @@ python .act/scripts/adopt.py --target <dir> --abort --force  # saves changed fil
 
 A commit on `act-adopt` other than `init.py`'s refuses it even with `--force`: take those commits off first, the
 refusal says how. It does not remove what was written after `--apply` by anything but `init.py` (entries, proposals,
-copies under `docs/ai/local/`, the translate-scaffold todo): they are listed as "left in place"; move them to
+copies under `docs/ai/local/`, the translate-scaffold task): they are listed as "left in place"; move them to
 `.act-local/adopt/aborted/` or delete them, and move `table.json` and `entries-map.json` aside, before a new attempt at
 step 1. After `--finish` there is no `--abort`: check out the base branch and delete `act-adopt` by hand, after review.
 

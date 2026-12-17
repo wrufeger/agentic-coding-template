@@ -84,6 +84,20 @@ no protocol and no journal line; `--plan` shows nothing, `--due` and every remin
 An entry still names the pattern and the template file concerned, so it can be reported later by
 someone who chooses to.
 
+## Incidents as feedback
+
+The incident log (`.act-local/incidents.jsonl`, see `topics/checks.md` § "Incident log") is handed on at session
+start as feedback, not as an inbox report: one entry of kind `incident` per kind of incident (kind, source, role,
+message and a count, nothing else), written straight into the outbox by `incidents.py` (the kind `incident` is known
+to `feedback.py`, but `--add` is never used for it, so nothing is sent from the hook); the outbox goes out like any other
+entry. A name a project chose itself (a package's check module, its own role or tier) never reaches an entry: source and
+role stay only when the template knows them (its own hook and script modules, the roles in `.act/agents/`), any other
+value and any other word of the message becomes `other`. A key whose text the privacy check refuses is
+not delivered. At most 10 entries per delivery and one "N more". With `feedback: local` each becomes a backlog entry
+(a second one for an open entry of the same slug is a history line with the count); with `feedback: off` nothing is
+delivered and the start says how many incidents are kept in the log. A failed restore of a protected file is also a
+todo for the human, in every mode. A finding written by hand takes one of the other kinds, never `incident`.
+
 ## What a good entry looks like
 
 | Not this | But this |

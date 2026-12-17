@@ -859,9 +859,9 @@ def _incident_rows(found: dict, uncertain: bool) -> list[str]:
         parts.append(f"ref x{len(found['refs'])}")
     if found["files"]:
         parts.append(f"outside-scope x{len(found['files'])}")
-    # An uncertain finding (another writer in the window) is only counted: equal rows are one row with a count in
-    # the day's report, but only when a report is opened or open anyway (uncertain rows alone open none), as one
-    # line "uncertain findings" with the number; a certain one keeps its row.
+    # An uncertain finding (another writer in the window) is only counted, as one row "uncertain findings" in the
+    # incident log; that row is never handed on as feedback, it stays in the log. A certain one keeps its row and is
+    # handed on like every other incident.
     rows = ([_UNCERTAIN_ROW] if uncertain else [" ".join(parts)]) if parts else []
     reasons = sorted({reason for _label, reason in found["problems"]} | ({"too-many-changes"} if found["skipped"] else set()))
     rows += [f"unchecked {reason}" for reason in reasons]
