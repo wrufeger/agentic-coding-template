@@ -18,6 +18,17 @@
       "repeat": "once",
       "text": "Some safety checks let a command through in a reworded form: a secret file read via git --attr-source, git commands a worker may not run (gc, reflog expire, worktree, fetch), detours through wsl or $(...), and PowerShell dot-sourcing. Update the template to 2.8.0 or later (act-update).",
       "link": "https://github.com/wrufeger/agentic-coding-template/releases/tag/v2.8.0"
+    },
+    {
+      "id": "A3",
+      "severity": "critical",
+      "affected": ">=2.9.1 <2.9.2",
+      "fixed-in": "2.9.2",
+      "text": "On Debian, Ubuntu and other systems whose sh is dash, the hook commands of this version stop with Bad substitution and block every prompt. Way out, in a terminal: python3 .act/scripts/update.py (takes 2.9.2 or later). Windows is not affected.",
+      "link": "https://github.com/wrufeger/agentic-coding-template/releases/tag/v2.9.2",
+      "files": {
+        ".act/bridges/settings.hooks.json": "S=${EPOCHREALTIME//[!0-9]/}; P="
+      }
     }
   ]
 }
