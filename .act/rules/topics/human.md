@@ -13,6 +13,9 @@ decision goes into the inbox in the same step as booking the finding, backlog it
 only the human can take now, and the booked entry names its id. A todo for missing access or knowledge carries one
 short line "Checked: …" naming the ways tried, without a reason for each.
 
+A question with several parts numbers them (1, 2, …), and the options of every part start again at a). The answer then
+reads `1b 2a`, and a tool that turns the letters into choices shows each part correctly.
+
 ## Capture
 
 Without the hook: `todo:` and `note:` with `entries.py new todo|note --triage --for <writer> [--body-file <file>]

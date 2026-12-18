@@ -30,7 +30,9 @@ Found by the mark `<!-- act:test-env -->` (the heading is free), keys as `- key:
 - `start [--slot N] [--task ID] [--worker NAME] [--dir PATH] [--max-runtime MIN] [--wait SEC] -- <command …>`:
   takes a free slot, replaces `{port}`, `{slot}`, `{dir}` in the arguments (and sets `PORT` in the environment),
   waits for the port; the first stdout line is the port number only, the rest goes to stderr. It reports success
-  only when what answers is an own process of this call (below) and the slot's entry is still its own.
+  only when what answers is an own process of this call (below) and the slot's entry is still its own. The port counts
+  as open on `127.0.0.1` or `::1`. Some dev servers on Windows (`nuxt dev`) listen on `::1` only, so a check of your own
+  goes to `localhost`: `127.0.0.1` is refused there although the server runs.
 - `stop <port> | --slot N | --task ID`: stops the own servers named, whole process tree.
 - `list [--json]`: the registered servers and whether they run.
 - `tidy [--task ID]`: drops dead entries and stops expired servers; with `--task` also every server of that task.

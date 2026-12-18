@@ -10,6 +10,10 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+### Changed
+- `topics/human.md`: in a question with several parts, the options of every part start again at a), so the answer reads `1b 2a`.
+- `topics/test-env.md`: check a test server with `localhost`; some dev servers on Windows (`nuxt dev`) listen on `::1` only and refuse `127.0.0.1`.
+
 ## [2.9.1] - 2026-12-17
 
 Hook commands get a time limit and an emergency exit, so a hanging Python never locks a session again; chat shortcuts work through the prompt hook, and incidents and tool reports leave the inbox.

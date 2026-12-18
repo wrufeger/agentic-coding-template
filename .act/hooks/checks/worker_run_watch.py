@@ -69,8 +69,8 @@
 #     ended during the window (the PreToolUse check and the note function touch .act-local/worker-run-watch/main-activity for such a call while a
 #     snapshot is pending; the comparison reads its modification time against the snapshot time). The note to the
 #     worker and the orchestrator stays; the incident log gets no row of its own for it, only one count row
-#     "uncertain findings" (equal rows of a day merge into one with a number). Such rows alone never open the day's
-#     report; they are entered only when a certain finding opens it or a report of the day is already open.
+#     "uncertain findings" (equal rows merge into one with a number). Such rows are never handed on as feedback;
+#     they stay in the log.
 #
 # Reports (identifiers and paths, never file contents): the worker gets one block starting `worker-run-watch:` in
 # the additionalContext of the call's PostToolUse; the orchestrator gets a note (protected_watch.queue_orchestrator_note)

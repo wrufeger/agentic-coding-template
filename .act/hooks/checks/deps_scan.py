@@ -1322,7 +1322,7 @@ def _scan_after_integration(payload: dict) -> Optional[str]:
 
 def note_deps_merge_scan(payload: dict) -> Optional[str]:
     """PostToolUse (and PostToolUseFailure) companion for a `git merge|pull|cherry-pick`: scans the
-    lock files it brought in, in the background, and files a finding as an inbox report. Returns a
+    lock files it brought in, in the background, and files a finding as a todo in the inbox. Returns a
     note only when the time limit ran out and no background worker could take over -- the inbox is
     the channel otherwise -- and never blocks. Registered in dispatch.py's own
     _POST_TOOL_USE_NOTES; an exception here is logged and skipped by the caller."""
