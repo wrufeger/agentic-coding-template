@@ -10,16 +10,27 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-18
+
+Hook commands run in every POSIX shell, so a session on Debian or Ubuntu is no longer locked by 2.9.1; each hook starts Python once.
+
+### Highlights
+- **No locked sessions on Debian and Ubuntu:** the hook commands of 2.9.1 used text only bash reads, so `sh` (dash) blocked every prompt with `Bad substitution`. Locked now? Run `python3 .act/scripts/update.py` in a terminal in the project folder.
+- **Faster hooks:** each hook starts Python once instead of twice, through the new `.act/hooks/start.py`, with `py -3` first on Windows; the PowerShell form for GitHub Copilot on Windows does the same.
+- **Paths on another computer:** a call naming one (`//host/share`, `\\host\share`, `file://host/…`) is refused when a check still waits on it as the hook time runs out, instead of passing unchecked (Windows).
+
+### Upgrading from v2.9.1
+- A project whose session is locked (Debian, Ubuntu): run `python3 .act/scripts/update.py` in a terminal in the project folder; it needs no session. Until then `claude --settings '{"disableAllHooks": true}'` starts a session without any hook.
+- The update rewrites the hook commands in `.claude/settings.json` (and `.github/hooks/act.json`); hooks of your own stay.
+- Going back to 2.9.1 or older with `update.py` leaves the new hook entries beside the old ones; the next update to 2.9.2 or later cleans that up.
+- The update changes rule files: start a new session or `/clear` after its follow-up work, as its `reload:` line says.
+
 ### Changed
 - `topics/human.md`: in a question with several parts, the options of every part start again at a), so the answer reads `1b 2a`.
 - `topics/test-env.md`: check a test server with `localhost`; some dev servers on Windows (`nuxt dev`) listen on `::1` only and refuse `127.0.0.1`.
-- Hook commands start Python once through the new `.act/hooks/start.py` instead of a probe and `dispatch.py`, with `py -3` first on Windows; a search probe runs only after a hang or failed start, for the Store alias or in an old bash.
-- PowerShell hook commands (GitHub Copilot on Windows) start Python once through `start.py` and go on with the next one only when it did not start; a search probe runs only for the Store alias.
 - `topics/delegation.md` has a fixed list of boundary cases to go through before a `builder` assignment; `R-cost-delegate` and the doctor question on repeated rework point to it.
 
 ### Fixed
-- Hook commands of 2.9.1 blocked every prompt where `sh` is dash (Debian, Ubuntu): they used text only bash reads. Now plain POSIX; an error while a command runs never blocks. A locked project runs `python3 .act/scripts/update.py` in a terminal.
-- A call naming a path on another computer (`//host/share`, `\\host\share`, `file://host/…`) is refused when a check still waits on it as the hook time runs out, instead of passing unchecked (Windows).
 - `act-local-tidy` no longer clears the hook commands' own files in `.act-local/` after 7 days (`hook-timeouts.jsonl` and its offset, `hook-python`, `hook-stacks.log`).
 
 ## [2.9.1] - 2026-12-17
@@ -1080,7 +1091,8 @@ First public pre-release of the previous generation (now the branch `v1`), docum
 ### Added
 - Rules in two layers (`AGENTS.md`, `CLAUDE.md`), 8 sub-agents, 6 skills and a `docs/ai/` working folder.
 
-[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.1...HEAD
+[Unreleased]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.2...HEAD
+[2.9.2]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.1...v2.9.2
 [2.9.1]: https://github.com/wrufeger/agentic-coding-template/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/wrufeger/agentic-coding-template/compare/v2.7.0...v2.8.0

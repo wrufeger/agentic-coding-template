@@ -3,6 +3,12 @@
 
 **Documentation:** [English][english] · [Deutsch][deutsch]
 
+> [!IMPORTANT]
+> **Claude Code blocks every prompt after the update to 2.9.1?** Debian, Ubuntu and other systems whose `sh` is dash show
+> `Bad substitution` and the session is locked. The way out needs no session: open a terminal in the project folder, run
+> `python3 .act/scripts/update.py` and confirm; it installs 2.9.2 or later. To work without any hook until then, start
+> `claude --settings '{"disableAllHooks": true}'`. Windows is not affected.
+
 **Nothing is built before you decide, and nothing counts as done before it is proven.**
 
 Turns your AI coding assistant into a reliable member of the team — in a new project or one that
