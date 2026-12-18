@@ -3503,13 +3503,16 @@ def rework_question_text(pairs: dict[str, dict[str, int]], language: str) -> tup
                    "keine einzelne Prüfung sie auf.")
         option_a = loc("(Recommended) A boundary-case catalogue in the assignment: before an assignment is handed "
                        "out, name its boundary cases (empty values, variables per shell, foreign processes, order of "
-                       "marks). Effort: a few lines per assignment.",
+                       "marks); the list to go through: `.act/rules/topics/delegation.md` § Boundary cases. Effort: a few "
+                       "lines per assignment.",
                        "(Empfehlung) Ein Grenzfall-Katalog im Auftrag: vor dem Vergeben eines Auftrags dessen Grenzfälle "
-                       "nennen (leere Werte, Variablen je Shell, fremde Prozesse, Reihenfolge von Marken). Aufwand: "
-                       "ein paar Zeilen je Auftrag.")
+                       "nennen (leere Werte, Variablen je Shell, fremde Prozesse, Reihenfolge von Marken); die Liste dazu: "
+                       "`.act/rules/topics/delegation.md` § Boundary cases. Aufwand: ein paar Zeilen je Auftrag.")
     elif "edge-case" in reasons:
-        hint += loc(" For `edge-case` a boundary-case catalogue in the assignment fits better than a check.",
-                    " Für `edge-case` passt ein Grenzfall-Katalog im Auftrag besser als eine Prüfung.")
+        hint += loc(" For `edge-case` a boundary-case catalogue in the assignment fits better than a check "
+                    "(`.act/rules/topics/delegation.md` § Boundary cases).",
+                    " Für `edge-case` passt ein Grenzfall-Katalog im Auftrag besser als eine Prüfung "
+                    "(`.act/rules/topics/delegation.md` § Boundary cases).")
     lines = [
         hint, "",
         "- **a)** " + option_a,

@@ -32,6 +32,24 @@ criterion as a command with its expected output. When the assignment alters a sh
 function, look up where the code uses it (skip generated output, installed packages and caches) and list each use
 as `path:line`; a file found there either joins the `Write scope:` or the assignment says why it stays out.
 
+### Boundary cases
+
+Go through this list before each `builder` assignment. Name every case that can occur there, with the result you want;
+leave out what cannot occur. Most rework for a missing boundary case comes from one of these lines.
+
+- **Input values:** empty, missing or null; exactly on a limit, one below and one above it; twice the same; another type
+  than expected; marks or sections missing or in another order; non-ASCII text, a BOM, CRLF line ends.
+- **Files and repositories:** file or folder missing, empty, or with a space in its path; a link; a submodule or
+  worktree; uncommitted changes; a file someone else writes at the same time.
+- **Shell and parser forms**, for everything that reads or builds a command: heredoc, bundled short options (`-xzf`),
+  `--name=value` beside `--name value`, globs, `..`, variables and substitutions, quoting, several commands in one call,
+  Bash and PowerShell.
+- **Runs:** the second run on the same state, an abort halfway, two runs at once, an expired time limit, a process
+  of somebody else that holds the port, the file or the lock.
+- **Frame of the assignment:** every folder the work has to read is named, test folders and a second repository
+  included; environment and versions; a `Cap:` that leaves room for the test runs; the tests and probes the change
+  touches, also those it turns red; no sentence that contradicts another one or the `Write scope:`.
+
 ## Cutting assignments
 
 - A judgment assignment (a verdict per entry or file) covers about 10-12 units; rework goes out as a new, short

@@ -12,7 +12,15 @@ a command (parser allow-lists, time budgets, failure handling) is documented at 
 starts nothing). The dispatcher always reads Copilot's keys (`path`, `file_text`, `old_str`, `new_str`) where
 Claude Code's are missing; the `powershell` form sets `ACT_HOOK_HOST=copilot`, and then Copilot's key wins over a
 Claude Code key, its shell tool reported as `Bash` is judged as `PowerShell`, and a denial reason goes to standard
-output as well.
+output as well. The `powershell` form starts the first interpreter it finds (`py -3`, `python3`, `python`, every hit of
+each) with `start.py`, once, and goes on with the next candidate only when one did not start. That differs from the
+Bash form in a few places: only a hit with a program extension (`.exe`, `.com`, `.cmd`, `.bat`) is tried, a file
+without one is skipped unstarted; a command that cannot be started at all counts as not started, and so does a program
+whose DLLs are missing or cannot be loaded (the Windows loader codes for a missing DLL, a missing entry point, a failed
+DLL initialisation and the wrong bitness); every other crash code of Windows counts as started, and so does exit 3
+(an aborted Python), which is passed on. The call is also shielded from a session profile that turns a failing native
+command into an exception, so a refused call (exit 2) stays exit 2. A silent search probe comes first only for a hit
+under `WindowsApps`. It has no time limit of its own, because Copilot lets a call through when its own limit runs out.
 
 **Incident log.** Only real faults are noted in `.act-local/incidents.jsonl` (time, kind, source, role, a short message,
 and an origin mark when `ACT_INCIDENT_ORIGIN` is set; never a command or a path):

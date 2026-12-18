@@ -29,8 +29,8 @@ cache`, from `python .act/scripts/usage.py --estimates`) is given from `standard
 starts after that worker has ended.
 
 Before a `builder` assignment, name the tests, probes and checks that already pin the behavior and their
-assertions and the places that use what the assignment reshapes, decide the edge cases or ask the human, and state
-each check criterion as a command with its
+assertions and the places that use what the assignment reshapes, decide the edge cases (list:
+`topics/delegation.md` § Boundary cases) or ask the human, and state each check criterion as a command with its
 expected output. Cut assignments small: a judgment assignment covers about 10–12 units; rework goes out as a
 new, short assignment, not to a worker whose context is full. Work expected to run longer than about five
 minutes is first checked for independent parts and split into parallel assignments with separate write scopes;
