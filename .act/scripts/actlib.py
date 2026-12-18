@@ -1938,10 +1938,21 @@ _HOOK_COMMAND_PREFIX_OLD = 'P=""; for c in python3 python'
 _HOOK_COMMAND_PREFIX_TIMEOUT = 'S=${EPOCHREALTIME//[!0-9]/}; P=""; X=/usr/bin/timeout; L='
 _HOOK_COMMAND_END_TIMEOUT = "fi; true"
 _HOOK_COMMAND_END_TIMEOUT_PRE = "fi; exit $q"
+# The form since the start file (.act/hooks/start.py): the command starts the first interpreter it finds with that file
+# directly, so Python is started once per hook, not twice (probe, then dispatch.py). It has the same start as the 2.9.1
+# form and is told from it by its call, which names the interpreter in `$c` and sets PYTHON_MANAGER_AUTOMATIC_INSTALL=0
+# (the install manager of python.org would otherwise install a Python itself for `py -3`). Exit 98 of start.py (an
+# uncaught error of dispatch.py) becomes exit 1 at PreToolUse, so the tail of that event differs; every other event ends
+# in `true` as before. A direct start that ends with anything but 0, 2, 97, 98 or 120 (not started, a message of the
+# launcher, killed, crashed) sets a flag of its own (`Y`); at the end the command writes the marker for ten minutes
+# (candidate first, silent search probes) for the candidate that ran, as after a hang. None of that changes the text the
+# recognizers below look for: the call, the start and the tail.
+_HOOK_COMMAND_START_CALL = 'PYTHON_MANAGER_AUTOMATIC_INSTALL=0 $W $c "$D" '
+_HOOK_COMMAND_END_START_PRE = "fi; [ $q = 98 ] && q=1; exit $q"
 
 
 def _hook_command_suffix(event: str) -> str:
-    """The current form: the invocation ends by handing dispatch.py the path this
+    """The form before 2.9.1 (still recognized, see is_ours_hook): the invocation ends by handing dispatch.py the path this
     command built into `$D` earlier — `"${CLAUDE_PROJECT_DIR:-.}"` anchored, never a bare relative
     ".act/hooks/dispatch.py" (see .act/bridges/settings.hooks.json). A relative path is read
     against the *hook's own* current directory, which a Bash tool's own lasting `cd` moves for the
@@ -1974,9 +1985,9 @@ _HOOK_COMMAND_EXTRA_ARGS: dict[str, tuple[str, ...]] = {
 
 
 def _hook_command_suffixes(event: str) -> list[str]:
-    """Every exact tail this template's own hook commands for `event` are known to end with,
-    current form first: the $D-anchored form with an unquoted interpreter variable, and the same
-    with a quoted one (still produced by a project that has not run update.py since it changed),
+    """Every exact tail the older forms of this template's hook commands for `event` end with (the
+    forms before 2.9.1, see is_ours_hook), the $D-anchored form with an unquoted interpreter variable
+    first, and the same with a quoted one (still produced by a project that has not run update.py since it changed),
     and, for the events with extra fixed arguments, each of those with that argument appended too."""
     bases = [_hook_command_suffix(event), _hook_command_suffix_quoted_form(event)]
     extra_args = _HOOK_COMMAND_EXTRA_ARGS.get(event, ())
@@ -1999,10 +2010,27 @@ def _is_ours_timeout_form(command: str, event: str) -> bool:
             and any(call in command for call in _hook_command_calls_timeout(event)))
 
 
+def _hook_command_calls_start(event: str) -> list[str]:
+    """The text of the start.py call of the current form for `event`, each variant with its fixed extra argument, up to
+    the `;` that ends the call."""
+    calls = [f'{_HOOK_COMMAND_START_CALL}{event}; q=$?;']
+    calls += [f'{_HOOK_COMMAND_START_CALL}{event} {extra}; q=$?;' for extra in _HOOK_COMMAND_EXTRA_ARGS.get(event, ())]
+    return calls
+
+
+def _is_ours_start_form(command: str, event: str) -> bool:
+    """The current form (see _HOOK_COMMAND_START_CALL) for `event`: it starts with the prefix of the 2.9.1 form, holds
+    this event's start.py call (with one of its fixed arguments) and ends with the tail of its event class."""
+    end = _HOOK_COMMAND_END_START_PRE if event == "PreToolUse" else _HOOK_COMMAND_END_TIMEOUT
+    return (command.startswith(_HOOK_COMMAND_PREFIX_TIMEOUT) and command.endswith(end)
+            and any(call in command for call in _hook_command_calls_start(event)))
+
+
 def is_ours_hook(hook, event: str) -> bool:
     """True if `hook` (one item of a settings.json hook-entry's own "hooks" list) is exactly this
     template's generated wrapper for `event` — matched by its command text, not by a substring
-    of a project's own command: either the 2.9.1 form (_is_ours_timeout_form: its fixed start, this
+    of a project's own command: either the current form (_is_ours_start_form: its fixed start, this event's
+    start.py call and its fixed end), the 2.9.1 form (_is_ours_timeout_form: the same start, this
     event's dispatch.py call and its fixed end), or one of the older forms: the fixed
     interpreter-detection prologue this template used, ending in the literal dispatch.py
     invocation for this event (one of _hook_command_suffixes(event) — normally one fixed-argument
@@ -2017,7 +2045,7 @@ def is_ours_hook(hook, event: str) -> bool:
     command = hook.get("command", "")
     if not isinstance(command, str):
         return False
-    if _is_ours_timeout_form(command, event):
+    if _is_ours_start_form(command, event) or _is_ours_timeout_form(command, event):
         return True
     if not command.startswith(_HOOK_COMMAND_PREFIX_OLD):
         return False  # the 2.9.0 prologue starts with the old one, so one check covers both

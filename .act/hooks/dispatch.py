@@ -247,11 +247,12 @@
 #                 reports where; off with `quick-capture: off` in docs/ai/config.md, no identity or
 #                 any error means the prompt goes through untouched.
 #
-# Emergency exit and stack dump: the Bash form of every hook command in .act/bridges/settings.hooks.json runs the
-# interpreter probe of each candidate and dispatch.py itself under /usr/bin/timeout (only that file, never a timeout found
-# through PATH; without it the command runs as before). A candidate that does not answer within 3 s is skipped for the next
-# one; a dispatch.py that does not return within the time the hook has left (9 s, SessionStart 14 s, less what the probes
-# used; counted in real time from the start of the command, taken once from EPOCHREALTIME, so a bash without it, like one
+# Emergency exit and stack dump: the Bash form of every hook command in .act/bridges/settings.hooks.json starts the first
+# interpreter the shell finds with start.py (next to this file), which imports this module; it runs under /usr/bin/timeout
+# (only that file, never a timeout found through PATH; without it the command runs without a limit). A search probe (3 s per
+# candidate, a hanging one is skipped for the next) runs before the start only for ten minutes after a hang, for a
+# candidate under WindowsApps and for one whose path the shell does not know. A start that does not return within the time
+# the hook has left (9 s, SessionStart 14 s, less what the probes used; counted in real time from the start of the command, taken once from EPOCHREALTIME, so a bash without it, like one
 # without that program, runs the command as before) is ended, and the command lets the call through: exit 0 and one JSON line on stdout, a systemMessage in plain words
 # for the human and, on the events that print an additionalContext here (SessionStart, PostToolUse, PostToolUseFailure,
 # UserPromptSubmit, SubagentStart), a hookSpecificOutput.additionalContext; the other events (Stop, SubagentStop,
@@ -269,7 +270,8 @@
 # of this process, and never more than ACT_HOOK_LEFT minus 1.0 s when the shell passed one, so that it ends before the
 # shell's limit even after a slow interpreter search; the stack dump comes 0.7 s before that limit, after the budget):
 # it ends first, with exit 2 for a call a check that did not run could have refused. The emergency exit only catches a
-# Python that does not get that far (a start, an import, a check that does not return).
+# Python that does not get that far (a start, an import, a check that does not return). A call that names a path on
+# another computer is not left to it: the watchdog (see _REMOTE_PATH_RE) refuses that call itself once the budget is used up.
 #
 # Exit-code contract for PreToolUse specifically: a mechanism error while checking a candidate
 # call is NOT swallowed the way a SessionStart error is. The guards in _FAIL_CLOSED — the write-guard
@@ -298,6 +300,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import io
 import json
 import os
 import re
@@ -317,46 +320,40 @@ from typing import NamedTuple, TextIO  # noqa: E402
 # this one process, so their individual budgets must not simply add up (2026-09-27 review 2, m5).
 _HOOK_STARTED = time.monotonic()
 
-# Must run before importing anything under .act/ (actlib/manifest/tiers, the checks package):
-# compiled caches go to <project>/.act-local/pyc instead of __pycache__/ folders under the
-# template tree. Keeping them (rather than sys.dont_write_bytecode) saves ~35 ms per hook call,
-# which runs twice for every tool call. The project, not the system temp directory: a cache there
-# grows with every project path and is never cleaned up; here it is gitignored with the rest of
-# .act-local/ and goes away with the project. The limit: pycache_prefix mirrors the full source path
-# (without the drive letter) below the prefix, so inside the project the cache path is about twice as
-# long as the source path, and Windows fails at 260 characters (deleting the folder, `git clean`).
-# A `.act-local` or `.act-local/pyc` that is a link or junction, or whose real path leaves the project,
-# gets no cache either (nothing is compiled into a place outside the project).
-# If the longest cache path of this tree or of the standard library (cached below the prefix too)
-# could pass _PYC_PATH_BUDGET, no cache is written at all — sys.dont_write_bytecode, so there is no
-# __pycache__/ under .act/ either. Writing a cache is best effort in Python — a failure there never
-# fails the hook.
-_PYC_PATH_BUDGET = 240  # characters; Windows' limit is 260 including the drive and the file name
+# Must run before importing anything else under .act/ (actlib/manifest/tiers, the checks package): compiled caches go to
+# <project>/.act-local/pyc instead of __pycache__/ folders under the template tree. The rules, the path budget below and
+# the link test live in hook_cache.py, which start.py (the entry point of the hook commands) has already used by the time
+# this module is imported; here it is used for a direct start (`python dispatch.py <event>`: the PowerShell form of the
+# hooks, the detached workers, probes). hook_cache.py is imported with bytecode writing off (it is the one module that
+# cannot be cached before the prefix is set), and if it is missing no cache is written at all.
+_PYC_PATH_BUDGET = 240  # characters; Windows' limit is 260 including the drive and the file name (hook_cache.PATH_BUDGET)
 _PYC_LONGEST_TAIL = 70  # below .act/: "/hooks/checks/<longest module>.cpython-3NN.pyc" is about 50 today
 
 
-def _pyc_way_is_clear(project_root: Path, parts: "tuple[str, ...]" = (".act-local", "pyc")) -> bool:
-    """False when `.act-local` or `.act-local/pyc` (the folders of `parts`) is a symbolic link, a Windows junction or
-    another name-surrogate reparse point, or when the real path of the last folder lies outside the project: Python
-    would write the compiled caches through it. Standard library only (this runs before anything of
-    .act/ is imported); the same test as actlib.link_problem."""
-    folder = project_root
-    for part in parts:
-        folder = folder / part
-        try:
-            info = os.lstat(folder)
-        except OSError:
-            return True  # not there yet: Python creates a real folder
-        attributes = getattr(info, "st_file_attributes", 0)
-        tag = getattr(info, "st_reparse_tag", 0)
-        if stat.S_ISLNK(info.st_mode) or (attributes & 0x400 and (not tag or tag & 0x20000000)):
-            return False
+def _load_hook_cache():
+    """hook_cache.py of this folder, or None when it cannot be imported. The folder goes first on sys.path (a start with
+    PYTHONSAFEPATH leaves it out)."""
+    hooks = os.path.dirname(os.path.abspath(__file__))
+    if hooks not in sys.path:
+        sys.path.insert(0, hooks)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
-        real_root = os.path.normcase(os.path.realpath(project_root))
-        real = os.path.normcase(os.path.realpath(folder))
-        return os.path.commonpath([real_root, real]) == real_root
-    except (OSError, ValueError):  # a path that cannot be resolved is not safe; ValueError: another drive
-        return False
+        import hook_cache
+        return hook_cache
+    except Exception:  # noqa: BLE001 -- no cache module: no cache, the hook still runs
+        return None
+    finally:
+        sys.dont_write_bytecode = saved
+
+
+_hook_cache = _load_hook_cache()
+
+
+def _pyc_way_is_clear(project_root: Path, parts: "tuple[str, ...]" = (".act-local", "pyc")) -> bool:
+    """False when `.act-local` or `.act-local/pyc` (the folders of `parts`) is a link or the real path leaves the project
+    (hook_cache.way_is_clear); False too when that module is not there."""
+    return _hook_cache is not None and _hook_cache.way_is_clear(project_root, parts)
 
 
 _STACK_LOG_LIMIT = 512 * 1024  # bytes; a log over it is emptied before the next dump is armed
@@ -394,18 +391,10 @@ try:
 except (IndexError, OSError, ValueError, RuntimeError):
     pass
 
-try:
-    _project_root = Path(__file__).resolve().parents[2]
-    _pyc_prefix = _project_root / ".act-local" / "pyc"
-    # The mirrored path drops only a drive letter ("D:"); a UNC share stays in it.
-    _sources = (str(_project_root / ".act"), os.path.dirname(os.__file__))
-    _longest_source = max(len(s) - 2 if s[1:2] == ":" else len(s) for s in _sources)
-    if len(str(_pyc_prefix)) + _longest_source + _PYC_LONGEST_TAIL > _PYC_PATH_BUDGET or not _pyc_way_is_clear(_project_root):
-        sys.dont_write_bytecode = True
-    else:
-        sys.pycache_prefix = str(_pyc_prefix)
-except (IndexError, OSError, ValueError, RuntimeError):  # no usable project path: no cache either
+if _hook_cache is None:
     sys.dont_write_bytecode = True
+else:
+    _hook_cache.configure(__file__, _PYC_PATH_BUDGET, _PYC_LONGEST_TAIL)  # a no-op when start.py has done it
 
 # PostToolUse fires after every tool call, but only a worker's calls (cap note), the writing tools
 # (encoding note, secret-scan note after a commit) and a few observed tools can produce a note. The
@@ -673,9 +662,8 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
             _status_activity2.observe_prompt(_payload2)
         except Exception:  # noqa: BLE001 -- an observer never blocks
             pass
-        import io as _io
         _real_stdout = sys.stdout
-        _held = _io.StringIO()
+        _held = io.StringIO()
         sys.stdout = _held
         try:
             import importlib as _importlib
@@ -1417,6 +1405,200 @@ def _hook_time_limit(remaining: "tuple[tuple[str, str], ...]", payload: dict) ->
     return 2
 
 
+# Watchdog for a path to another computer. On Windows a file access to `//host/share/...` (stat, realpath, resolve,
+# exists, a git call in that folder) waits for the network, about 21 s for a host that does not answer, and the hook
+# has 10 s: a check that waits there ends in the shell's emergency exit, which lets the call through unchecked. So when
+# the call itself names such a path (PreToolUse only, Windows only), one daemon thread waits until the hook's budget
+# (_hook_budget) is used up; if a check (or its preparation) still runs then, it refuses the call and ends the process
+# at once (os._exit works from a thread while the main thread waits in the file system). A call that names no such
+# path starts no thread. Output goes to the real descriptors 1 and 2: the main thread has replaced sys.stdout and
+# sys.stderr by then. The thread and the regular end exclude each other with _WATCH_LOCK, so never both write.
+_REMOTE_PATH_RE = re.compile(
+    # a `//` run starts a path after `file:`, `FileSystem::`, a single-letter option (`-C//host/x`) or a character that
+    # cannot end a word of a URL or path; after any other (`https:`, `a`, `$X`, `~`, `.`) it is no path to another computer
+    r"(?:(?i:\bfile:|\bFileSystem::)|(?<=\s-[A-Za-z])|(?<=\A-[A-Za-z])|(?<![\w.~$:)\]}/\\-]))"
+    r"[/\\]{2,}(?:[?.][/\\](?i:unc)[/\\])?"  # `//`, `\\`, and the `\\?\UNC\` form
+    r"(?P<host>\w[\w.\-]*|\[[\w:.%]{1,64}\])"  # a name, or an address in square brackets
+    r"(?:@(?i:ssl|\d{1,5})){0,2}"  # `\\host@SSL\share`, `\\host@8080\share`
+    r"[/\\][^\s\"'`<>|;&()]{0,120}")
+_WATCH_MAX_CANDIDATES = 200  # candidates of one text whose host is looked at
+_WATCH_MAX_NODES = 50000  # values of tool_input that are looked at
+_WATCH_POLL = 0.05  # seconds between two looks at the state once the budget is used up
+_WATCH_LOCK = threading.Lock()
+_WATCH_STOP = threading.Event()  # set under _WATCH_LOCK at the regular end: the thread does nothing any more
+_WATCH_ARMED = False
+_WATCH_CHECK: "str | None" = None  # what runs now (a check, or the preparation of the checks); None between two checks
+_WATCH_VERDICT: "int | None" = None  # None while the checks run, then 0 (allowed) or 2 (refused)
+_WATCH_SINK: "tuple[_StderrTee | None, io.StringIO] | None" = None  # (Copilot's stderr copy, held stdout) of main()
+
+
+def _watch_running(what: "str | None") -> None:
+    global _WATCH_CHECK
+    _WATCH_CHECK = what
+
+
+def _host_is_remote(host: str) -> bool:
+    """checks.shell_targets._is_remote_unc for the host of a path found in the text; False when that module cannot be
+    used (the watchdog then does not arm)."""
+    try:
+        from pathlib import PureWindowsPath
+        from checks import shell_targets
+        return bool(shell_targets._is_remote_unc(PureWindowsPath("\\\\" + host + "\\share")))
+    except Exception:  # noqa: BLE001 -- never changes the verdict of the call
+        return False
+
+
+def _remote_path_in(text: str) -> "str | None":
+    """The first path to another computer that `text` shows (`//host/x`, `\\\\host\\x`, `\\\\?\\UNC\\host\\x`,
+    `file://host/x`), else None. A URL with another scheme, `//localhost/...` and this computer's own name are no
+    such path (shell_targets._is_remote_unc decides over the host). Linear in the length of `text`; never raises."""
+    try:
+        if "//" not in text and "\\\\" not in text and "/\\" not in text and "\\/" not in text:
+            return None
+        verdicts: "dict[str, bool]" = {}
+        for count, match in enumerate(_REMOTE_PATH_RE.finditer(text)):
+            if count >= _WATCH_MAX_CANDIDATES:
+                break
+            host = match.group("host").lower()
+            if host not in verdicts:
+                verdicts[host] = _host_is_remote(host)
+            if verdicts[host]:
+                return match.group(0)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _remote_path_in_input(tool_input: object) -> "str | None":
+    """The first path to another computer in any text value of `tool_input`, lists and objects inside included."""
+    pending: "list[object]" = [tool_input]
+    seen = 0
+    while pending and seen < _WATCH_MAX_NODES:
+        item = pending.pop()
+        seen += 1
+        if isinstance(item, str):
+            found = _remote_path_in(item)
+            if found is not None:
+                return found
+        elif isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return None
+
+
+def _arm_watchdog(payload: dict) -> None:
+    """Start the watchdog thread once per hook run when the call names a path to another computer (Windows). Never
+    raises; a failure here leaves the call as it was."""
+    global _WATCH_ARMED
+    if _WATCH_ARMED or sys.platform != "win32":
+        return
+    try:
+        path = _remote_path_in_input(payload.get("tool_input"))
+        if path is None:
+            return
+        budget = _hook_budget()
+        thread = threading.Thread(target=_watchdog_run, args=(path, budget, _HOOK_STARTED + budget),
+                                  name="act-watchdog", daemon=True)
+        thread.start()
+        _WATCH_ARMED = True
+    except Exception:  # noqa: BLE001 -- the call goes on without the watchdog
+        pass
+
+
+def _watch_verdict(result: int) -> None:
+    """The checks have ended with `result`: from now on the thread sees a verdict instead of a running check."""
+    global _WATCH_VERDICT, _WATCH_CHECK
+    if not _WATCH_ARMED:
+        return
+    with _WATCH_LOCK:
+        _WATCH_VERDICT = 0 if result == 0 else 2
+        _WATCH_CHECK = None
+
+
+def _watch_disarm() -> None:
+    """The regular end of the hook run: after this the thread never writes or exits."""
+    if _WATCH_ARMED:
+        with _WATCH_LOCK:
+            _WATCH_STOP.set()
+
+
+def _write_fd(descriptor: int, text: str) -> None:
+    data = text.encode("utf-8", "replace")
+    try:
+        while data:
+            data = data[os.write(descriptor, data):]
+    except OSError:
+        pass
+
+
+def _watchdog_run(path: str, budget: float, due: float) -> None:
+    """The thread: waits until `due` (the budget is used up), then acts once, or never."""
+    try:
+        while True:
+            left = due - time.monotonic()
+            if left > 0:
+                if _WATCH_STOP.wait(left):
+                    return
+                continue
+            with _WATCH_LOCK:
+                if _WATCH_STOP.is_set() or _WATCH_VERDICT == 0:
+                    return  # the call ended in time, or it is allowed and the shell's emergency exit decides as before
+                if _WATCH_VERDICT is not None or _WATCH_CHECK is not None:
+                    _watchdog_fire(path, budget)
+            if _WATCH_STOP.wait(_WATCH_POLL):  # between two checks: the chain ends by itself within moments
+                return
+    except Exception:  # noqa: BLE001 -- a failure of the watchdog never changes the verdict
+        return
+
+
+def _watchdog_fire(path: str, budget: float) -> None:
+    """Called under _WATCH_LOCK: refuse the call and end the process (exit 2). Does not return."""
+    tee, held = _WATCH_SINK if _WATCH_SINK is not None else (None, None)
+    try:
+        if _WATCH_VERDICT is None:
+            what = _WATCH_CHECK or "a check"
+            shown = " ".join(path.split())[:160]
+            text = (f"[act] hook time limit {budget:g} s ran out while {what} was still running, and this call names a "
+                    f"path on another computer ({shown}): reaching it can take longer than the hook has, so the call is "
+                    "refused unchecked. Run it without that path, or from a computer that can reach it; the owner can "
+                    "also run the command with the `!` prefix.")
+            _write_fd(2, text + "\n")
+            if tee is not None:
+                _write_fd(1, json.dumps({"permissionDecision": "deny", "permissionDecisionReason": text}) + "\n")
+        else:  # refused already, and something after the verdict (an observer) hangs: the refusal stays one
+            try:
+                sys.stderr.flush()
+            except Exception:  # noqa: BLE001
+                pass
+            if tee is not None:
+                reason = _copilot_reason(tee.text(), held.getvalue() if held is not None else "", 2)
+                _write_fd(1, json.dumps({"permissionDecision": "deny", "permissionDecisionReason": reason}) + "\n")
+            elif held is not None and held.getvalue():
+                _write_fd(1, held.getvalue())
+        _watchdog_dump()
+    finally:
+        os._exit(2)
+
+
+def _watchdog_dump() -> None:
+    """The stacks of all threads into the open stack log (_arm_stack_dump), when there is one."""
+    try:
+        if _stack_log is None:
+            return
+        import faulthandler
+        os.write(_stack_log.fileno(), f"[act] watchdog ended the hook while {_WATCH_CHECK or 'a verdict was out'}\n".encode())
+        faulthandler.dump_traceback(file=_stack_log, all_threads=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _copilot_reason(stderr_text: str, held_text: str, code: int) -> str:
+    """Copilot's `permissionDecisionReason`: what the checks said on stderr, then what they printed on stdout."""
+    parts = (stderr_text.strip(), held_text.strip())
+    return "\n".join(part for part in parts if part) or f"blocked by an act check (exit code {code})"
+
+
 def _timing_text() -> str:
     """The seconds since the hook started and when this call's first check began (one decimal), for the
     time-limit messages: '<e> s since the hook started, the first check began at <f> s', or '... before any check
@@ -1597,7 +1779,6 @@ def _run_package_check(check: _PackageCheck, payload: dict) -> int:
         except BaseException as exc:  # noqa: BLE001 -- SystemExit and the like end the module, never the dispatcher
             outcome["error"] = type(exc).__name__
 
-    import io
     real_stdout, real_stderr = sys.stdout, sys.stderr
     out, err = io.StringIO(), io.StringIO()
     thread = threading.Thread(target=work, name=name, daemon=True)
@@ -1712,6 +1893,7 @@ def _run_rewritten(payload: dict, rewrite: object, module_name: str, already: bo
               file=sys.stderr)
         return 2, module_name
     rewritten = dict(payload, tool_input=dict(tool_input, command=command))
+    _arm_watchdog(rewritten)  # the rewritten call may name a path the first one did not (a no-op when armed already)
     code, denied_by = _run_checks(rewritten, rewritten_run=True)
     if code == 0:
         _REWRITE = {"command": command, "note": note}
@@ -1723,6 +1905,7 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
     to _run_pre_tool_use_observers so checks.event_log.observe can name the check that denied
     instead of only recording that *some* check did. `rewritten_run`: this is the run of a call a check rewrote
     (_run_rewritten); the checks see payload["_act_rewritten"] and rewrite nothing again."""
+    _watch_running("the preparation of the checks")
     # a copy, never the caller's own dict (same stance as _run_pre_tool_use_observers): the checks
     # see the hook's own start for their shared time budget, the observers and the log do not
     checked_payload = dict(payload, _act_hook_started=_checks_started())
@@ -1754,9 +1937,12 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
         return 2, "package_loader"
     global _FIRST_CHECK_AT
     _FIRST_CHECK_AT = None
+    _watch_running(None)
     for check in package_pre:
         _mark_first_check()
+        _watch_running(f"package check {check.package}:{check.module}")
         result = _run_package_check(check, payload)
+        _watch_running(None)
         if result != 0:
             return result, f"package:{check.package}:{check.module}"
     for position, (module_name, func_name) in enumerate(_PRE_TOOL_USE_CHECKS):
@@ -1764,13 +1950,13 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
             code = _hook_time_limit(_PRE_TOOL_USE_CHECKS[position:], payload) or _package_checks_not_run(package_post)
             return (code, "hook_time_limit") if code else (0, None)
         _mark_first_check()
+        _watch_running(f"check {module_name}")
         func, reason = _load(module_name, func_name)
         failed = False
         if func is None:
             failed = True
             result = _check_failed(module_name, reason or "check not available", payload, func_name=func_name)
         else:
-            import io
             _modes_seen().clear()
             _hits_seen().clear()
             getattr(sys.modules.get("checks.common"), "REFUSAL_CLASS", {}).clear()
@@ -1788,6 +1974,7 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
             if not failed:
                 _note_check_outcome(module_name, payload, result, printed.getvalue(), dict(_modes_seen()),
                                     dict(_hits_seen()))
+        _watch_running(None)
         if result != 0:
             if not failed:
                 _count_refusal(module_name, payload)
@@ -1796,7 +1983,9 @@ def _run_checks(payload: dict, rewritten_run: bool = False) -> "tuple[int, str |
         if asked is not None and not failed:
             return _run_rewritten(payload, asked, module_name, rewritten_run)
     for check in package_post:
+        _watch_running(f"package check {check.package}:{check.module}")
         result = _run_package_check(check, payload)
+        _watch_running(None)
         if result != 0:
             return result, f"package:{check.package}:{check.module}"
     return 0, None
@@ -1822,7 +2011,6 @@ def _run_observers_merged(event: str, payload: dict) -> None:
     print, merge every additionalContext text into one object (_merge_hook_output), print that. Anything that is not such
     an object (plain text, JSON of another shape) is printed after it unchanged. Whatever goes wrong
     while merging, the captured output is printed as it was; this never raises."""
-    import io
     real = sys.stdout
     buffer = io.StringIO()
     sys.stdout = buffer
@@ -2106,19 +2294,22 @@ def main(argv: list[str]) -> int:
         # own docstring for why a denied call must never reach a counting observer at all.
         # What the checks and observers print on stdout is held back: a call that goes ahead with a failed check
         # prints one JSON object (the failure report), and plain text in front of it would make it unreadable.
-        import io
         real_stdout = sys.stdout
         held = io.StringIO()
         sys.stdout = held
         reason_tee = _StderrTee(sys.stderr) if hook_host() == "copilot" else None
+        global _WATCH_SINK
+        _WATCH_SINK = (reason_tee, held)  # for the watchdog, which writes to the real descriptors itself
         try:
             if reason_tee is not None:
                 sys.stderr = reason_tee  # what the checks say on stderr is the denial reason Copilot wants on stdout
             try:
+                _arm_watchdog(payload)  # only a hook run arms it, never a program that calls _run_checks itself
                 result, denied_by = _run_checks(payload)
             finally:
                 if reason_tee is not None:
                     sys.stderr = reason_tee.stream
+            _watch_verdict(result)  # from here a hang is one after the verdict (an observer), not in a check
             _run_pre_tool_use_observers(payload, denied=(result != 0), denied_by=denied_by)
         finally:
             sys.stdout = real_stdout
@@ -2129,6 +2320,7 @@ def main(argv: list[str]) -> int:
         finally:
             if reason_tee is not None:
                 sys.stderr = reason_tee.stream
+        _watch_disarm()  # the regular end: from here only the code below writes
         if result == 0:
             _CHECK_FAILURES.extend(_inline_size_notes())  # a note, not a failure: same way to the model
         copilot_deny = result != 0 and reason_tee is not None
@@ -2141,8 +2333,7 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(held.getvalue())
         if copilot_deny and reason_tee is not None:
             # Copilot reads stdout as one JSON document: held text (a warn note) joins the reason instead.
-            parts = (reason_tee.text().strip(), held.getvalue().strip())
-            reason = "\n".join(part for part in parts if part) or f"blocked by an act check (exit code {result})"
+            reason = _copilot_reason(reason_tee.text(), held.getvalue(), result)
             print(json.dumps({"permissionDecision": "deny", "permissionDecisionReason": reason}))
         return result
 
@@ -2157,7 +2348,6 @@ def main(argv: list[str]) -> int:
         _emit_post_tool_use_notes(event, payload, watch, queued)
         return 0  # notes never block
     if event == "SessionStart":
-        import io
         real_stdout = sys.stdout
         held = io.StringIO()
         sys.stdout = held  # the one SessionStart object is held until the snapshot has said what ran out of time

@@ -74,15 +74,15 @@ def _started_background(payload: dict) -> bool:
 
 
 def _project_root() -> Optional[Path]:
-    """The project whose dispatcher runs this hook, as it was started: dispatch.py two levels up, no link resolved,
-    like the dispatcher's own queue folder. Never from this file's path: dispatch.py imports this module through
-    the resolved hooks folder, so a linked .act would put the file beside the link target. None when no dispatcher
-    runs: nothing is written."""
+    """The project whose dispatcher runs this hook, as it was started: dispatch.py (or start.py, which imports it)
+    two levels up, no link resolved, like the dispatcher's own queue folder. Never from this file's path: dispatch.py
+    imports this module through the resolved hooks folder, so a linked .act would put the file beside the link
+    target. None when no dispatcher runs: nothing is written."""
     main_file = getattr(sys.modules.get("__main__"), "__file__", None)
     if not isinstance(main_file, str):
         return None
     script = Path(os.path.abspath(main_file))
-    if script.name != "dispatch.py" or script.parent.name != "hooks" or script.parent.parent.name != ".act":
+    if script.name not in ("dispatch.py", "start.py") or script.parent.name != "hooks" or script.parent.parent.name != ".act":
         return None
     return script.parents[2]
 

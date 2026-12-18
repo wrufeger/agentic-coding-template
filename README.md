@@ -36,8 +36,9 @@ python .act/scripts/init.py --language-docs de   # docs in the owner's language 
 ```
 
 Where `python` is not on the PATH, use `python3` or, on Windows, `py -3`. The Claude Code hooks look for
-the interpreter the same way: `python3`, then `python`, then `py -3`, the first one that really runs
-Python 3.9 or newer.
+the interpreter in this order: on Windows `py -3`, then `python3`, then `python`; elsewhere `python3`,
+then `python`, then `py -3`. Each hook starts the first one it finds directly with `.act/hooks/start.py`;
+when that one does not start (Python older than 3.9, not runnable), the next one is tried.
 
 Read the effective rules of a project:
 

@@ -585,8 +585,12 @@ _MODULE_LOADED = time.monotonic()
 
 def _start_left() -> float:
     """Seconds left of the session start's time budget: checks.common._HOOK_BUDGET counted from when dispatch.py
-    began, from the load of this module when something else called (a probe)."""
-    started = getattr(sys.modules.get("__main__"), "_HOOK_STARTED", None)
+    began (the main module itself, or the module `dispatch` when start.py is the main module), from the load of this
+    module when something else called (a probe)."""
+    main_module = sys.modules.get("__main__")
+    started = getattr(main_module, "_HOOK_STARTED", None)
+    if started is None and os.path.basename(str(getattr(main_module, "__file__", ""))) == "start.py":
+        started = getattr(sys.modules.get("dispatch"), "_HOOK_STARTED", None)
     if isinstance(started, bool) or not isinstance(started, (int, float)):
         started = _MODULE_LOADED
     budget = getattr(sys.modules.get("checks.common"), "_HOOK_BUDGET", 8.0)

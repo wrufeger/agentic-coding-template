@@ -7,7 +7,8 @@ a command (parser allow-lists, time budgets, failure handling) is documented at 
 `docs/ai/config.md` § Checks (`block`, `warn` or `off`).
 
 **Hook command.** Each hook entry in `.claude/settings.json` has a `command` in Bash form that starts
-`.act/hooks/dispatch.py` (under `/usr/bin/timeout` where it exists, see `hook-timeout` in "Incident log") and also a `powershell` form for GitHub Copilot on Windows (for `UserPromptSubmit` it
+`.act/hooks/start.py`, which loads `dispatch.py` in the same process (under `/usr/bin/timeout` where it exists, see
+`hook-timeout` in "Incident log"), and also a `powershell` form for GitHub Copilot on Windows (for `UserPromptSubmit` it
 starts nothing). The dispatcher always reads Copilot's keys (`path`, `file_text`, `old_str`, `new_str`) where
 Claude Code's are missing; the `powershell` form sets `ACT_HOOK_HOST=copilot`, and then Copilot's key wins over a
 Claude Code key, its shell tool reported as `Bash` is judged as `PowerShell`, and a denial reason goes to standard
@@ -29,20 +30,32 @@ and an origin mark when `ACT_INCIDENT_ORIGIN` is set; never a command or a path)
 - `escalated` (`usage.py --outcome <role> <tier> escalated`) and `model-switch` (a refusal that made the session or a
   worker switch model);
 - `hook-timeout`: a hook run that hit its time limit, source the hook event, message the stage and the interpreter
-  (`stage dispatch candidate python3`). The Bash hook command runs the interpreter probe (3 s per candidate: a hanging one
-  is skipped for the next) and `dispatch.py` itself under `/usr/bin/timeout` (that path only; a `timeout` found through
-  `PATH` is never used, and without it, or in a bash before 5 with no `EPOCHREALTIME` (the start time, taken once at the
-  start of the command, and every budget in real milliseconds), the command behaves as before). When `dispatch.py` does not return within the time the
-  hook has left (9 s, 14 s at `SessionStart`, less what the probes used), or no time is left after the search, the call goes
-  through: exit 0 and one JSON line with a systemMessage in plain words (and an additionalContext on the events that take
-  one; `Stop` and `SubagentStop` print nothing). The shell appends one line (time, event, stage `interpreter` or `dispatch`,
-  interpreter; never a payload) to `.act-local/hook-timeouts.jsonl`; a candidate that started after a hanging one is written
-  to `.act-local/hook-python` (with the time) and tried first for ten minutes. `dispatch.py` writes the stacks of all
+  (`stage dispatch candidate python3`). The Bash hook command starts the first interpreter the shell
+  finds (Windows: `py -3`, `python3`, `python`; elsewhere `python3`, `python`, `py -3`) with `start.py`, once. Exit 0, 2,
+  98, 120 and 128 or more mean it ran (98 is a crash of `dispatch.py`, at `PreToolUse` passed on as exit 1); any other code,
+  such as 97 from a Python before 3.9, means it did not start, and the next candidate follows. A silent search probe (3 s)
+  comes before the start only for a candidate under `WindowsApps` (the Store placeholder), in a bash before 4, and for ten
+  minutes after a hang or after a start that ended with anything but 0, 2, 97, 98 or 120. All of it runs under `/usr/bin/timeout` (that path only; a `timeout` found through `PATH` is never
+  used, and without it, or in a bash before 5 with no `EPOCHREALTIME`, the command has no limit; the start time is taken
+  once at the start of the command, and every budget counts real milliseconds). When the start does not return within the
+  time the hook has left (9 s, 14 s at `SessionStart`, less what the probes used), or no time is left after the search, the
+  call goes through: exit 0 and one JSON line with a systemMessage in plain words (and an additionalContext on the events
+  that take one; `Stop` and `SubagentStop` print nothing). The shell appends one line (time, event, stage `interpreter` or
+  `dispatch`, interpreter; never a payload) to `.act-local/hook-timeouts.jsonl` and writes `.act-local/hook-python`: the
+  time and `probe` after a hanging start, else the candidate that ran after another one had hung or failed; for ten minutes
+  it switches the search probes on, with that candidate first. `dispatch.py` writes the stacks of all
   threads shortly before its time runs out to `.act-local/hook-stacks.log` (kept local, emptied over 512 KB, never part of a
   feedback). The next `SessionStart` or prompt takes the new lines into the log (the file `.act-local/hook-timeouts.offset`
   marks what was taken), before the delivery of the same start, and says so once: one `[act] hook-timeout:` line for the
   model (tell the human in plain words, then `act-bug`) and one line for the human. With `ACT_INCIDENT_LOG=off` nothing is
   recorded, the line still shows. The delivered entry names the event and the stage, never a path.
+
+  One kind of call does not go through (Windows): one that names a path on another computer (`//host/share/…`,
+  `\\host\share`, `\\?\UNC\host\share`, `file://host/share`, in any text value of the tool input; this computer's own names do
+  not count), because a check that touches such a path waits about 21 s when the host does not answer. `dispatch.py` then
+  runs a watchdog thread: if a check still runs when the hook's budget is used up (1 s before the shell's limit, else 8 s),
+  it refuses the call with exit 2 and names the check and the path. A refusal whose observer hangs afterwards stays a
+  refusal. Spellings put together at run time (a variable, quotes inside the path) are not seen. Nothing is logged.
 
 A check's refusal is not logged: whoever made the call sees it at once; it is counted instead (below). The next session
 start hands the new lines on as feedback, no inbox report: equal lines are one key with a count, and each key becomes one

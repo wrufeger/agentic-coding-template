@@ -13,6 +13,11 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 ### Changed
 - `topics/human.md`: in a question with several parts, the options of every part start again at a), so the answer reads `1b 2a`.
 - `topics/test-env.md`: check a test server with `localhost`; some dev servers on Windows (`nuxt dev`) listen on `::1` only and refuse `127.0.0.1`.
+- Hook commands start Python once through the new `.act/hooks/start.py` instead of a probe and `dispatch.py`, with `py -3` first on Windows; a search probe runs only after a hang or failed start, for the Store alias or in an old bash.
+
+### Fixed
+- A call naming a path on another computer (`//host/share`, `\\host\share`, `file://host/…`) is refused when a check still waits on it as the hook time runs out, instead of passing unchecked (Windows).
+- `act-local-tidy` no longer clears the hook commands' own files in `.act-local/` after 7 days (`hook-timeouts.jsonl` and its offset, `hook-python`, `hook-stacks.log`).
 
 ## [2.9.1] - 2026-12-17
 
