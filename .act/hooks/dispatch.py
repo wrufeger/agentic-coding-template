@@ -252,19 +252,23 @@
 # (only that file, never a timeout found through PATH; without it the command runs without a limit). A search probe (3 s per
 # candidate, a hanging one is skipped for the next) runs before the start only for ten minutes after a hang, for a
 # candidate under WindowsApps and for one whose path the shell does not know. A start that does not return within the time
-# the hook has left (9 s, SessionStart 14 s, less what the probes used; counted in real time from the start of the command, taken once from EPOCHREALTIME, so a bash without it, like one
-# without that program, runs the command as before) is ended, and the command lets the call through: exit 0 and one JSON line on stdout, a systemMessage in plain words
+# the hook has left (9 s, SessionStart 14 s, less what the probes used) is ended, and the command lets the call through:
+# exit 0 and one JSON line on stdout, a systemMessage in plain words
 # for the human and, on the events that print an additionalContext here (SessionStart, PostToolUse, PostToolUseFailure,
 # UserPromptSubmit, SubagentStart), a hookSpecificOutput.additionalContext; the other events (Stop, SubagentStop,
-# StopFailure, Interrupt, PermissionDenied, Notification, SessionEnd) print nothing, as they do here. Of the 13 SubagentStart
-# entries only the first one (worker rules part 1) says it and writes the records; the others only exit 0. The command counts
-# exit 124 of the timeout program as the emergency, and exit 137 (the child ignored the end signal and was killed after the
-# grace period) once the limit has passed; any other 137, and a 124 without the guard (no timeout program, no
-# EPOCHREALTIME), keep their old meaning. The shell
+# StopFailure, Interrupt, PermissionDenied, Notification, SessionEnd) print nothing, as they do here. Of the 13
+# SubagentStart entries only the first one (worker rules part 1) says it and writes the records; the others only exit 0.
+# The time is real time, counted from the start of the command. The command takes the clock once, at its start: from
+# EPOCHREALTIME in bash 5, or from `date +%s` in any other shell (whole seconds, so the limit there is one second
+# shorter). Without a clock (no `date`, or a bash before 5), like without /usr/bin/timeout, it runs as before, without a
+# limit. The command counts exit 124 of the timeout program as the emergency, and exit 137 (the child ignored the end
+# signal and was killed after the grace period) once the limit has passed; any other 137, and a 124 without the guard,
+# keep their old meaning. The shell
 # appends one line (time, event, stage `interpreter` or `dispatch`, interpreter) to .act-local/hook-timeouts.jsonl; the
 # next SessionStart or `UserPromptSubmit --act-check` takes the new lines into the incident log
 # (incidents.fold_hook_timeouts, kind `hook-timeout`), moves its offset on and says so once, with one "[act] hook-timeout:"
-# line in additionalContext and one systemMessage. The time left reaches this process as ACT_HOOK_LEFT (decimal seconds, e.g. 8.734);
+# line in additionalContext and one systemMessage. The time left reaches this process as ACT_HOOK_LEFT (decimal seconds,
+# e.g. 8.734; a whole number outside bash 5);
 # _arm_stack_dump then has faulthandler write the stacks of all threads to .act-local/hook-stacks.log a little before it
 # runs out (local only, never part of a feedback). PreToolUse keeps its own time limit (_hook_budget, 8 s from the start
 # of this process, and never more than ACT_HOOK_LEFT minus 1.0 s when the shell passed one, so that it ends before the

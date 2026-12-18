@@ -9,8 +9,20 @@ a command (parser allow-lists, time budgets, failure handling) is documented at 
 **Hook command.** Each hook entry in `.claude/settings.json` has a `command` in Bash form that starts
 `.act/hooks/start.py`, which loads `dispatch.py` in the same process (under `/usr/bin/timeout` where it exists, see
 `hook-timeout` in "Incident log"), and also a `powershell` form for GitHub Copilot on Windows (for `UserPromptSubmit` it
-starts nothing). The dispatcher always reads Copilot's keys (`path`, `file_text`, `old_str`, `new_str`) where
-Claude Code's are missing; the `powershell` form sets `ACT_HOOK_HOST=copilot`, and then Copilot's key wins over a
+starts nothing). The Bash form is plain POSIX text and runs in any POSIX shell: Claude Code starts a hook command with
+`sh -c` on Linux and macOS whatever the entry's `shell` field says, and `sh` is dash on Debian and Ubuntu. What only
+bash can read (the clock from `EPOCHREALTIME`, the date of a record from `printf`, the path of a candidate from
+`BASH_CMDS`) stands inside one `eval '...'`. The command decides once, at its start, whether its shell is bash
+(`$BASH_VERSION` is set and `$-` holds `B`, the option bash sets itself: a bash version in the environment of a dash
+does not count) and runs that text only then. An error that happens while the command runs never blocks: the body is a
+function, which bash calls directly and any other shell runs in a subshell; there a refused call ends with 42, which
+the command turns back into exit 2 at `PreToolUse`; an exit 2 that the shell ended with on its own (an expansion it
+cannot read) ends with exit 1 and one line on stderr saying the checks did not run because the shell could not run the
+hook command, and every other code of `PreToolUse` passes on; every other event ends with exit 0. A syntax error in
+the text is another case: the shell finds it before anything runs and ends with exit 2 in every shell, so a probe of
+the template reads every command with `dash -n`. The dispatcher always reads Copilot's keys (`path`, `file_text`,
+`old_str`, `new_str`) where Claude Code's are
+missing; the `powershell` form sets `ACT_HOOK_HOST=copilot`, and then Copilot's key wins over a
 Claude Code key, its shell tool reported as `Bash` is judged as `PowerShell`, and a denial reason goes to standard
 output as well. The `powershell` form starts the first interpreter it finds (`py -3`, `python3`, `python`, every hit of
 each) with `start.py`, once, and goes on with the next candidate only when one did not start. That differs from the
@@ -43,9 +55,14 @@ and an origin mark when `ACT_INCIDENT_ORIGIN` is set; never a command or a path)
   98, 120 and 128 or more mean it ran (98 is a crash of `dispatch.py`, at `PreToolUse` passed on as exit 1); any other code,
   such as 97 from a Python before 3.9, means it did not start, and the next candidate follows. A silent search probe (3 s)
   comes before the start only for a candidate under `WindowsApps` (the Store placeholder), in a bash before 4, and for ten
-  minutes after a hang or after a start that ended with anything but 0, 2, 97, 98 or 120. All of it runs under `/usr/bin/timeout` (that path only; a `timeout` found through `PATH` is never
-  used, and without it, or in a bash before 5 with no `EPOCHREALTIME`, the command has no limit; the start time is taken
-  once at the start of the command, and every budget counts real milliseconds). When the start does not return within the
+  minutes after a hang or after a start that ended with anything but 0, 2, 97, 98 or 120. All of it runs under
+  `/usr/bin/timeout` (that path only; a `timeout` found through `PATH` is never used, and without it, or without a clock
+  (a bash before 5 with no `EPOCHREALTIME`, a shell without `date`), the command has no limit; the start time is taken
+  once at the start of the command, and every budget counts real milliseconds in bash 5, which reads the clock without
+  starting a process; any other shell (dash) takes it from `date +%s`, whole seconds, so there the limit is one second
+  shorter (8 s, 13 s at `SessionStart`), the time handed to `timeout` is a whole number of seconds with a grace period
+  of 1 s, and a search in which every probe hangs may end one probe sooner). A marker time with a leading zero counts as
+  no marker. When the start does not return within the
   time the hook has left (9 s, 14 s at `SessionStart`, less what the probes used), or no time is left after the search, the
   call goes through: exit 0 and one JSON line with a systemMessage in plain words (and an additionalContext on the events
   that take one; `Stop` and `SubagentStop` print nothing). The shell appends one line (time, event, stage `interpreter` or

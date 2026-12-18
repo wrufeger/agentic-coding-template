@@ -18,6 +18,7 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 - `topics/delegation.md` has a fixed list of boundary cases to go through before a `builder` assignment; `R-cost-delegate` and the doctor question on repeated rework point to it.
 
 ### Fixed
+- Hook commands of 2.9.1 blocked every prompt where `sh` is dash (Debian, Ubuntu): they used text only bash reads. Now plain POSIX; an error while a command runs never blocks. A locked project runs `python3 .act/scripts/update.py` in a terminal.
 - A call naming a path on another computer (`//host/share`, `\\host\share`, `file://host/…`) is refused when a check still waits on it as the hook time runs out, instead of passing unchecked (Windows).
 - `act-local-tidy` no longer clears the hook commands' own files in `.act-local/` after 7 days (`hook-timeouts.jsonl` and its offset, `hook-python`, `hook-stacks.log`).
 

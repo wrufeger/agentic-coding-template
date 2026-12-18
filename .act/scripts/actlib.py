@@ -1949,6 +1949,25 @@ _HOOK_COMMAND_END_TIMEOUT_PRE = "fi; exit $q"
 # recognizers below look for: the call, the start and the tail.
 _HOOK_COMMAND_START_CALL = 'PYTHON_MANAGER_AUTOMATIC_INSTALL=0 $W $c "$D" '
 _HOOK_COMMAND_END_START_PRE = "fi; [ $q = 98 ] && q=1; exit $q"
+# The forms above need bash: they begin with `${EPOCHREALTIME//[!0-9]/}`, which a POSIX shell such as dash (the `sh`
+# of Debian and Ubuntu, where Claude Code runs a hook command with `sh -c` whatever its `shell` field says) refuses
+# with exit 2, and exit 2 blocks the call. They stay recognized so that an update replaces them, but the template no
+# longer writes them. The current form is plain POSIX text. What only bash reads (the clock, the date of a record, the
+# path of a candidate) stands inside one `eval '...'`, which runs only when the command has found out that its shell is
+# bash: it decides once, at its start, from `$BASH_VERSION:$-` (a bash version in the environment of a dash does not
+# count, only the option B that bash sets itself) and keeps the result in `$G`. Every other shell takes the clock from
+# `date +%s`. The body is a function: bash calls it directly, any other shell runs it in a subshell and maps the result
+# (a refused call 42 back to 2 at PreToolUse; a 2 that the shell ended with on its own, an error while the command runs,
+# ends with exit 1 and a line on stderr; every other code passes on; at every other event the exit code is 0). So an
+# error while the command runs never blocks. A syntax error in the text is found before anything runs and ends with 2
+# in every shell; that is why a probe reads every command with `dash -n`. The command starts with this text, holds this
+# event's start.py call (_HOOK_COMMAND_START_CALL) and ends with the tail of its event class.
+_HOOK_COMMAND_PREFIX_SH = (
+    "k() { N=$(date +%s 2>/dev/null)000; }; d() { u=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); }; ")
+_HOOK_COMMAND_END_SH = "else (b); exit 0; fi"
+_HOOK_COMMAND_END_SH_PRE = (
+    "echo \"[act] the template's checks did not run: the shell could not run the hook command\" >&2; "
+    "exit 1; }; exit $q; fi")
 
 
 def _hook_command_suffix(event: str) -> str:
@@ -2019,20 +2038,30 @@ def _hook_command_calls_start(event: str) -> list[str]:
 
 
 def _is_ours_start_form(command: str, event: str) -> bool:
-    """The current form (see _HOOK_COMMAND_START_CALL) for `event`: it starts with the prefix of the 2.9.1 form, holds
-    this event's start.py call (with one of its fixed arguments) and ends with the tail of its event class."""
+    """The bash-only form with the start file (see _HOOK_COMMAND_START_CALL) for `event`: it starts with the prefix of
+    the 2.9.1 form, holds this event's start.py call (with one of its fixed arguments) and ends with the tail of its
+    event class. Recognized only so that an update replaces it; the template no longer writes it."""
     end = _HOOK_COMMAND_END_START_PRE if event == "PreToolUse" else _HOOK_COMMAND_END_TIMEOUT
     return (command.startswith(_HOOK_COMMAND_PREFIX_TIMEOUT) and command.endswith(end)
+            and any(call in command for call in _hook_command_calls_start(event)))
+
+
+def _is_ours_sh_form(command: str, event: str) -> bool:
+    """The current form (see _HOOK_COMMAND_PREFIX_SH) for `event`: its fixed start, this event's start.py call (with one
+    of its fixed arguments) and the fixed end of its event class (PreToolUse reports a shell error, the others exit
+    0)."""
+    end = _HOOK_COMMAND_END_SH_PRE if event == "PreToolUse" else _HOOK_COMMAND_END_SH
+    return (command.startswith(_HOOK_COMMAND_PREFIX_SH) and command.endswith(end)
             and any(call in command for call in _hook_command_calls_start(event)))
 
 
 def is_ours_hook(hook, event: str) -> bool:
     """True if `hook` (one item of a settings.json hook-entry's own "hooks" list) is exactly this
     template's generated wrapper for `event` — matched by its command text, not by a substring
-    of a project's own command: either the current form (_is_ours_start_form: its fixed start, this event's
-    start.py call and its fixed end), the 2.9.1 form (_is_ours_timeout_form: the same start, this
-    event's dispatch.py call and its fixed end), or one of the older forms: the fixed
-    interpreter-detection prologue this template used, ending in the literal dispatch.py
+    of a project's own command: either the current form (_is_ours_sh_form: its fixed start, this event's
+    start.py call and its fixed end), the bash-only form with the start file (_is_ours_start_form), the 2.9.1 form
+    (_is_ours_timeout_form: the same start, this event's dispatch.py call and its fixed end), or one of the older
+    forms: the fixed interpreter-detection prologue this template used, ending in the literal dispatch.py
     invocation for this event (one of _hook_command_suffixes(event) — normally one fixed-argument
     variant each, see that function), optionally followed by "; true" for the events that must
     never block the harness. A project's own hook that merely happens to also invoke dispatch.py
@@ -2045,7 +2074,8 @@ def is_ours_hook(hook, event: str) -> bool:
     command = hook.get("command", "")
     if not isinstance(command, str):
         return False
-    if _is_ours_start_form(command, event) or _is_ours_timeout_form(command, event):
+    if (_is_ours_sh_form(command, event) or _is_ours_start_form(command, event)
+            or _is_ours_timeout_form(command, event)):
         return True
     if not command.startswith(_HOOK_COMMAND_PREFIX_OLD):
         return False  # the 2.9.0 prologue starts with the old one, so one check covers both
