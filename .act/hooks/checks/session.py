@@ -422,7 +422,8 @@ def _fit_context(text: str, rules_full: str, rules_compact: str, excerpt: str = 
 
 def _session_title_for(payload: dict) -> Optional[str]:
     """The title `session-name` asks for, or None. Claude Code applies a SessionStart title only
-    when the session starts, resumes or forks, so any other source gets none; a title the human
+    when the session starts, resumes or forks, so any other source gets none (after /clear
+    dispatch.py's prompt entry sets it with the first message); a title the human
     already set (`/rename`, `--name`) arrives as `session_title` and is never overwritten. Any
     error means no title - the rest of the session-start output stays as it is."""
     try:

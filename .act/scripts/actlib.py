@@ -1505,8 +1505,8 @@ def docs_language(root: Optional[Path] = None) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Session title — the name the SessionStart hook gives a Claude Code session (`session-name`),
-# shown in the session list, in Remote Control and on the phone.
+# Session title — the name a Claude Code session gets from the SessionStart hook or, while it has none, with
+# its next prompt (`session-name`), shown in the session list, in Remote Control and on the phone.
 # ---------------------------------------------------------------------------
 
 SESSION_TITLE_MAX = 80

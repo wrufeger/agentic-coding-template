@@ -175,7 +175,8 @@
 #                 files loaded per `rules.py --imports`, chat language, inbox entries to
 #                 process). `hookSpecificOutput.sessionTitle` names the session after the project
 #                 (config key `session-name`) on source startup, resume or fork, unless the
-#                 input already carries a `session_title`. When the hook commands recorded timeouts since the
+#                 input already carries a `session_title`; after /clear the first prompt does it
+#                 (UserPromptSubmit --act-check below). When the hook commands recorded timeouts since the
 #                 last start, one "[act] hook-timeout: ..." line (once) and one more line of the systemMessage
 #                 name them (see "Emergency exit" above). The lines: an optional
 #                 block of orchestrator-only rules, one line per rule plus where the full text
@@ -232,7 +233,8 @@
 #                 {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
 #                 ...}}, carrying what tips, context_hint and chat_shortcut printed (their texts merged by
 #                 _merge_hook_output; nothing when none has anything to say, and a failure in
-#                 any drops its output without a traceback), and the one "[act] hook-timeout: ..." line (with a
+#                 any drops its output without a traceback), `sessionTitle` (config key `session-name`) while the
+#                 input carries no `session_title`, and the one "[act] hook-timeout: ..." line (with a
 #                 systemMessage for the human) when hook timeouts were recorded since the last time. On a match:
 #                 one line on stdout, {"decision": "block", "reason": "<skill list or one skill's
 #                 SKILL.md in full>"} — the format Claude Code is confirmed to read for
@@ -593,10 +595,12 @@ _PROMPT_HINT_OBSERVERS = ("tips", "context_hint", "chat_shortcut")
 
 def _merge_hook_output(captured: str, event: str) -> str:
     """What several observers printed for one event, as valid hook output: every hookSpecificOutput
-    additionalContext text merged into one object, anything that is not such an object appended after it
-    unchanged. Whatever goes wrong while merging, `captured` is returned as it was; this never raises."""
+    additionalContext text and the first sessionTitle merged into one object, anything that is not such an
+    object appended after it unchanged. Whatever goes wrong while merging, `captured` is returned as it was;
+    this never raises."""
     try:
         texts: list[str] = []
+        titles: list[str] = []
         messages: list[str] = []
         other: list[str] = []
         decoder = json.JSONDecoder()
@@ -612,8 +616,14 @@ def _merge_hook_output(captured: str, event: str) -> str:
                 break
             specific = obj.get("hookSpecificOutput") if isinstance(obj, dict) else None
             context = specific.get("additionalContext") if isinstance(specific, dict) else None
-            if isinstance(context, str) and context:
-                texts.append(context)
+            title = specific.get("sessionTitle") if isinstance(specific, dict) else None
+            has_context = isinstance(context, str) and bool(context)
+            has_title = isinstance(title, str) and bool(title)
+            if has_context or has_title:
+                if has_context:
+                    texts.append(context)
+                if has_title:
+                    titles.append(title)
                 message = obj.get("systemMessage")
                 if isinstance(message, str) and message:
                     messages.append(message)  # the one for the human rides along with its context
@@ -621,8 +631,12 @@ def _merge_hook_output(captured: str, event: str) -> str:
                 other.append(captured[position:end])
             position = end
         merged = ""
-        if texts:
-            result = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n".join(texts)}}
+        if texts or titles:
+            result = {"hookSpecificOutput": {"hookEventName": event}}
+            if texts:
+                result["hookSpecificOutput"]["additionalContext"] = "\n".join(texts)
+            if titles:
+                result["hookSpecificOutput"]["sessionTitle"] = titles[0]
             if messages:
                 result["systemMessage"] = "\n".join(messages)
             merged = json.dumps(result) + "\n"
@@ -659,7 +673,8 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
 
     def _observe_prompt() -> None:
         """Only where the prompt goes on to the model (never where this entry answers it): RUN for the status line,
-        then the prompt hints (tips, context_hint, chat_shortcut) in this same invocation, merged into one JSON object on stdout.
+        then the prompt hints (tips, context_hint, chat_shortcut) and the title of a session that has none yet, in this same
+        invocation, merged into one JSON object on stdout.
         Nothing that goes wrong in here blocks or delays the prompt beyond the call: output dropped, no traceback."""
         try:
             from checks import status_activity as _status_activity2  # noqa: E402 -- standard library only until it writes
@@ -674,6 +689,17 @@ if len(sys.argv) == 3 and sys.argv[1] == "UserPromptSubmit" and sys.argv[2] == "
             _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
             if _scripts not in sys.path:
                 sys.path.insert(0, _scripts)  # tips, context_hint and chat_shortcut import actlib
+            try:  # a session without a title (after /clear, where a SessionStart title has no effect) gets it here
+                _named = _payload2.get("session_title")  # set by /rename, --name or an earlier hook: never overwritten
+                if not (isinstance(_named, str) and _named.strip()):
+                    import actlib as _actlib  # noqa: E402 -- scripts/ is on sys.path since the line above
+                    _root7 = Path(__file__).resolve().parents[2]
+                    _title = _actlib.session_title(_actlib.read_config(_root7), _root7)
+                    if _title:  # first, so that text an observer prints beside its object cannot split it off
+                        print(json.dumps({"hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit", "sessionTitle": _title}}))
+            except Exception:  # noqa: BLE001 -- an observer never blocks
+                pass
             for _name in _PROMPT_HINT_OBSERVERS:
                 try:
                     _importlib.import_module(f"checks.{_name}").observe("UserPromptSubmit", _payload2)

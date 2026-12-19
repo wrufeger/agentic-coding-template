@@ -10,6 +10,11 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
+A session keeps the project's name after `/clear`.
+
+### Changed
+- `session-name`: a session without a title, such as after `/clear`, gets its name with the first message; a title set with `/rename` or `claude -n` stays, and `auto` still leaves naming to Claude Code.
+
 ## [2.9.2] - 2026-12-18
 
 Hook commands run in every POSIX shell, so a session on Debian or Ubuntu is no longer locked by 2.9.1; each hook starts Python once.

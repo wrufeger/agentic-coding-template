@@ -233,8 +233,8 @@ nears its size cap, and left out after a compaction (the compaction note already
 while `name` is empty or still the placeholder, so a Remote Control session on the phone shows which
 project it is. `auto` leaves naming to the tool. Any other text is used as the title itself (control
 characters removed, 80 characters at most). Claude Code only; the title is set when a session starts,
-resumes or forks, and never overwrites one you set with `/rename` or `claude -n`. A named session keeps
-its title across `/clear`.
+resumes or forks, and with the first message of a session that has none yet, such as after `/clear`. It
+never overwrites one you set with `/rename` or `claude -n`.
 
 `artifacts`: `on` \| `off`. `off` (default; a missing key or any other value counts as `off`) puts
 `"enableArtifact": false` into `.claude/settings.json`, so Claude Code no longer loads the `Artifact` tool —
