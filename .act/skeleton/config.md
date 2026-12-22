@@ -229,12 +229,13 @@ without first reading the board. It is shortened or dropped first when the sessi
 nears its size cap, and left out after a compaction (the compaction note already names the tasks).
 
 `session-name`: `project` \| `auto` \| any other text. `project` (default; a missing key counts as
-`project`) sets the Claude Code session title to the `name` from this file, or the project folder's name
-while `name` is empty or still the placeholder, so a Remote Control session on the phone shows which
-project it is. `auto` leaves naming to the tool. Any other text is used as the title itself (control
-characters removed, 80 characters at most). Claude Code only; the title is set when a session starts,
-resumes or forks, and with the first message of a session that has none yet, such as after `/clear`. It
-never overwrites one you set with `/rename` or `claude -n`.
+`project`) sets the Claude Code session title (the one `/rename` sets) to the `name` from this file, or the
+project folder's name while `name` is empty or still the placeholder. `auto` leaves naming to the tool. Any
+other text is used as the title itself (control characters removed, 80 characters at most). Claude Code only;
+the title is set when a session starts, resumes or forks, and with the first message of a session that has
+none yet, such as after `/clear`. It never overwrites one you set with `/rename` or `claude -n`. Claude Code
+2.1.354 does not pass a title set this way on to Remote Control or to the name other sessions reach this one
+by (`ListAgents`); for those, start the session with `claude -n` and the title.
 
 `artifacts`: `on` \| `off`. `off` (default; a missing key or any other value counts as `off`) puts
 `"enableArtifact": false` into `.claude/settings.json`, so Claude Code no longer loads the `Artifact` tool —

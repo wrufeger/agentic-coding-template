@@ -14,6 +14,7 @@ A session keeps the project's name after `/clear`.
 
 ### Changed
 - `session-name`: a session without a title, such as after `/clear`, gets its name with the first message; a title set with `/rename` or `claude -n` stays, and `auto` still leaves naming to Claude Code.
+- `session-name`: the docs now say that a title set by the hook does not reach Remote Control or `ListAgents` (Claude Code 2.1.354); start with `claude -n` and the title for those.
 
 ## [2.9.2] - 2026-12-18
 

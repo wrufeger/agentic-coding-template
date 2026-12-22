@@ -1506,7 +1506,8 @@ def docs_language(root: Optional[Path] = None) -> str:
 
 # ---------------------------------------------------------------------------
 # Session title — the name a Claude Code session gets from the SessionStart hook or, while it has none, with
-# its next prompt (`session-name`), shown in the session list, in Remote Control and on the phone.
+# its next prompt (`session-name`): the title `/rename` sets. Claude Code 2.1.354 does not pass a title from a
+# hook on to Remote Control or ListAgents; per its docs only `claude -n` reaches them.
 # ---------------------------------------------------------------------------
 
 SESSION_TITLE_MAX = 80
