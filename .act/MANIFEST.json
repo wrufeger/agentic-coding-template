@@ -175,7 +175,7 @@
   "rules/topics/whiteboard.md": "de12d5c7325e6749444ff35a515774dc31318e77966b1d88260ac50e18e64459",
   "rules/topics/worker.md": "6696492b5f1fbbd8d13faf84a70d8bbc8c032d9ce6a5aeb4bedb375738cfa675",
   "scripts/README.md": "0d60bcba4f3df6c795a2932a57eb4e87c56c9434bab59eb424db0d685f04ebc8",
-  "scripts/act_local_tidy.py": "d1d6c94983a00fee0064b49a8a706691debb8b6b5e927b882ac83be39ef72b54",
+  "scripts/act_local_tidy.py": "aef6633c7b47d5787a5e7898b08ec0cb70781957436b5ece7c5aee8f991e2663",
   "scripts/act_profile.py": "df19d07a30646687e72870522efe38e441b7cf6f43ded8fdf8246fc1c931bfd8",
   "scripts/actlib.py": "e1e8cd53dd8523e82702fd620fa093fcf30b25dafe01f4331fda389d947dca84",
   "scripts/adopt.py": "65887b326adb8215f157378e87d4de11b41a0bd14c5da48cff40c60315bfd3b7",

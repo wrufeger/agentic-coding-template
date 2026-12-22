@@ -993,8 +993,7 @@ def remove_folder(root: Path, name: str, notes: Optional[list[str]] = None) -> l
     if not (_FOLDER_RE.fullmatch(name) or _TASK_FOLDER_RE.fullmatch(name)):
         raise ValueError(f"not a throwaway folder name: {name!r}; expected <YYYYMMDD>-<slug> (eight digits, a hyphen, "
                          "then lowercase letters, digits and hyphens), e.g. 20261209-audit, or <task-id>-<slug> "
-                         "(T, B, Q or U, digits, an optional letter, a hyphen, then letters, digits and hyphens), "
-                         "e.g. T12-probe")
+                         "(T, B, Q or U, digits, an optional letter, a hyphen, then letters, digits and hyphens)")
     return _remove_tmp(root, lambda child: child == name, notes)
 
 
