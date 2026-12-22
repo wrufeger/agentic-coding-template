@@ -19,6 +19,7 @@ Commits of many files pass their checks in time, workers keep their scope after 
 - **Session name:** a session without a title, such as after `/clear`, gets its name with the first message; a title set with `/rename` or `claude -n` stays, and `auto` still leaves naming to Claude Code.
 
 ### Changed
+- Read-only workers (`Write scope: none`) no longer delete their throwaway folder; they name it and the orchestrator removes it after acceptance.
 - `session-name`: the docs now say that a title set by the hook does not reach Remote Control or `ListAgents` (Claude Code 2.1.354); start with `claude -n` and the title for those.
 - `R-code-commit`: a commit of documentation or records alone may skip lint, typecheck and tests, named in the commit report; the secret check always runs.
 - `R-human-chat`: a run or wait still going is given with its expected end as a clock time, not only a duration.
@@ -31,6 +32,7 @@ Commits of many files pass their checks in time, workers keep their scope after 
 ### Fixed
 - `config-scaffold`: a section under a translated heading is no longer reported as simply missing; rows and mark go into the existing section, never into a second one.
 - `outside-root`: `tr` operands and a `/mnt/<x>/` variable used only in `wsl` calls are no longer refused; a refused `/mnt/` word names the allowed form.
+- `secret-scan` and `danger-scan` read a conflict resolution that is not staged yet (`git add <file> && git commit` in a merge), so a secret in it is found.
 - `git-discard`: restoring a single file after `git rm` is no longer refused.
 - `entries.py` archive, assign and compact take the same lock as `new`, so running them at the same time no longer hands out an id twice.
 

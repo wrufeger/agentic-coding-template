@@ -701,8 +701,9 @@ Throwaway material (probes, scratch projects, clones, output files) goes into `.
 into the system temp directory and never directly under `.act-local/`. Work with no task (a skill run, a doctor
 report, feedback intake) takes `.act-local/tmp/<YYYYMMDD>-<slug>/` (date in digits, no hyphens); `act-local-tidy`
 clears it after 7 days like any entry whose name does not start with an open task's id. The orchestrator removes a task's folders when
-it commits the task (`python .act/scripts/act_local_tidy.py --task <id>`); whoever made a folder removes it earlier, a
-dated or task folder with `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` or `--folder <task-id>-<slug>`
+it commits the task (`python .act/scripts/act_local_tidy.py --task <id>`); whoever made a folder removes it earlier
+(the folder of a worker with `Write scope: none`: the orchestrator, after acceptance, so the evidence can still be checked
+and no read-only worker has to delete), a dated or task folder with `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` or `--folder <task-id>-<slug>`
 (exactly that folder, any age, also while the task is open; `<task-id>` is T, B, Q or U, digits and an optional letter;
 another name, a bare id included, is a usage error, exit 2).
 An entry directly under `.act-local/` that no template script creates is cleared after 7 days as well, except an env

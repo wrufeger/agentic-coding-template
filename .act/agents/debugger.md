@@ -32,6 +32,8 @@ is a separate assignment (`builder`). Applies `R-role-worker`.
   carry the text. Throwaway probe material under `.act-local/tmp/` stays as `R-work-throwaway`
   allows.
 - Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
+- Remove nothing, your own throwaway folder included: name it in your result; the orchestrator removes it after
+  acceptance (`R-work-throwaway`).
 - **No changes "to try something."** Temporary instrumentation (trial log output, breakpoints, test
   code) is described as text in your result, never written into the project; the working tree stays
   unchanged.

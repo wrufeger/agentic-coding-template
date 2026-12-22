@@ -42,6 +42,11 @@
 #              (_run_git_grouped);
 #            - `git merge|cherry-pick|revert|rebase|am --continue` — only the staged diff (these
 #              commit whatever is already staged, no working-tree pass).
+#            - while a merge conflict is unresolved in the index (`git add f && git commit` runs before
+#              the add did): git shows such a file as a combined diff (`diff --cc`, or a bare
+#              `* Unmerged path` line), which leaves out what equals one side. It is compared with
+#              HEAD instead, as the staged diff would be after the add; a file HEAD does not have is
+#              read whole (_unmerged_changes).
 #          A `bash -c '...'`/`sh -c '...'`, `powershell`/`pwsh -Command '...'`, or `cmd /c ...`
 #          nested inside the chain is unwrapped and scanned the same way, recursively, up to
 #          _MAX_NESTED_DEPTH. A subcommand that is not literally one of the above is looked up as a
@@ -910,13 +915,15 @@ def _c_unquote(raw: str) -> str:
         return inner
 
 
-_DIFF_SECTION_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_DIFF_SECTION_SPLIT_RE = re.compile(r"(?m)^(?=diff --(?:git|cc|combined) )")
+_UNMERGED_LINE_RE = re.compile(r"(?m)^\* Unmerged path ")  # how `git diff --cached` names a file still in conflict
 
 
 def _diff_sections(diff_text: str) -> list[str]:
     """`diff_text` split into one chunk per `diff --git` file section — the unit the 2MB size
-    guard now applies to (item 7: a file's own section, not the whole diff)."""
-    return [section for section in _DIFF_SECTION_SPLIT_RE.split(diff_text) if section.strip()]
+    guard now applies to (item 7: a file's own section, not the whole diff). The combined diff of a
+    file in conflict (`diff --cc`) is a section of its own and left out: _unmerged_changes reads that file."""
+    return [section for section in _DIFF_SECTION_SPLIT_RE.split(diff_text) if section.startswith("diff --git ")]
 
 
 def _section_file_name(section: str) -> Optional[str]:
@@ -1199,6 +1206,36 @@ def _run_git_grouped(
             yield _run_git([*args, "--", path], cwd, budget(), deadline)
     else:
         yield output
+
+
+def _unmerged_changes(
+    staged: Optional[str], toplevel: str, budget: Callable[[], float], deadline: float,
+) -> Iterator[tuple[Optional[str], Optional[str]]]:
+    """What a commit would take of the files still in conflict, asked only when `staged` (the output of
+    `git diff --cached`) names one: (diff text against HEAD, None) for the files HEAD has (stage 2 of the
+    index), (None, name from the top level) for each other one, to be read whole, and (None, None) for a git call
+    that failed. Shared by this module and danger_scan."""
+    if staged is None or not _UNMERGED_LINE_RE.search(staged):
+        return
+    listed = _run_git(["ls-files", "--unmerged", "--full-name", "-z"], toplevel, budget(), deadline)
+    if listed is None:
+        yield None, None
+        return
+    in_head: dict[str, bool] = {}
+    for entry in filter(None, listed.split("\0")):
+        head, _, rel = entry.partition("\t")  # "<mode> <object> <stage>\t<name>"
+        in_head[rel] = in_head.get(rel, False) or head.endswith(" 2")
+    # "./": a name that starts with a colon is no pathspec magic
+    known = [{"path": f"./{rel}", "forced": False} for rel, has_head in in_head.items() if has_head]
+    for _forced, paths in _group_add_paths(known):
+        for text in _run_git_grouped(
+            ["diff", *_diff_prefix_args(), "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "HEAD"],
+            paths, toplevel, budget, deadline,
+        ):
+            yield text, None
+    for rel, has_head in in_head.items():
+        if not has_head:
+            yield None, rel
 
 
 def _repo_toplevel(cwd: str, timeout: float, deadline: Optional[float] = None) -> Optional[str]:
@@ -1940,6 +1977,23 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
                     timed_out = True  # an untracked file is still unread
                     break
                 _scan_new_file(Path(toplevel) / rel, rel, findings, oversized, accepted)
+
+    # files still in conflict, last: what the passes above find keeps its place below the cap
+    if toplevel is not None and len(findings) < _MAX_COLLECTED:
+        in_conflict: list[dict] = []
+        for text, rel in _unmerged_changes(staged, toplevel, budget, deadline):
+            if text is not None:
+                _scan_diff_text(text, in_conflict, oversized, accepted)
+            elif rel is None:
+                git_failed = True
+            elif deadline - time.monotonic() <= 0:
+                timed_out = True  # a file in conflict is still unread
+                break
+            elif (Path(toplevel) / rel).is_file():  # gone: resolved by deleting it
+                _scan_new_file(Path(toplevel) / rel, rel, in_conflict, oversized, accepted)
+        # git shows a file one side deleted as an ordinary diff too: the same line is listed once
+        findings.extend([one for one in in_conflict if one not in findings][:_MAX_COLLECTED - len(findings)])
+        oversized[:] = dict.fromkeys(oversized)
     return git_failed, timed_out
 
 

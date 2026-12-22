@@ -183,7 +183,7 @@ summary: vitest/Playwright by default, but whichever suite the project runs must
   age (on Nuxt 5 a second `nuxt dev` on the owner's port can also stop the owner's server:
   `.act/coding/reference/nuxt5.md` § `nuxt dev` lock and port takeover). Folders per run live only under the task's
   throwaway folder (not under `node_modules`, not in the system temp directory): only there are they removed with
-  the task or by `act-local-tidy`, and only there may every worker remove its own. A fixed folder per test place (a build cache reused across runs) lives under
+  the task or by `act-local-tidy`, and only there may a worker remove its own (one with `Write scope: none` names it instead, `R-work-throwaway`). A fixed folder per test place (a build cache reused across runs) lives under
   `.act-local/tmp/` with a name that `act-local-keep` lists (`docs/ai/config.md`). Whoever made a run folder
   removes it when the run is done, never while its server still runs (the same check as for the stale lock file).
 - A browser context a test opens itself (`browser.newContext()`) stays alive until the Playwright worker ends

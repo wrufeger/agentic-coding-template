@@ -61,12 +61,13 @@ itself). Exception: the image is the subject itself (design, accessibility) or t
 
 ## `R-work-throwaway` — Throwaway material has one place and goes away
 
-summary: throwaway material only when needed, under .act-local/tmp/, removed by its maker
+summary: throwaway material only when needed, under .act-local/tmp/, removed by its maker (a read-only worker's by the orchestrator)
 
 Throwaway material — probes, throwaway projects, clones, output and scratch files — is made only when
 the work needs it, and only under `.act-local/tmp/<task-id>-<slug>/`, or `.act-local/tmp/<YYYYMMDD>-<slug>/`
 for work with no task: never in the system temp directory and never directly under `.act-local/`.
-Whoever makes it removes it once it has served; a worker's result says so, or what is left and why.
+Whoever makes it removes it once it has served; a worker's result says so, or what is left and why. A worker with
+`Write scope: none` removes nothing: its result names the folder, and the orchestrator removes it after acceptance.
 `.act-local/tmp/` is open to every worker. A probe never sets an access right its owner could not take back
 alone, and takes back every right it set in a `finally`. `act-local-tidy` clears what is left after 7 days
 unless its name starts with an open task's id or `act-local-keep` lists it. Details:

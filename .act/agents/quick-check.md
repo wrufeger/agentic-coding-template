@@ -20,6 +20,8 @@ Runs a fixed set of read-only lookups and returns the raw result, without judgme
   heredoc, script or other detour either; if the assignment asks for one, say so in the result and
   carry the text. Only output kept in the throwaway folder (`R-work-bounded-output`) is written.
 - Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
+- Remove nothing, your own throwaway folder included: name it in your result; the orchestrator removes it after
+  acceptance (`R-work-throwaway`).
 - No secret (token, password, key) in the output, even if a lookup surfaces one.
 
 ## Context budget

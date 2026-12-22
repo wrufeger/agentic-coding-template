@@ -113,6 +113,7 @@ from .secret_scan import (
     _run_git,
     _run_git_grouped,
     _text_lines,
+    _unmerged_changes,
     _GIT_TIMEOUT,
     _MAX_DIFF_BYTES,
     _TIME_BUDGET,
@@ -574,6 +575,23 @@ def _scan_commit_walk(
                     timed_out = True  # an untracked file is still unread
                     break
                 _scan_new_file(Path(toplevel) / rel, rel, patterns, findings, booked)
+
+    # files still in conflict (compared with HEAD, or read whole when HEAD lacks them), last: with the cap this low
+    # they must not take the place of what the passes above find
+    if toplevel is not None and len(findings) < _MAX_FINDINGS:
+        in_conflict: list[dict] = []
+        for text, rel in _unmerged_changes(staged, toplevel, budget, deadline):
+            if len(in_conflict) >= _MAX_FINDINGS:
+                break
+            if text is not None:
+                _scan_diff_text(text, patterns, in_conflict, booked)
+            elif rel is not None:
+                if deadline - time.monotonic() <= 0:
+                    timed_out = True  # a file in conflict is still unread
+                    break
+                _scan_new_file(Path(toplevel) / rel, rel, patterns, in_conflict, booked)
+        # git shows a file one side deleted as an ordinary diff too: the same line is listed once
+        findings.extend([one for one in in_conflict if one not in findings][:_MAX_FINDINGS - len(findings)])
     return timed_out
 
 

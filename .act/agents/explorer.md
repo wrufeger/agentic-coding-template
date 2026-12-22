@@ -12,6 +12,8 @@ Applies `R-role-worker`.
   carry the text. Only output of unknown length is kept in the throwaway folder
   (`R-work-bounded-output`).
 - Your assignment is read-only (`Write scope: none`): write nothing outside `.act-local/tmp/`, also not through a redirect (`>`), `tee` or inline interpreter code; return the content or the change in your result.
+- Remove nothing, your own throwaway folder included: name it in your result; the orchestrator removes it after
+  acceptance (`R-work-throwaway`).
 - Every claim gets a `<path>:<line>`; what wasn't seen in the code is marked as a guess.
 - A "nowhere" or "not used" counts only after the same search has found a known occurrence; else mark
   it unproven. Before reporting that a feature, page or menu entry does not exist, look for its shown
