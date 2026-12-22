@@ -14,8 +14,8 @@
 # Measured runs: on SubagentStop the worker's own transcript is read once (usage.measure_agent) and
 # its duration, steps and tokens are recorded as a "run" event under the worker's role and tier
 # (agentType from the neighbouring meta.json; the tier from the assignment's first record) - the
-# data behind `usage.py --estimates`. A missing/unreadable transcript, a missing agent_id or a
-# helper agent without agentType records nothing.
+# data behind `usage.py --estimates`. Where the transcript lies: write_scope._worker_files_folder. A missing/unreadable
+# transcript, a missing agent_id or a helper agent without agentType records nothing.
 #
 # What is counted here, and from which event (dispatch.py's own docstring lists the wired events):
 #   - a worker start, by role/tier/model: PreToolUse, tool_name "Agent"/"Task"
@@ -84,6 +84,7 @@ import actlib
 import usage
 
 from .common import _WORKER_TOOL_NAMES, _is_harness_message
+from .write_scope import _worker_files_folder
 
 __all__ = [
     "_TIER_RE", "_CHECKLIST_PATH_RE", "_SLASH_COMMAND_TOKEN_RE",
@@ -212,8 +213,8 @@ def _observe_pre_tool_use(root, payload: dict) -> None:
 
 def _agent_transcript(payload: dict, agent_id: str) -> "Path | None":
     """The finished worker's own transcript: payload.agent_transcript_path when the harness gives
-    it, else <session>/subagents/agent-<id>.jsonl next to the session transcript (the lookup
-    worker_cap/write_scope use). The given path counts only below the session transcript's folder,
+    it, else agent-<id>.jsonl in the session's subagents folder (write_scope._worker_files_folder,
+    the lookup worker_cap/write_scope use). The given path counts only below the session transcript's folder,
     so a payload cannot point the reader at an arbitrary file. None if neither is a file."""
     session = payload.get("transcript_path")
     if not (isinstance(session, str) and session):
@@ -224,9 +225,9 @@ def _agent_transcript(payload: dict, agent_id: str) -> "Path | None":
         given_path = Path(given).resolve()
         if project_dir in given_path.parents and given_path.is_file():
             return given_path
-    candidate = Path(session).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
-    if candidate.is_file():
-        return candidate
+    folder = _worker_files_folder(session, payload.get("session_id"), agent_id)
+    if folder is not None and (folder / f"agent-{agent_id}.jsonl").is_file():
+        return folder / f"agent-{agent_id}.jsonl"
     return None
 
 

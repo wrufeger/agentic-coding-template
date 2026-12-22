@@ -106,6 +106,9 @@ summary: explicit imports from `nuxt/server`, `event.req` as a web request, type
   server).
 - A start check in a Nitro server plugin must not end with an asynchronous `throw` (the process keeps running, every
   request answers 500): run it synchronously, or log and `process.exit(1)` (`reference/nuxt5.md` § Asynchronous `throw` in a start check).
+- A handler that returns a file stream answers `HEAD` itself: same headers, body `null`, and no file opened (or its handle
+  closed). h3 v2 runs the GET handler for `HEAD` and drops the stream unread (`reference/nuxt5.md` § `HEAD` on a file
+  stream).
 - Memory growing with many distinct URLs (Nitro `3.0.261103-rc`): `reference/nuxt5.md` § Memory with many distinct URLs.
 - Every runtime dependency goes into `package.json`, even one that is already there transitively.
 

@@ -70,6 +70,13 @@ A start check (required config, environment) in a Nitro server plugin must not e
 
 Memory (reported for Nitro `3.0.261103-rc`): the lookup of public files keeps an entry for every new URL, so memory grows with many distinct URLs (crawler traffic); fixed on Nitro's main branch, unreleased (the newest release is still `3.0.261103-rc`). Watch the memory of a long-running built server over many distinct URLs. A workaround (reported: a small build plugin) drops with the first Nitro release after `3.0.261103-rc` that carries the fix.
 
+## `HEAD` on a file stream
+
+For `HEAD`, h3 v2 calls the same handler as for `GET`, throws its body away and never closes it. With a file above about
+64 KB (reported) the handle leaks until the garbage collector runs, and Node 26 raises `ERR_INVALID_STATE` for it; a `GET`
+the client breaks off is fine. Reported with h3 2.0.x, unchanged in `src/response.ts` on h3's `main` on 2026-12-22. Drop
+the line in `CR-nuxt5-server` as soon as h3 closes such a body itself.
+
 ## Unhead `og-missing-title`
 
 Unhead 3 reports `og-missing-title` on a page that carries other `og:` meta tags (often set app-wide) but no `og:title` (checked in Unhead 3.4.3, the validate plugin in `dist/plugins.mjs`). On a page that deliberately has no `og:title` (private page, error page), leave out the other `og:` tags there too; where that is not possible, treat the hint as a known false positive and re-check it after each Unhead update.

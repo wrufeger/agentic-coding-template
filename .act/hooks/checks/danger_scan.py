@@ -108,8 +108,10 @@ from .secret_scan import (
     _diff_entries,
     _diff_sections,
     _git_commit_invocations,
+    _group_add_paths,
     _repo_toplevel,
     _run_git,
+    _run_git_grouped,
     _text_lines,
     _GIT_TIMEOUT,
     _MAX_DIFF_BYTES,
@@ -535,41 +537,43 @@ def _scan_commit_walk(
         if unstaged is not None:
             _scan_diff_text(unstaged, patterns, findings, booked)
 
-    for entry in invocation["add_paths"]:
+    # one git call per group of add paths, never one per operand (secret_scan._group_add_paths)
+    for forced, paths in _group_add_paths(invocation["add_paths"]):
         if len(findings) >= _MAX_FINDINGS:
             break
         if deadline - time.monotonic() <= 0:
             timed_out = True  # an add path is still unread
             break
-        raw_path = entry["path"]
-        if raw_path != _WHOLE_TREE_PATHSPEC:
+        if paths != [_WHOLE_TREE_PATHSPEC]:
             # the whole-tree entry's own unstaged diff is the `all` pass above (always set with it)
-            path_diff = _run_git(
-                ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--", raw_path],
-                git_cwd, budget(), deadline,
-            )
-            if path_diff is not None:
-                _scan_diff_text(path_diff, patterns, findings, booked)
+            for path_diff in _run_git_grouped(
+                ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0"], paths, git_cwd, budget, deadline,
+            ):
+                if path_diff is not None:
+                    _scan_diff_text(path_diff, patterns, findings, booked)
         if len(findings) >= _MAX_FINDINGS:
             break
         if deadline - time.monotonic() <= 0:
-            timed_out = True  # the untracked files of this path are still unread
+            timed_out = True  # the untracked files of these paths are still unread
             break
         if toplevel is None:
             break  # nowhere to join root-relative names onto
         # --full-name + the top level, same as secret_scan._scan_commit (2026-09-27 review 2, C2):
         # root-relative names from a subdirectory too -- which is also what keeps
         # _is_scannable_path's `.act/` and doc-file exemptions meaningful there
-        ls_args = ["ls-files", "--others", "--full-name", "-z", "--", raw_path]
-        if not entry["forced"]:
+        ls_args = ["ls-files", "--others", "--full-name", "-z"]
+        if not forced:
             ls_args.insert(2, "--exclude-standard")
-        untracked = _run_git(ls_args, toplevel, budget(), deadline)
-        if untracked is None:
-            continue
-        for rel in filter(None, untracked.split("\0")):
-            if len(findings) >= _MAX_FINDINGS:
-                break
-            _scan_new_file(Path(toplevel) / rel, rel, patterns, findings, booked)
+        for untracked in _run_git_grouped(ls_args, paths, toplevel, budget, deadline):
+            if untracked is None:
+                continue
+            for rel in filter(None, untracked.split("\0")):
+                if len(findings) >= _MAX_FINDINGS:
+                    break
+                if deadline - time.monotonic() <= 0:
+                    timed_out = True  # an untracked file is still unread
+                    break
+                _scan_new_file(Path(toplevel) / rel, rel, patterns, findings, booked)
     return timed_out
 
 

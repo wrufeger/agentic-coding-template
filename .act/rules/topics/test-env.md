@@ -108,7 +108,7 @@ the entry the change was decided for: a slot that went to another call is not to
 ends with its holder, so it never goes stale; leave the file alone.
 
 - `act_local_tidy.py` leaves a folder standing that is or contains the folder of a live entry, with a line saying
-  so (the age run, `--task` and `--folder <YYYYMMDD>-<slug>` alike). `--task <id>` stops that task's servers first. The
+  so (the age run, `--task` and `--folder` alike). `--task <id>` stops that task's servers first. The
   daily run (`act-local-tidy: block`) drops dead entries but ends nothing. Without a readable registry a folder stays.
   The folder also stays when the registered process is gone but something still listens on the entry's port (a child
   of the root); the line says so. That holds for the age run and `--folder` (the entry is read as it is) and for

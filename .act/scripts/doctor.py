@@ -4151,6 +4151,10 @@ def check_config_scaffold(root: Path) -> list[Finding]:
         elif gap.whole:
             keys = ", ".join(f"`{key}`" for key, _ in gap.keys)
             texts = [f"## {gap.heading} is missing ({keys})"]
+            if gap.maybe_present:
+                mark = f" and the mark line `<!-- act:{gap.mark} -->` under its heading" if gap.mark else ""
+                texts[0] += ("; the section may already be there under the same or a translated heading: then add "
+                             f"only the rows{mark}, never a second section")
         else:
             texts = [f"`{key}` is missing (scaffold section ## {gap.heading})" for key, _ in gap.keys]
         findings += [Finding("docs/ai/config.md", None, _CONFIG_SCAFFOLD_KIND, text) for text in texts]
@@ -4223,8 +4227,18 @@ def file_config_scaffold_task(root: Path) -> list[Path]:
                 "englisch oder übersetzt, fehlt nur die Marke"))
         elif gap.whole:
             rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
-            lines.append(f"- `## {gap.heading}` " + actlib.localized(language, "(whole section)", "(ganzer Abschnitt)")
-                         + ": " + rows)
+            line = (f"- `## {gap.heading}` " + actlib.localized(language, "(whole section)", "(ganzer Abschnitt)")
+                    + ": " + rows)
+            if gap.maybe_present:
+                mark_en = f" and the mark line `<!-- act:{gap.mark} -->` under its heading" if gap.mark else ""
+                mark_de = f" und die Markenzeile `<!-- act:{gap.mark} -->` unter seiner Überschrift" if gap.mark else ""
+                line += " — " + actlib.localized(
+                    language,
+                    "the section may already be there under the same or a translated heading: then add only the rows"
+                    f"{mark_en}, never a second section",
+                    "den Abschnitt gibt es vielleicht schon unter derselben oder einer übersetzten Überschrift: "
+                    f"dann nur die Zeilen{mark_de} ergänzen, nie einen zweiten Abschnitt")
+            lines.append(line)
         else:
             rows = "; ".join(_todo_row(key, value, language) for key, value in gap.keys)
             lines.append(f"- `## {gap.heading}`: {rows}")

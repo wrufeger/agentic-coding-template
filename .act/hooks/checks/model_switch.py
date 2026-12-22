@@ -9,7 +9,7 @@
 #          sub-agent). This check reads the transcript and reports.
 #
 # What is read: at SubagentStop the worker's own transcript (`agent_transcript_path`, else
-# `<session>/subagents/agent-<id>.jsonl` next to the session transcript), at Stop the session's
+# agent-<id>.jsonl in the session's subagents folder, write_scope._worker_files_folder), at Stop the session's
 # (`transcript_path`) -- only the part not read before. The offset and the last model seen are kept in one
 # small file per transcript under `.act-local/model-switch/`, so two workers ending together never write
 # the same file. A first read, or one after the file was rewritten, takes at most the last 4 MB; a later read
@@ -64,6 +64,7 @@ import actlib
 
 from . import protected_watch
 from .common import _check_mode
+from .write_scope import _worker_files_folder
 
 __all__ = ["run", "scan_transcript"]
 
@@ -230,7 +231,7 @@ def scan_transcript(lines: list[str], last_model: Optional[str]) -> dict:
 
 def _transcript_for(event: str, payload: dict) -> Optional[Path]:
     """The transcript to read: the session's at Stop, the worker's own at SubagentStop (given path only
-    below the session transcript's folder, as usage.py does; else the standard place next to it)."""
+    below the session transcript's folder, as usage.py does; else in the session's subagents folder)."""
     session = payload.get("transcript_path")
     if event == "Stop":
         return Path(session) if isinstance(session, str) and session and Path(session).is_file() else None
@@ -244,9 +245,9 @@ def _transcript_for(event: str, payload: dict) -> Optional[Path]:
         if folder in path.parents and path.is_file():
             return path
     if isinstance(agent_id, str) and _SAFE_ID_RE.match(agent_id):
-        candidate = Path(session).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
-        if candidate.is_file():
-            return candidate
+        worker_folder = _worker_files_folder(session, payload.get("session_id"), agent_id)
+        if worker_folder is not None and (worker_folder / f"agent-{agent_id}.jsonl").is_file():
+            return worker_folder / f"agent-{agent_id}.jsonl"
     return None
 
 

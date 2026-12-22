@@ -12,7 +12,11 @@
 #              running one, when it is older than 7 days;
 #            - every other entry directly under `.act-local/` that no template script creates
 #              (KNOWN_ENTRIES below): same conditions as a `tmp/` entry. Known entries are never
-#              removed by this rule.
+#              removed by this rule. Two kinds of unknown entry stay whatever their age: an env file (`.env`,
+#              `.env.<x>`, `<x>.env`, any letter case) or a folder holding one at any depth, and an entry whose
+#              path `.act-local/<name>` stands in a document (*.md in the project root and below docs/, but not
+#              docs/ai/work/ or docs/ai/inbox/, nor node_modules or dot folders). An unreadable document or folder keeps the entry. The listing
+#              names each with its reason; `tmp/` entries are not covered.
 #          "Age" is the newest mtime of anything inside an entry (links are not followed), so an
 #          entry that is still written to stays. An entry "belongs to an open task" when its name
 #          equals an open task id or starts with it followed by a non-digit (`<id>-x` belongs to the
@@ -35,18 +39,19 @@
 #          The session start runs this once a day in a detached process (hooks/checks/session.py); that run also drops
 #          the registered test servers whose process is gone, and ends no process. The CLI does the same by hand;
 #          `--task` stops the registered test servers of that task and every expired one first and then removes the
-#          task's folders after its commit; `--folder` removes one dated folder.
+#          task's folders after its commit; `--folder` removes one dated or task folder, also of an open task.
 # Usage:   python .act/scripts/act_local_tidy.py            (= --list: the plan, writes nothing)
 #          python .act/scripts/act_local_tidy.py --apply    (remove per plan, as the config allows)
 #          python .act/scripts/act_local_tidy.py --task <id>  (stop the task's and every expired test server, then
 #                                                              remove tmp/<id> and tmp/<id>-*, any age)
-#          python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>  (remove exactly tmp/<name>, any age)
+#          python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>|<task-id>-<slug>
+#                                                             (remove exactly tmp/<name>, any age)
 # Writes:  removes entries under .act-local/ only; state, result and lock files in .act-local/
 #          (act-local-tidy.json, act-local-tidy-result.json, act-local-tidy.lock). Never touches
 #          anything outside. `--task` ends the test servers of that task and the expired ones (through test_env.py) and
 #          drops dead entries of `.act-local/test-env/`, as does the daily run (it ends nothing).
-# Exit:    0 normally, 1 when an entry could not be removed, 2 on a usage error (a `--folder` name that is not
-#          `<YYYYMMDD>-<slug>`, a `--task` value that is not a task id).
+# Exit:    0 normally, 1 when an entry could not be removed, 2 on a usage error (a `--folder` name that is neither
+#          `<YYYYMMDD>-<slug>` nor `<task-id>-<slug>`, a `--task` value that is not a task id).
 
 from __future__ import annotations
 
@@ -57,6 +62,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -139,6 +145,13 @@ KNOWN_ENTRIES: tuple[str, ...] = (
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _FOLDER_RE = re.compile(r"^\d{8}-[a-z0-9][a-z0-9-]*$")
+_TASK_FOLDER_RE = re.compile(r"^[TBQUtbqu][0-9]+[A-Za-z]?-[A-Za-z0-9][A-Za-z0-9-]*$")
+_ENV_NAME_RE = re.compile(r"^(?:\.env(?:\..+)?|.+\.env)$", re.IGNORECASE | re.DOTALL)
+_DOC_FOLDER = "docs"
+_DOC_SKIPPED = ("docs/ai/work", "docs/ai/inbox")    # an entry is mentioned there in passing
+_DOC_SKIPPED_NAMES = ("node_modules",)              # and folders whose name starts with a dot: not the project's text
+_NAMES_SHOWN = 5
+_NAME_SHOWN_LENGTH = 60
 TEST_ENV_FOLDER = "test-env"
 STOP_COMMAND = "python .act/scripts/test_env.py stop"
 _BACKUP_NAME_RE = re.compile(r"^(\d{8}-\d{6})(?:-(\d+))?$")
@@ -576,9 +589,101 @@ def _backup_key(name: str, mtime: float) -> tuple:
     return (0, f"{mtime:020.3f}", 0, name)
 
 
+def _env_reason(path: Path) -> Optional[str]:
+    """Why an unknown entry stays because of env files: it is one, or it is a folder holding one at any depth
+    (links are judged by their name, never entered). A folder that cannot be listed keeps the entry too."""
+    try:
+        st = os.lstat(_fs(path))
+    except OSError:
+        return None
+    if _is_link_stat(st) or not stat.S_ISDIR(st.st_mode):
+        return "an env file" if _ENV_NAME_RE.match(path.name) else None
+    top = _fs(path)
+    stack = [top]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = list(it)
+        except OSError:
+            return "it holds a folder that cannot be searched for env files"
+        for entry in entries:
+            try:
+                est = entry.stat(follow_symlinks=False)
+            except OSError:
+                return "it holds an entry that cannot be checked for being an env file"
+            if not _is_link_stat(est) and stat.S_ISDIR(est.st_mode):
+                stack.append(entry.path)
+            elif _ENV_NAME_RE.match(entry.name):
+                return f"it holds the env file {os.path.relpath(entry.path, top).replace(os.sep, '/')}"
+    return None
+
+
+class _Documents:
+    """The project documents that can name a path under `.act-local/`, read at the first question: *.md in the
+    project root and below docs/. The work and inbox folders are never read (an entry is mentioned there in
+    passing), nor are node_modules and folders whose name starts with a dot."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._texts: Optional[list[tuple[str, str]]] = None
+        self._unreadable = ""
+
+    def _paths(self) -> list[Path]:
+        found: list[Path] = []
+
+        def failed(exc: OSError) -> None:
+            self._unreadable = self._unreadable or "a folder of documents"
+
+        try:
+            found += [self._root / n for n in sorted(os.listdir(self._root)) if n.lower().endswith(".md")]
+        except OSError:
+            self._unreadable = "the project root"
+        top = self._root / _DOC_FOLDER
+        if os.path.isdir(top):
+            skipped = {self._root / folder for folder in _DOC_SKIPPED}
+            for current, dirs, files in os.walk(top, onerror=failed):
+                dirs[:] = [n for n in dirs if not n.startswith(".") and n not in _DOC_SKIPPED_NAMES
+                           and Path(current) / n not in skipped]
+                found += [Path(current) / n for n in sorted(files) if n.lower().endswith(".md")]
+        return found
+
+    def _load(self) -> list[tuple[str, str]]:
+        if self._texts is None:
+            self._texts = []
+            for path in self._paths():
+                if os.path.isdir(path):
+                    continue
+                label = path.relative_to(self._root).as_posix()
+                try:
+                    with open(_fs(path), "rb") as handle:
+                        text = handle.read().decode("utf-8-sig")
+                except FileNotFoundError:
+                    continue
+                except (OSError, UnicodeDecodeError):
+                    self._unreadable = self._unreadable or label
+                    continue
+                self._texts.append((label, unicodedata.normalize("NFC", text)))
+        return self._texts
+
+    def reason(self, name: str) -> Optional[str]:
+        """Why the entry `name` directly under `.act-local/` stays: a document names its path, or a document
+        cannot be read (it might). Either slash style; a longer name (`foo` in `foobar`) does not count."""
+        texts = self._load()
+        pattern = re.compile(r"(?<![\w-])\.act-local[\\/]+" + re.escape(unicodedata.normalize("NFC", name))
+                             + r"(?![\w~+@$%=-]|\.[\w-])", re.IGNORECASE)
+        for label, text in texts:
+            if pattern.search(text):
+                return f"{label} names .act-local/{name}"
+        if self._unreadable:
+            return f"{self._unreadable} cannot be read, so it may name .act-local/{name}"
+        return None
+
+
 def plan(root: Path, now: Optional[float] = None, notes: Optional[list[str]] = None) -> list[TidyItem]:
     """What would be removed. Pure: reads the config, the task files and the registered test servers, writes
-    nothing. A folder that holds the `dir` of a live test server is left out; `notes` receives a line for it."""
+    nothing. A folder that holds the `dir` of a live test server is left out, as is an unknown entry that is or
+    holds an env file or that a document names; `notes` receives a line for each."""
     import time
     now = time.time() if now is None else now
     base = root / ".act-local"
@@ -590,6 +695,7 @@ def plan(root: Path, now: Optional[float] = None, notes: Optional[list[str]] = N
     limit = now - MAX_AGE_DAYS * 86400
     items: list[TidyItem] = []
     servers = _LiveServers(root, notes)
+    documents = _Documents(root)
 
     def old_enough(path: Path, rel: str, name: str) -> Optional[TidyItem]:
         if _kept(rel, patterns) or _belongs_to_open_task(name, ids):
@@ -653,8 +759,14 @@ def plan(root: Path, now: Optional[float] = None, notes: Optional[list[str]] = N
                     items.append(item)
         elif not _is_known(name):
             item = old_enough(path, name, name)
-            if item is not None:
+            if item is None:
+                continue
+            reason = _env_reason(path) or documents.reason(name)
+            if reason is None:
                 items.append(item)
+            elif notes is not None:
+                notes.append(f"act-local-tidy: kept {name}: {reason}; keep it for good with `act-local-keep` in "
+                             "docs/ai/config.md")
     return items
 
 
@@ -725,10 +837,27 @@ def _human_size(size: int) -> str:
     return f"{size} B"
 
 
-def _line(count: int, size: int, kinds: dict[str, int], verb: str, tail: str) -> str:
-    """Count, size and kinds only: the entry names stay out of the session start and the update summary
-    (`python .act/scripts/act_local_tidy.py` lists them)."""
+def _shown_name(name: str) -> str:
+    """A file name as it goes into a one-line message: no control characters, not endless."""
+    clean = "".join(c if c.isprintable() else "?" for c in name)
+    return clean if len(clean) <= _NAME_SHOWN_LENGTH else clean[:_NAME_SHOWN_LENGTH - 3] + "..."
+
+
+def _unknown_names(items: list[TidyItem]) -> tuple[list[str], int]:
+    """(the first names, the number) of the unknown entries among `items`."""
+    names = [i.path.name for i in items if i.kind == "unknown"]
+    return names[:_NAMES_SHOWN], len(names)
+
+
+def _line(count: int, size: int, kinds: dict[str, int], verb: str, tail: str,
+          unknown: tuple[list[str], int] = ([], 0)) -> str:
+    """Count, size, kinds and the names of unknown entries (nothing else says what is about to go); the names of
+    the other kinds stay out (`python .act/scripts/act_local_tidy.py` lists them)."""
     split = ", ".join(f"{kind} {n}" for kind, n in sorted(kinds.items()))
+    names, total = unknown
+    if names:
+        more = f", +{total - len(names)}" if total > len(names) else ""
+        split += f"; unknown: {', '.join(_shown_name(n) for n in names)}{more}"
     return f"act-local-tidy: {verb} {count} entr{'y' if count == 1 else 'ies'} in .act-local/ ({_human_size(size)}; {split}){tail}"
 
 
@@ -771,8 +900,10 @@ def format_result(data: dict, shown: Optional[date] = None) -> str:
             tail = "" if removed else (
                 f" - report only, nothing removed; removal starts on a later day, the first start on or after {first}"
                 if data.get("pending_removal") else " - report only") + _LIST_HINT
+            names = [str(n) for n in data.get("unknown", [])]
             parts.append(_line(count, int(data.get("bytes", 0)), dict(data.get("kinds", {})),
-                               "removed" if removed else "would remove", tail + _KEEP_HINT))
+                               "removed" if removed else "would remove", tail + _KEEP_HINT,
+                               (names, int(data.get("unknown_count", len(names))))))
         if failures:
             parts.append(f"act-local-tidy: could not remove {len(failures)}: {'; '.join(failures[:3])}")
         return " | ".join(parts)
@@ -856,11 +987,14 @@ def remove_task(root: Path, task_id: str, notes: Optional[list[str]] = None,
 
 
 def remove_folder(root: Path, name: str, notes: Optional[list[str]] = None) -> list[Path]:
-    """Removes exactly .act-local/tmp/<name>, any age (the clean-up call of a skill's dated folder). The name must
-    be `<YYYYMMDD>-<slug>`. A folder that holds the `dir` of a live test server stays (a line in `notes`)."""
-    if not _FOLDER_RE.fullmatch(name):
-        raise ValueError(f"not a dated folder name: {name!r}; expected <YYYYMMDD>-<slug> (eight digits, a hyphen, then "
-                         "lowercase letters, digits and hyphens), e.g. 20261209-audit")
+    """Removes exactly .act-local/tmp/<name>, any age and also of an open task (its maker asks). The name must
+    be `<YYYYMMDD>-<slug>` or `<task-id>-<slug>`. A folder that holds the `dir` of a live test server stays (a
+    line in `notes`)."""
+    if not (_FOLDER_RE.fullmatch(name) or _TASK_FOLDER_RE.fullmatch(name)):
+        raise ValueError(f"not a throwaway folder name: {name!r}; expected <YYYYMMDD>-<slug> (eight digits, a hyphen, "
+                         "then lowercase letters, digits and hyphens), e.g. 20261209-audit, or <task-id>-<slug> "
+                         "(T, B, Q or U, digits, an optional letter, a hyphen, then letters, digits and hyphens), "
+                         "e.g. T12-probe")
     return _remove_tmp(root, lambda child: child == name, notes)
 
 
@@ -972,8 +1106,10 @@ def _run_daily_locked(root: Path, now: float, today: date, mode: str) -> dict:
             result = {"mode": "would", "count": len(items), "bytes": sum(i.size for i in items),
                       "pending_removal": mode == "block"}
         if result:
-            # `names` is kept for diagnosis in the result file only; the session-start line does not show it.
+            # `names` is kept for diagnosis in the result file only; the session-start line shows `unknown`.
+            unknown, unknown_count = _unknown_names(shown)
             result.update({"kinds": _kinds(shown), "names": _names(shown)[:5], "failures": failures[:5],
+                           "unknown": unknown, "unknown_count": unknown_count,
                            "day": today.isoformat()})
     fields = {"last_run": today.isoformat()}
     if is_first_run(root):
@@ -1019,8 +1155,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     group.add_argument("--task", metavar="ID",
                        help="stop the registered test servers of task <ID> and every expired one, then remove "
                             ".act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-commit step)")
-    group.add_argument("--folder", metavar="<YYYYMMDD>-<slug>",
-                       help="remove exactly .act-local/tmp/<name> of any age (a skill's dated folder once it is done)")
+    group.add_argument("--folder", metavar="NAME",
+                       help="remove exactly .act-local/tmp/<NAME> of any age; <YYYYMMDD>-<slug> or <task-id>-<slug> "
+                            "(a folder its maker no longer needs)")
     args = parser.parse_args(argv)
     try:
         root = actlib.repo_root()

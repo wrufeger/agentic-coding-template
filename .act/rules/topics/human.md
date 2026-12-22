@@ -33,5 +33,7 @@ Chat is read again in each later step: three bullets rather than three paragraph
 - `verbose`: answers in full, overriding "briefly" and "details only on request": the question as understood, the
   reasons, and for code written why and what to watch for.
 Verbatim and full-sentence cases hold at every level. In the closing line, name new items like "New questions:
-Q12–Q14, new task T7". A question answered in more than one place (chat, inbox file) has all answers and comments
+Q12–Q14, new task T7". The human may see a message much later. For anything still running or due, name the clock
+time it should be finished ("done around 14:20"), checked against the system clock; without a basis for an estimate, say
+so. A question answered in more than one place (chat, inbox file) has all answers and comments
 evaluated; where they differ, the chat wins over the file.

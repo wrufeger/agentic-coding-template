@@ -26,12 +26,20 @@
 #            - `git commit <pathspec>`'s own trailing pathspec operands (message/author/etc.
 #              options and their values excluded — see _COMMIT_VALUE_FLAGS), and any `git add
 #              <paths>` earlier in the same chain (not staged yet when this PreToolUse call
-#              happens — nothing in the chain has run yet): for each, `git diff -U0 -- <path>`
-#              plus the content of any new, untracked file under it (`git ls-files --others`,
+#              happens — nothing in the chain has run yet): `git diff -U0 -- <paths>`
+#              plus the content of any new, untracked file under them (`git ls-files --others`,
 #              *without* `--exclude-standard` when that `add` used `-f`/`--force` — a forced add
 #              can stage a gitignored file, e.g. `.env`, that `--exclude-standard` would otherwise
 #              hide from view here too); a top-anchored magic pathspec (`:/src`, `:(top)src`) is
-#              handed to git as written, every other operand resolved to an absolute path first;
+#              handed to git as written, every other operand resolved to an absolute path first.
+#              The operands are asked about in groups, one git call per group, never one per operand
+#              (a commit can name hundreds of paths, and two calls each use the hook's time up):
+#              forced and unforced apart, an operand with pathspec magic alone,
+#              a group split before the command line gets too long (_group_add_paths). A grouped call
+#              that fails (an operand outside the repository) is repeated operand by operand, so the
+#              others are still scanned; a grouped diff runs with `--no-renames`, so that a file
+#              deleted under one operand and added under another is still read whole
+#              (_run_git_grouped);
 #            - `git merge|cherry-pick|revert|rebase|am --continue` — only the staged diff (these
 #              commit whatever is already staged, no working-tree pass).
 #          A `bash -c '...'`/`sh -c '...'`, `powershell`/`pwsh -Command '...'`, or `cmd /c ...`
@@ -212,7 +220,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Iterator, Optional
 
 import actlib
 import feedback_privacy
@@ -262,6 +270,7 @@ __all__ = [
     "_scan_diff_text", "_scan_new_file", "_run_git", "_GitTimedOut", "_repo_toplevel", "_resolve_dir", "_resolve_alias",
     "_git_call", "_nested_command", "_simple_commands", "_with_span_commands",
     "_git_commit_invocations", "_scan_commit", "_pending_file", "_queue_note",
+    "_group_add_paths", "_run_git_grouped",
     "_ADD_UNTRACKED_FLAGS", "_WHOLE_TREE_PATHSPEC", "_HOOK_BUDGET", "_hook_deadline", "_check_deadline",
     "_ADD_SUBCOMMANDS", "_ADD_VALUE_FLAGS", "_ADD_ALL_LETTERS", "_ADD_UNTRACKED_LETTERS",
     "_ADD_FORCE_LETTERS", "_SHORT_CLUSTER_RE", "_WHOLE_TREE_OPERANDS", "_SHORT_MAGIC_RE",
@@ -294,6 +303,11 @@ _TIME_BUDGET = 4.5
 # deadline with _check_deadline() (2026-09-27 review 2, m5).
 _GIT_TIMEOUT = 3.0
 _ALIAS_TIMEOUT = 1.5
+# The room for one git call's pathspecs, in characters: Windows takes 32767 for the whole command line.
+_MAX_GROUP_CHARS = 24000
+# A pathspec that stays alone in its own call: pathspec magic (an exclude must not reach other operands). A glob
+# joins its group: git unites what positive pathspecs match (`pages/[id].vue` is an everyday file name).
+_SOLO_PATHSPEC_RE = re.compile(r"^:")
 _MAX_NESTED_DEPTH = MAX_NESTING
 _NOTES_DIRNAME = "secret-scan-notes"
 # A session_id becomes an entry's filename (see _pending_file) — validated first, same reasoning
@@ -1140,6 +1154,53 @@ def _run_git(args: list[str], cwd: str, timeout: float, deadline: Optional[float
     return None  # not reached: the second attempt returns or raises
 
 
+def _group_add_paths(add_paths: list[dict]) -> list[tuple[bool, list[str]]]:
+    """An invocation's add_paths as (forced, pathspecs) groups, one git call each (per kind of call): plain
+    operands collected per `forced` value up to _MAX_GROUP_CHARS, a _SOLO_PATHSPEC_RE one (the whole-tree
+    entry too) alone, a repeated operand once. Order is that of each group's first operand (shared by this
+    module, danger_scan and deps_scan)."""
+    groups: list[tuple[bool, list[str]]] = []
+    filling: dict[bool, tuple[list[str], int]] = {}  # forced -> (the group still taking operands, its length)
+    seen: set[tuple[bool, str]] = set()
+    for entry in add_paths:
+        path, forced = entry["path"], entry["forced"]
+        if (forced, path) in seen:
+            continue
+        seen.add((forced, path))
+        if _SOLO_PATHSPEC_RE.search(path):
+            groups.append((forced, [path]))
+            continue
+        length = len(path) + 3  # the blank and the quotes around it
+        paths, used = filling.get(forced, ([], 0))
+        if not paths or used + length > _MAX_GROUP_CHARS:
+            paths, used = [], 0
+            groups.append((forced, paths))
+        paths.append(path)
+        filling[forced] = (paths, used + length)
+    return groups
+
+
+def _run_git_grouped(
+    args: list[str], paths: list[str], cwd: str, budget: Callable[[], float], deadline: float,
+) -> Iterator[Optional[str]]:
+    """The output of `git <args> -- <paths>`, one call for all of them. When that call fails (not a time-out,
+    which raises as in _run_git), every path is asked about by itself, so one bad operand (outside the
+    repository) does not hide what git says about the others, and None stands for exactly the failing ones.
+    Lazy: each output is handed over before the next call. A diff of several operands gets `--no-renames`: asked
+    one at a time, a file deleted under one operand and added under another (`git add -N`) never pairs into a
+    rename whose added lines are only the differences. Two operands are asked as three (the first one again): git
+    takes a diff of exactly two paths, one of them outside the repository, for `--no-index` and compares them with
+    each other, so two equal files would answer "no change"."""
+    grouped = [*args, "--no-renames"] if len(paths) > 1 and args[0] == "diff" else args
+    asked = [*paths, paths[0]] if len(paths) == 2 else paths
+    output = _run_git([*grouped, "--", *asked], cwd, budget(), deadline)
+    if output is None and len(paths) > 1:
+        for path in paths:
+            yield _run_git([*args, "--", path], cwd, budget(), deadline)
+    else:
+        yield output
+
+
 def _repo_toplevel(cwd: str, timeout: float, deadline: Optional[float] = None) -> Optional[str]:
     """`git rev-parse --show-toplevel` for `cwd`, or None (not a repository, or git failed) -- the base every
     root-relative name git reports (`diff --name-only`, `ls-files --full-name`) is joined onto, never `cwd`
@@ -1839,47 +1900,46 @@ def _scan_commit_walk(invocation: dict, deadline: float, findings: list[dict], o
                 if relative != ".." and not relative.startswith("../"):
                     key = relative
             _scan_new_file(message_path, key, findings, oversized, accepted)
-    for entry in invocation["add_paths"]:
+    for forced, paths in _group_add_paths(invocation["add_paths"]):
         if len(findings) >= _MAX_COLLECTED:
             break
         if deadline - time.monotonic() <= 0:
             timed_out = True  # an add path is still unread
             break
-        raw_path = entry["path"]
-        if raw_path != _WHOLE_TREE_PATHSPEC:
+        if paths != [_WHOLE_TREE_PATHSPEC]:
             # the whole-tree entry's own unstaged diff is the `all` pass above (always set with it)
-            path_diff = _run_git(
-                ["diff", *_diff_prefix_args(), "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--", raw_path],
-                git_cwd, budget(), deadline,
-            )
-            if path_diff is None:
-                git_failed = True
-            else:
-                _scan_diff_text(path_diff, findings, oversized, accepted)
+            for path_diff in _run_git_grouped(
+                ["diff", *_diff_prefix_args(), "--no-color", "--no-ext-diff", "--no-textconv", "-U0"],
+                paths, git_cwd, budget, deadline,
+            ):
+                if path_diff is None:
+                    git_failed = True
+                else:
+                    _scan_diff_text(path_diff, findings, oversized, accepted)
 
         if len(findings) >= _MAX_COLLECTED or deadline - time.monotonic() <= 0:
             if deadline - time.monotonic() <= 0 and len(findings) < _MAX_COLLECTED:
-                timed_out = True  # the untracked files of this path are still unread
+                timed_out = True  # the untracked files of these paths are still unread
             break
         if toplevel is None:
             break  # nowhere to join root-relative names onto (already noted as failed above)
         # --full-name: root-relative names whichever subdirectory the commit runs from, read via
         # the top level -- a bare `ls-files` from a subdirectory would also stop at that
         # subdirectory without an explicit pathspec (2026-09-27 review 2, C2)
-        ls_args = ["ls-files", "--others", "--full-name", "-z", "--", raw_path]
-        if not entry["forced"]:
+        ls_args = ["ls-files", "--others", "--full-name", "-z"]
+        if not forced:
             ls_args.insert(2, "--exclude-standard")
-        untracked = _run_git(ls_args, toplevel, budget(), deadline)
-        if untracked is None:
-            git_failed = True
-            continue
-        for rel in filter(None, untracked.split("\0")):
-            if len(findings) >= _MAX_COLLECTED:
-                break
-            if deadline - time.monotonic() <= 0:
-                timed_out = True  # an untracked file is still unread
-                break
-            _scan_new_file(Path(toplevel) / rel, rel, findings, oversized, accepted)
+        for untracked in _run_git_grouped(ls_args, paths, toplevel, budget, deadline):
+            if untracked is None:
+                git_failed = True
+                continue
+            for rel in filter(None, untracked.split("\0")):
+                if len(findings) >= _MAX_COLLECTED:
+                    break
+                if deadline - time.monotonic() <= 0:
+                    timed_out = True  # an untracked file is still unread
+                    break
+                _scan_new_file(Path(toplevel) / rel, rel, findings, oversized, accepted)
     return git_failed, timed_out
 
 

@@ -157,6 +157,8 @@ class ProjectFile:
     findings: list[tuple[int, str]]  # (line, message) — schema-level problems found while parsing
     # (line, message) — text under "Own rules" that is not read as a rule; a note, never a finding
     hints: list[tuple[int, str]] = field(default_factory=list)
+    # how many lines under "Own rules" those notes cover
+    unread_lines: int = 0
 
 
 @dataclass
@@ -418,9 +420,13 @@ def parse_project_file(path: Path, area: Area) -> ProjectFile:
     block_end: Optional[int] = None  # index of the end mark of the package block being skipped
     block_spans = package_block_spans(lines)[0]
 
+    unread_lines = 0
+
     def flush_pending() -> None:
+        nonlocal unread_lines
         if pending:
             run = pending[0]
+            unread_lines += run.count
             shown = run.snippet if len(run.snippet) <= 40 else run.snippet[:40] + "…"
             hints.append((run.line, f"{run.count} line(s) under 'Own rules' not read as rules (heading, "
                                  f"prose, table or code, starting \"{shown}\") — write each rule as "
@@ -609,7 +615,7 @@ def parse_project_file(path: Path, area: Area) -> ProjectFile:
         findings.append((fence_line, f"unclosed code fence opened at line {fence_line} — rest of "
                                      "the file ignored"))
     return ProjectFile(path=path, sets=sets, overrides=overrides, own_rules=own_rules,
-                       findings=findings, hints=hints)
+                       findings=findings, hints=hints, unread_lines=unread_lines)
 
 
 # ---------------------------------------------------------------------------

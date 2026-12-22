@@ -15,7 +15,8 @@
 # Binding a worker's tool call back to the cap its assignment named uses the same binding as
 # write_scope.py (see that module's docstring for the full rationale: meta.json's "toolUseId"
 # first, the worker's own first transcript line as a fallback, and under Copilot the entry the worker
-# is claimed to). The functions of that binding are imported from write_scope.py, not copied
+# is claimed to; where those two files are, also after a resumed session: write_scope._worker_files_folder).
+# The functions of that binding are imported from write_scope.py, not copied
 # (`_tool_use_id_via_meta`, `_claim_worker_entry`, `_agent_assignment_text`): they give a tool_use_id
 # or an assignment text, which this module turns into its own record (a bare cap number), where
 # write_scope's own `_resolve_worker_scope` gives its "scope" shape (mode/patterns). Also reused
@@ -315,11 +316,11 @@ def _read_cap_assignment_entry(root: Path, tool_use_id: str) -> Optional[int]:
     return cap if isinstance(cap, int) and cap > 0 else None
 
 
-def _transcript_first_prompt(transcript_path: object, agent_id: str) -> Optional[str]:
+def _transcript_first_prompt(transcript_path: object, agent_id: str, session_id: object = None) -> Optional[str]:
     """Fallback for the meta.json lookup: the assignment prompt straight out of the worker's own
     transcript -- the same lookup write_scope._scope_via_transcript uses (_agent_assignment_text),
     including agents started by a workflow script (the "computed task" record only)."""
-    return _agent_assignment_text(transcript_path, agent_id)
+    return _agent_assignment_text(transcript_path, agent_id, session_id)
 
 
 def _resolve_worker_cap(root: Path, payload: dict) -> int:
@@ -331,10 +332,10 @@ def _resolve_worker_cap(root: Path, payload: dict) -> int:
     agent_id = payload.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id:
         return _DEFAULT_CAP
-    transcript_path = payload.get("transcript_path")
+    transcript_path, session_id = payload.get("transcript_path"), payload.get("session_id")
 
     try:
-        tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id)
+        tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id, session_id)
     except Exception:  # noqa: BLE001 — a resolution failure falls back, never raises
         tool_use_id = None
     if tool_use_id:
@@ -343,7 +344,7 @@ def _resolve_worker_cap(root: Path, payload: dict) -> int:
             return cap
 
     try:
-        prompt = _transcript_first_prompt(transcript_path, agent_id)
+        prompt = _transcript_first_prompt(transcript_path, agent_id, session_id)
     except Exception:  # noqa: BLE001
         prompt = None
     if isinstance(prompt, str) and prompt:

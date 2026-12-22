@@ -15,7 +15,8 @@
 #            - `checkout -- <folder>`, `checkout .`, `restore <folder>` (working tree) with tracked changes
 #              below that folder, and `checkout -f` / `switch -f` / `--discard-changes` with tracked changes
 #              in the tree. A single file stays free; a glob or a path that does not exist counts as a
-#              folder, except a missing path that git knows as exactly one tracked file;
+#              folder, except a missing path that git knows as exactly one tracked file: in the index, or - with no
+#              index entry, as after `git rm` - in HEAD (_is_staged_deleted_file);
 #            - `stash drop`, `stash clear` always;
 #            - a forced push (`-f`, `--force`, `--force-with-lease`, `+refspec`, `--mirror`) or a delete whose
 #              target is the default branch (`origin/HEAD`, else `init.defaultBranch`, else main and master);
@@ -377,7 +378,8 @@ _FILE_MODES = ("100644", "100755", "120000")  # a regular file or a symlink; not
 def _is_folder(raw: str, base: Path, budget: _Budget) -> bool:
     """A path given to checkout/restore is a folder unless it names an existing file; a glob, a
     pathspec with magic, `.` or a path that does not exist counts as a folder -- except a missing
-    path that git knows as exactly one tracked file (see _is_deleted_tracked_file)."""
+    path that git knows as exactly one tracked file (see _is_deleted_tracked_file), in the index or,
+    for a staged deletion, in HEAD."""
     if not raw or raw.startswith(":") or any(ch in raw for ch in "*?["):
         return True
     path = Path(_to_native_path(raw))
@@ -399,7 +401,8 @@ def _is_deleted_tracked_file(raw: str, path: Path, base: Path, budget: _Budget) 
     pathspecs (the widest reading the command's own `--icase-pathspecs` or `GIT_ICASE_PATHSPECS` could
     give; globbing stays on, so a pattern word yields another name or several entries) answers with one stage-0 entry of a regular file or symlink whose path is the path itself. A
     folder (several entries, or one entry with a longer path), a pattern, an unknown or untracked
-    path, a trailing slash, a submodule, an unmerged entry, a git failure or a used-up budget: False."""
+    path, a trailing slash, a submodule, an unmerged entry, a git failure or a used-up budget: False.
+    With no entry in the index at all, HEAD is asked (_is_staged_deleted_file)."""
     if raw.endswith(("/", "\\")) or any(ch in raw for ch in "\n\r\0"):
         return False
     try:
@@ -415,7 +418,11 @@ def _is_deleted_tracked_file(raw: str, path: Path, base: Path, budget: _Budget) 
         )
     except _Unknown:
         return False
-    if result.returncode != 0 or not isinstance(result.stdout, str):
+    if not isinstance(result.stdout, str):
+        return False
+    if result.returncode == 1 and not result.stdout:  # --error-unmatch: the index has no entry for it
+        return _is_staged_deleted_file(wanted, base, budget)
+    if result.returncode != 0:
         return False
     entries = [entry for entry in result.stdout.split("\0") if entry]
     if len(entries) != 1:
@@ -423,6 +430,33 @@ def _is_deleted_tracked_file(raw: str, path: Path, base: Path, budget: _Budget) 
     meta, tab, name = entries[0].partition("\t")
     fields = meta.split(" ")
     return bool(tab) and name == wanted and len(fields) == 3 and fields[0] in _FILE_MODES and fields[2] == "0"
+
+
+def _is_staged_deleted_file(wanted: str, base: Path, budget: _Budget) -> bool:
+    """True only if HEAD holds exactly one regular file or symlink spelled like `wanted` (a path below `base`
+    that the index does not know): `git ls-tree` with a literal path, whose one entry has that very name (a
+    folder is a tree entry, a submodule a commit entry, another spelling no entry). The staged difference to
+    HEAD under case-insensitive pathspecs must be that one path too, so that no file or folder of another case
+    goes with it where the command reads its path that way. No HEAD, a git failure or a used-up budget: False."""
+    try:
+        listed = budget.run(["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", wanted], base, limit=_LOOKUP_LIMIT)
+        if listed.returncode != 0 or not isinstance(listed.stdout, str):
+            return False
+        entries = [entry for entry in listed.stdout.split("\0") if entry]
+        if len(entries) != 1:
+            return False
+        meta, tab, name = entries[0].partition("\t")
+        if not tab or name != wanted or meta.split(" ")[0] not in _FILE_MODES:
+            return False
+        staged = budget.run(
+            ["--icase-pathspecs", "diff-index", "--cached", "--name-only", "-z", "HEAD", "--", wanted],
+            base, limit=_LOOKUP_LIMIT,
+        )
+    except _Unknown:
+        return False
+    if staged.returncode != 0 or not isinstance(staged.stdout, str):
+        return False
+    return len([entry for entry in staged.stdout.split("\0") if entry]) == 1
 
 
 def _tracked_changes(paths: list[str], target: Path, budget: _Budget) -> str:

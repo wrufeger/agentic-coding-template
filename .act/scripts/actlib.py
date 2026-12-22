@@ -1199,21 +1199,45 @@ class ConfigGap(NamedTuple):
     """One part of the scaffold config.md that a project's docs/ai/config.md lacks: a whole section
     (`whole`, with every key it has) or only some rows of it (`keys`: key and the scaffold's default).
     `mark_only` is a section without keys whose mark (`<!-- act:<mark> -->`) is missing from the
-    project: under a translated heading only the mark is missing, not the section."""
+    project: under a translated heading only the mark is missing, not the section. `maybe_present`
+    is a `whole` section with keys where neither a key nor the mark was found: it may still stand
+    under a translated heading, so "missing" is not certain; `mark` is then the section's mark,
+    "" for a scaffold section without one."""
     heading: str
     keys: list[tuple[str, str]]
     whole: bool = False
     mark_only: bool = False
     mark: str = ""
+    maybe_present: bool = False
 
 
 _CONFIG_MARK_RE = re.compile(r"<!--\s*act:([a-z0-9-]+)\s*-->")
+_CONFIG_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+
+
+def _config_marks(lines: list[str]) -> list[str]:
+    """The names of the `<!-- act:<name> -->` marks in `lines`, in order. A mark that is only quoted,
+    inside a fenced code block or an inline code span, is no mark."""
+    marks: list[str] = []
+    fence = ""
+    for line in lines:
+        start = line.lstrip("\ufeff \t")
+        if fence:
+            if start.startswith(fence) and not start.strip(fence[0] + " \t"):
+                fence = ""
+            continue
+        opened = re.match(r"(`{3,}(?=[^`]*$)|~{3,})", start)
+        if opened:
+            fence = opened.group(1)
+            continue
+        marks += _CONFIG_MARK_RE.findall(_CONFIG_CODE_SPAN_RE.sub("", line))
+    return marks
 
 
 def _scaffold_sections(text: str) -> list[tuple[str, list[tuple[str, str]], list[str]]]:
     """(heading, [(key, default)], [marks]) per `## ` section of a config.md text, in file order.
-    Keys come from config_from_text() on the section's own lines, marks are the
-    `<!-- act:<name> -->` lines in it. Text before the first `## ` heading belongs to no section."""
+    Keys come from config_from_text() on the section's own lines, marks from _config_marks(), the
+    section's own mark first. Text before the first `## ` heading belongs to no section."""
     sections: list[tuple[str, list[str]]] = []
     in_fence = False
     for line in text.splitlines():
@@ -1226,22 +1250,23 @@ def _scaffold_sections(text: str) -> list[tuple[str, list[tuple[str, str]], list
     result = []
     for heading, body in sections:
         keys = list(config_from_text("\n".join(body)).items())
-        marks = [found.group(1) for line in body for found in [_CONFIG_MARK_RE.search(line)] if found]
-        result.append((heading, keys, marks))
+        result.append((heading, keys, _config_marks(body)))
     return result
 
 
 def config_scaffold_gaps(scaffold_text: str, project_text: str) -> list[ConfigGap]:
     """What the scaffold config.md has and the project's config.md lacks, by key and mark, never by
     heading words (the project's headings may be translated): the scaffold's keys minus the
-    project's, grouped by the scaffold section with their default values; every key of a section
-    missing makes it a whole missing section. A key only the project has never counts. A section
-    without keys counts as present when its mark is in the project text; one without keys and
-    without a mark is not compared. The chat shortcuts section is compared by its mark alone, never
+    project's, grouped by the scaffold section with their default values. A key only the project has
+    never counts. A section with keys is a whole missing section only when every key and its mark are
+    missing (`maybe_present`: it may stand under a translated heading); with the mark there, only its
+    rows are missing, and a missing mark alone is no gap. A section without keys counts as present when
+    its mark is in the project text; one without a mark, or with a `section-` mark, is not compared
+    (projects set up before these marks existed have the section without it). The chat shortcuts section is compared by its mark alone, never
     by `chat:` keys (a project may keep none, or only its own); with the mark missing, any `chat:`
     key counts as present."""
     project_keys = config_from_text(project_text)
-    project_marks = set(_CONFIG_MARK_RE.findall(project_text))
+    project_marks = set(_config_marks(project_text.splitlines()))
     gaps: list[ConfigGap] = []
     for heading, keys, marks in _scaffold_sections(scaffold_text):
         if "chat-shortcuts" in marks:
@@ -1254,10 +1279,12 @@ def config_scaffold_gaps(scaffold_text: str, project_text: str) -> list[ConfigGa
         elif keys:
             missing = [(key, value) for key, value in keys if key not in project_keys]
             if missing:
-                gaps.append(ConfigGap(heading, missing, whole=len(missing) == len(keys)))
+                mark = marks[0] if marks else ""
+                whole = len(missing) == len(keys) and mark not in project_marks
+                gaps.append(ConfigGap(heading, missing, whole=whole, mark=mark, maybe_present=whole))
         elif marks:
             mark = marks[0]
-            if mark in project_marks:
+            if mark in project_marks or mark.startswith("section-"):
                 continue
             gaps.append(ConfigGap(heading, [], whole=True, mark_only=True, mark=mark))
     return gaps

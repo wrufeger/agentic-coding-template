@@ -173,8 +173,10 @@ from .secret_scan import (
     _GitTimedOut,
     _check_deadline,
     _git_commit_invocations,
+    _group_add_paths,
     _repo_toplevel,
     _run_git,
+    _run_git_grouped,
     _GIT_TIMEOUT,
     _SAFE_SESSION_ID_RE,
     _TIME_BUDGET,
@@ -272,22 +274,23 @@ def _touched_lock_files(invocation: dict, deadline: float) -> "list[str]":
         if unstaged:
             candidates.extend(str(base / name) for name in unstaged.splitlines())
 
-    for entry in invocation["add_paths"]:
-        path = entry["path"]  # absolute (secret_scan._resolve_pathspec), or a `:`-magic pathspec
-        if path != _WHOLE_TREE_PATHSPEC:
-            if not path.startswith(":"):
-                candidates.append(path)  # a magic pathspec (`:/src`) is not a file name of its own
-            path_diff = _run_git(["diff", "--name-only", "--", path], toplevel, budget(), deadline)
-            if path_diff:
-                candidates.extend(str(base / name) for name in path_diff.splitlines())
+    # one git call per group of add paths, never one per operand (secret_scan._group_add_paths); each
+    # operand is absolute (secret_scan._resolve_pathspec) or a `:`-magic pathspec
+    for forced, paths in _group_add_paths(invocation["add_paths"]):
+        if paths != [_WHOLE_TREE_PATHSPEC]:
+            # a magic pathspec (`:/src`) is not a file name of its own
+            candidates.extend(path for path in paths if not path.startswith(":"))
+            for path_diff in _run_git_grouped(["diff", "--name-only"], paths, toplevel, budget, deadline):
+                if path_diff:
+                    candidates.extend(str(base / name) for name in path_diff.splitlines())
         # --full-name plus the top level: the whole tree from a subdirectory too (2026-09-27
         # review 2, C2 -- a bare `ls-files` from a subdirectory stops at that subdirectory)
-        ls_args = ["ls-files", "--others", "--full-name", "-z", "--", path]
-        if not entry["forced"]:
+        ls_args = ["ls-files", "--others", "--full-name", "-z"]
+        if not forced:
             ls_args.insert(2, "--exclude-standard")
-        untracked = _run_git(ls_args, toplevel, budget(), deadline)
-        if untracked:
-            candidates.extend(str(base / rel) for rel in filter(None, untracked.split("\0")))
+        for untracked in _run_git_grouped(ls_args, paths, toplevel, budget, deadline):
+            if untracked:
+                candidates.extend(str(base / rel) for rel in filter(None, untracked.split("\0")))
 
     touched: list[str] = []
     for name in candidates:

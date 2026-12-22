@@ -35,6 +35,9 @@ and `R-code-commit` (`.act/rules/orchestrator/30-cost.md`). The rules keep the p
   within a step the affected tests plus lint and typecheck; before each commit lint, typecheck and the test
   command (`commands` in `docs/ai/config.md`); the full or E2E suite (the fourth `commands` entry, if set) once
   before a push and after a framework or dependency update.
+- A commit that changes only documentation or records (`docs/`, Markdown) and no code, test or configuration file may
+  skip lint, typecheck and the test command; the commit report names the skip. Not where one of these commands checks
+  the docs themselves (a link check, a docs build). `secret-scan` runs on every commit.
 - Lint and typecheck belong to every step that changes code because they are cheap and catch what the affected
   tests miss: a fix can break the typecheck (a narrowing lost through a helper variable) while the tests stay
   green, and the failure would then show only in the full chain before the commit, after a build and smoke runs,

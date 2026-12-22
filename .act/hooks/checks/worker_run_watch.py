@@ -114,6 +114,7 @@ from .write_scope import (
     _read_json_object,
     _resolve_worker_scope,
     _split_glob_prefix,
+    _tool_use_id_via_meta,
 )
 
 __all__ = ["check_worker_run_watch", "note_worker_run_watch"]
@@ -511,7 +512,8 @@ def _own_scope(root: Path, payload: dict) -> Optional[dict]:
     if not scope or scope.get("mode") != "error":
         return scope
     try:
-        text = _agent_assignment_text(payload.get("transcript_path"), str(payload.get("agent_id")))
+        text = _agent_assignment_text(payload.get("transcript_path"), str(payload.get("agent_id")),
+                                      payload.get("session_id"))
         match = _SCOPE_LINE_RE.search(text) if text else None
         raw = _parse_pattern_list(match.group(1), None) if match else None
     except Exception:  # noqa: BLE001
@@ -701,9 +703,7 @@ def _caller_tool_use_id(payload: dict) -> Optional[str]:
     transcript, agent = payload.get("transcript_path"), payload.get("agent_id")
     if not isinstance(transcript, str) or not transcript or not isinstance(agent, str) or not _SAFE_ID_RE.match(agent):
         return None
-    meta = _read_json_object(Path(transcript).with_suffix("") / "subagents" / f"agent-{agent}.meta.json")
-    value = meta.get("toolUseId") if meta else None
-    return value if isinstance(value, str) and value else None
+    return _tool_use_id_via_meta(transcript, agent, payload.get("session_id"))
 
 
 def _other_workers(root: Path, payload: dict) -> int:

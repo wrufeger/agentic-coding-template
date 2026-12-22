@@ -702,8 +702,15 @@ into the system temp directory and never directly under `.act-local/`. Work with
 report, feedback intake) takes `.act-local/tmp/<YYYYMMDD>-<slug>/` (date in digits, no hyphens); `act-local-tidy`
 clears it after 7 days like any entry whose name does not start with an open task's id. The orchestrator removes a task's folders when
 it commits the task (`python .act/scripts/act_local_tidy.py --task <id>`); whoever made a folder removes it earlier, a
-dated one with `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` (exactly that folder, any age; another
-name is a usage error, exit 2).
+dated or task folder with `python .act/scripts/act_local_tidy.py --folder <YYYYMMDD>-<slug>` or `--folder <task-id>-<slug>`
+(exactly that folder, any age, also while the task is open; `<task-id>` is T, B, Q or U, digits and an optional letter;
+another name, a bare id included, is a usage error, exit 2).
+An entry directly under `.act-local/` that no template script creates is cleared after 7 days as well, except an env
+file (`.env`, `.env.<x>`, `<x>.env`, any letter case), a folder holding one at any depth, and an entry whose path
+`.act-local/<name>` stands in a document (*.md in the project root and below `docs/`, without
+`docs/ai/work/`, `docs/ai/inbox/`, `node_modules` and dot folders; an unreadable document keeps it). The listing names
+what is kept and why; `act-local-keep` keeps an entry for good. The session-start line names the unknown entries it
+removed or would remove.
 Git run in a subfolder that is not a repository of its own acts on the project's repository: set
 `GIT_CEILING_DIRECTORIES` to the throwaway folder (`.act-local/tmp/<name>`), or call git only on a repository of its
 own; a worker's git probe follows `R-role-worker` (`git init` first, stop unless `git rev-parse --show-toplevel`

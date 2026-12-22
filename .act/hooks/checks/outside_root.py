@@ -25,6 +25,18 @@
 #          the read tools of the IDE server's known list, whose path arguments `ide-mcp` hands to
 #          this check as a Read.
 #
+#          Forms read as no place, each a positive pattern, everything else is judged:
+#            - the literal operands of a Bash command whose program word is exactly `tr` (two character sets;
+#              tr opens no file). Its redirections and every other command are judged (_without_tr_operands);
+#            - on Windows, `NAME=/mnt/<x>/...` (a literal value, a statement of its own at the start of the line,
+#              only literal assignments in front of it) is read as drive <X>: when
+#              every occurrence of NAME in the call is that assignment or a plain `$NAME` / `${NAME}` in the command
+#              line of a `wsl`/`wsl.exe` call; the value is then judged like any path, at the assignment and at each
+#              use (_with_wsl_variables). Otherwise the word stays a path below `/mnt`, and the refusal says to write
+#              the path out as an argument of wsl.
+#          `curl -F name=<path` and `--form name=<path` read the file, like `name=@path` (`<-` is stdin,
+#          `--form-string` is text).
+#
 #          Two readings of a path word. The file tools expand nothing, so their path is taken
 #          literally (`$x`, `{a,b}` and `%X%` are plain characters) and `x/..` is cut out as text, as
 #          Windows and Node do; a Glob/Grep pattern is read per `{a,b}` alternative. In the shell a
@@ -193,6 +205,7 @@ from .secret_read import (
 )
 from .shell_targets import (
     _GIT_WRITES_WORKER_SCOPE,
+    _RESERVED_PREFIXES,
     _SEPARATOR_OPS,
     _SHELL_NAMES,
     _ansi_c_unquote,
@@ -205,6 +218,8 @@ from .shell_targets import (
     _resolve_path,
     _shell_tokens,
     _to_native_path,
+    _WRAPPER_COMMANDS,
+    _WSL_MOUNT_RE,
     _wsl_command_line,
     _wsl_native_word,
 )
@@ -1879,7 +1894,45 @@ def _read_candidates(
                 if match.start() in plain and not _FILE_URL_RE.match(literal.strip()):
                     continue  # the argument of a URL or path normalisation: text, no read
                 found.append((literal, True))
+    if name == "curl":
+        found.extend(
+            (path, False) for path in _curl_form_reads(args)
+            if _looks_like_path(path, variables=(not powershell, cmd_text))
+        )
     return found
+
+
+# `-F` alone or behind curl's short options that take no value (`-sF`): an `F` behind one that takes a value
+# (`-d'F=x'`, `-H'F: x'`) belongs to that value.
+_CURL_FORM_CLUSTER_RE = re.compile(r"-[#0-46aBfgGiIjJklLMnNOpqRsSvVZ]*F")
+
+
+def _curl_form_reads(args: list[str]) -> list[str]:
+    """The files `curl` reads for a form part `name=<path` (`-F`, attached or clustered, `--form`, `--form=`): the
+    part's content comes from that file, as with `name=@path`, whose value the word scan already sees. A
+    `;type=...` (or other) parameter and quotes around the name are cut off; `<-` is standard input.
+    `--form-string` takes its value as text."""
+    values: list[str] = []
+    for index, word in enumerate(args):
+        value = None
+        if word == "--form":
+            value = args[index + 1] if index + 1 < len(args) else None
+        elif word.startswith("--form="):
+            value = word[len("--form="):]
+        elif (match := _CURL_FORM_CLUSTER_RE.match(word)):
+            value = word[match.end():] or (args[index + 1] if index + 1 < len(args) else None)
+        if value is not None:
+            values.append(value)
+    paths: list[str] = []
+    for value in values:
+        _name, equals, content = value.partition("=")
+        if not equals or not content.startswith("<"):
+            continue
+        path = content[1:].strip()
+        path = path[1:].split('"')[0] if path.startswith('"') else path.split(";")[0].rstrip()
+        if path and path != "-":
+            paths.append(path)
+    return paths
 
 
 # --- writes that can create the marker folder ---------------------------------------------------
@@ -2861,8 +2914,327 @@ def _bodies_run_by_eval(command: str) -> str:
     return "".join("\n" + body for body in extra)
 
 
+# --- words of a Bash line with their place in the text ------------------------------------------
+#
+# The word lists of the shared lexer hand back the operand of a redirection among the arguments and say nothing
+# about where a word stood. The two forms read as no place (`tr` operands, a `/mnt` variable for wsl) need both, so
+# this reader goes over the text once more. It knows only what it can read for sure: anything else (a heredoc, a
+# backtick, arithmetic, an unbalanced quote or parenthesis) makes it give up, and the line is judged as it stands.
+
+_DOLLAR_NAME_RE = re.compile(r"\$(?:\{(?P<braced>[A-Za-z_]\w*)\}|(?P<plain>[A-Za-z_]\w*))")
+
+
+class _Unread(Exception):
+    """The line holds syntax _LineReader does not read."""
+
+
+@dataclass
+class _LineWord:
+    start: int
+    end: int = 0
+    value: str = ""  # quotes and escapes removed; only meaningful for a literal word
+    literal: bool = True  # no expansion and no substitution in it
+    uses: list = field(default_factory=list)  # (start, end, name) of each plain `$name` / `${name}` the shell expands
+
+
+class _LineReader:
+    """The simple commands of a Bash line, each as its words without the operands of its redirections."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.commands: list[list[_LineWord]] = []
+        # A redirection with no program word in front of it (`< f tr a b`, `{ ...; } < f`, `( ... ) < f`,
+        # `done < f`): the word lists take its target for a program, which is never judged.
+        self.loose_redirect = False
+
+    def read(self, index: int = 0, closer: str = "") -> int:
+        text = self.text
+        words: list[_LineWord] = []
+        target_next = False
+        while index < len(text):
+            char = text[index]
+            if char in " \t\r":
+                index += 1
+            elif char == "#":
+                end = text.find("\n", index)
+                index = len(text) if end < 0 else end
+            elif char in "<>" and not text.startswith(("<(", ">("), index):
+                if text.startswith("<<", index) and not text.startswith("<<<", index):
+                    raise _Unread
+                index += 3 if text.startswith("<<<", index) else 1
+                if not text.startswith("<<<", index - 3) and index < len(text) and text[index] in ">&|":
+                    index += 1
+                target_next = True
+                self.loose_redirect = self.loose_redirect or _program_at(text, words) is None
+            elif text.startswith("&>", index):
+                index += 3 if text.startswith("&>>", index) else 2
+                target_next = True
+                self.loose_redirect = self.loose_redirect or _program_at(text, words) is None
+            elif char == "(" and index and text[index - 1] == "=":  # an array: its words are values, no command
+                raise _Unread
+            elif char in ";&|\n(":
+                if words:
+                    self.commands.append(words)
+                words, target_next = [], False
+                index = self.read(index + 1, ")") if char == "(" else index + 1
+            elif char == ")":
+                if closer != ")":
+                    raise _Unread
+                if words:
+                    self.commands.append(words)
+                return index + 1
+            else:
+                word, index = self._word(index)
+                raw = text[word.start:word.end]
+                if target_next:
+                    target_next = False
+                elif not (index < len(text) and text[index] in "<>" and re.fullmatch(r"\d+|\{\w+\}", raw)):
+                    words.append(word)  # else the descriptor of the redirection behind it
+        if closer:
+            raise _Unread
+        if words:
+            self.commands.append(words)
+        return index
+
+    def _word(self, index: int) -> tuple[_LineWord, int]:
+        text = self.text
+        word = _LineWord(index)
+        value: list[str] = []
+        while index < len(text):
+            char = text[index]
+            if char in "<>" and index == word.start:  # a process substitution
+                word.literal = False
+                index = self.read(index + 2, ")")
+            elif char in " \t\r\n;&|()<>":
+                break
+            elif char == "'":
+                end = text.find("'", index + 1)
+                if end < 0:
+                    raise _Unread
+                value.append(text[index + 1:end])
+                index = end + 1
+            elif char == "\\":
+                value.append(text[index + 1:index + 2])
+                index += 2
+            elif char == '"':
+                index = self._quoted(index + 1, word, value)
+            elif char == "`":
+                raise _Unread
+            elif text.startswith("$'", index):
+                end = index + 2
+                while end < len(text) and text[end] != "'":
+                    end += 2 if text[end] == "\\" else 1
+                if end >= len(text):
+                    raise _Unread
+                value.append(text[index + 2:end])
+                index = end + 1
+            elif char == "$":
+                index = self._dollar(index, word, value)
+            else:
+                value.append(char)
+                index += 1
+        word.end = index
+        word.value = "".join(value)
+        return word, index
+
+    def _quoted(self, index: int, word: _LineWord, value: list[str]) -> int:
+        text = self.text
+        while index < len(text):
+            char = text[index]
+            if char == '"':
+                return index + 1
+            if char == "`":
+                raise _Unread
+            if char == "\\" and text[index + 1:index + 2] in ("$", "`", '"', "\\"):
+                value.append(text[index + 1])
+                index += 2
+            elif char == "$":
+                index = self._dollar(index, word, value)
+            else:
+                value.append(char)
+                index += 1
+        raise _Unread
+
+    def _dollar(self, index: int, word: _LineWord, value: list[str]) -> int:
+        text = self.text
+        if text.startswith("$((", index):
+            raise _Unread
+        if text.startswith("$(", index):
+            word.literal = False
+            return self.read(index + 2, ")")
+        match = _DOLLAR_NAME_RE.match(text, index)
+        if match:
+            word.literal = False
+            word.uses.append((index, match.end(), match.group("braced") or match.group("plain")))
+            return match.end()
+        if text.startswith("${", index):
+            end = text.find("}", index)
+            if end < 0 or any(char in text[index + 2:end] for char in "{'\"`$("):
+                raise _Unread
+            word.literal = False
+            return end + 1
+        following = text[index + 1:index + 2]
+        if following and (following in "?#@*!$-" or following.isalnum()):
+            word.literal = False
+            return index + 2
+        value.append("$")
+        return index + 1
+
+
+def _line_commands(text: str) -> Optional[_LineReader]:
+    """`text` (line continuations joined) read by _LineReader, or None when it gives up."""
+    reader = _LineReader(text)
+    try:
+        reader.read()
+    except (_Unread, RecursionError):
+        return None
+    return reader
+
+
+def _program_at(text: str, words: list[_LineWord]) -> Optional[int]:
+    """Index of the program word of one command of _LineReader, behind assignments, reserved words and wrapper
+    commands with their numbers (`timeout 5`). None when a wrapper has an option, whose value could be taken for
+    the program, when the wrapper is `parallel` (it hands its words to a shell), or when no word is left."""
+    wrapped = False
+    for index, word in enumerate(words):
+        raw = text[word.start:word.end]
+        if _ASSIGNMENT_RE.match(raw) or raw in _RESERVED_PREFIXES:
+            continue
+        if wrapped and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", raw):
+            continue
+        if raw.startswith("-"):
+            return None
+        name = _command_name(raw)
+        if name not in _WRAPPER_COMMANDS:
+            return index
+        if name == "parallel":
+            return None
+        wrapped = True
+    return None
+
+
+_TR_REDEFINED_RE = re.compile(r"(?<![\w-])(?:function\s+tr(?![\w-])|tr\s*\(\s*\)|alias\s[^;\n]*(?<![\w-])tr=|hash\s+-p|BASH_CMDS|BASH_ALIASES)")
+
+
+def _without_tr_operands(command: str) -> str:
+    """`command` with the literal operands of every command whose program word is exactly `tr` blanked: tr takes
+    two character sets (`tr / _`) and opens no file. Its redirections stay where they are, and so does every word
+    with a variable or a substitution. A line that defines its own `tr`, and one with a redirection that stands
+    behind no program word, stays as it is."""
+    if "tr" not in command:
+        return command
+    text = _join_line_continuations(command)
+    if _TR_REDEFINED_RE.search(text):
+        return command
+    reader = _line_commands(text)
+    if reader is None or reader.loose_redirect:
+        return command
+    chars = list(text)
+    changed = False
+    for words in reader.commands:
+        at = _program_at(text, words)
+        if at is None or words[at].value != "tr" or not words[at].literal:
+            continue
+        for word in words[at + 1:]:
+            if word.literal:
+                chars[word.start:word.end] = " " * (word.end - word.start)
+                changed = True
+    return "".join(chars) if changed else command
+
+
+_WSL_VALUE_RE = re.compile(r"/mnt/[A-Za-z](?:/[\w .+,@=:%^-]*)*")
+# Variables the shell itself reads, so that a use of them is not written in the line.
+_SHELL_READ_NAMES = frozenset({
+    "_", "CDPATH", "DIRSTACK", "ENV", "FUNCNAME", "GLOBIGNORE", "GROUPS", "HISTFILE", "HOME", "IFS", "OLDPWD", "PATH",
+    "PIPESTATUS", "PS4", "PWD", "SHELL", "TMPDIR",
+})
+# What may stand in front of such an assignment: blanks, comments and assignments of literal values (`export` too),
+# each of which runs in any case. And what may end it: the line, `;` or `&&`, not a pipe, `&` or `||`.
+_LEADING_ASSIGNMENTS_RE = re.compile(
+    r"(?:\s|#[^\n]*\n|(?:export[ \t]+)?[A-Za-z_]\w*=(?:'[^']*'|\"[^\"$`\\]*\"|[\w./:,@+=%^-])*[ \t]*(?:;|&&|\n))*"
+)
+_STATEMENT_END_RE = re.compile(r"[ \t\r]*(?:;|&&|\n)")
+_HIDDEN_USE_RE = re.compile(
+    r"(?<![\w./-])(?:eval|source|allexport|IFS)(?![\w./-])|(?<![\w-])set\s+-\w*a|(?:^|[;&|({\n])[ \t]*\.[ \t]"
+)
+
+
+def _wsl_line_words(text: str, words: list[_LineWord]) -> list[_LineWord]:
+    """The words of one command that belong to what a `wsl`/`wsl.exe` call runs inside WSL: its command line and
+    the value of `--cd`. Empty for any other command."""
+    at = _program_at(text, words)
+    if at is None or words[at].value.lower() not in ("wsl", "wsl.exe"):
+        return []
+    args = words[at + 1:]
+    values = [word.value if word.literal else text[word.start:word.end] for word in args]
+    parsed = _wsl_command_line(values)
+    if parsed is None:
+        return []
+    start = len(values) - len(parsed[0])
+    line = args[start:]
+    if "--cd" in values[:start]:
+        line = args[values.index("--cd") + 1:][:1] + line
+    return line
+
+
+def _with_wsl_variables(command: str) -> str:
+    """`command` with each variable that only carries a drive path into wsl written out: `P=/mnt/d/x; wsl cat
+    "$P"` reads like `P='D:/x'; wsl cat "/mnt/d/x"`, so both scans judge the value as drive D: and each use as wsl
+    reads it (a `..` behind the variable included). Only on Windows, and only when the assignment is a statement of
+    its own at the start of the line (only other literal assignments before it) with a literal value, the name is no variable of the environment or one the shell reads itself, and
+    every occurrence of the name in the line is that assignment or a plain `$NAME` / `${NAME}` in the command line
+    of a wsl call, at least one of them. The value is written in as it is, so an unquoted use splits at a blank as
+    the shell does. Anything else leaves the line as it is."""
+    if sys.platform != "win32" or "/mnt/" not in command:
+        return command
+    text = _join_line_continuations(command)
+    if _HIDDEN_USE_RE.search(text):
+        return command
+    reader = _line_commands(text)
+    if reader is None:
+        return command
+    commands = reader.commands
+    uses: dict[tuple[int, int], str] = {}
+    for words in commands:
+        for word in _wsl_line_words(text, words):
+            uses.update({(start, end): name for start, end, name in word.uses})
+    environment = {key.upper() for key in os.environ}
+    edits: list[tuple[int, int, str]] = []
+    for words in commands:
+        if not all(_ASSIGNMENT_RE.match(text[word.start:word.end]) for word in words):
+            continue
+        if not (_LEADING_ASSIGNMENTS_RE.fullmatch(text, 0, words[0].start)
+                and _STATEMENT_END_RE.match(text, words[-1].end)):
+            continue  # it may not have run, or not yet, when the variable is used
+        for word in words:
+            name, _equals, value = word.value.partition("=")
+            if (
+                not word.literal or not text.startswith(f"{name}=", word.start) or not _WSL_VALUE_RE.fullmatch(value)
+                or name.upper() in environment or name.upper() in _SHELL_READ_NAMES or name.upper().startswith("BASH")
+            ):
+                continue
+            own = [(start, end) for (start, end), used in uses.items() if used == name]
+            occurrences = [
+                match.span() for match in re.finditer(rf"(?<![A-Za-z0-9_]){name}(?![A-Za-z0-9_])", text)
+                if not word.start <= match.start() < word.end
+            ]
+            covered = all(any(start <= at and to <= end for start, end in own) for at, to in occurrences)
+            if not own or len(occurrences) != len(own) or not covered:
+                continue
+            edits.append((word.start, word.end, f"{name}='{_wsl_native_word(value)}'"))
+            edits.extend((start, end, value) for start, end in own)
+    for start, end, new in sorted(edits, reverse=True):
+        text = text[:start] + new + text[end:]
+    return text if edits else command
+
+
 def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Parse) -> None:
     powershell = tool == "PowerShell"
+    if not powershell:
+        try:
+            command = _with_wsl_variables(command)  # both scans below read the drive the value stands for
+        except Exception as exc:  # noqa: BLE001 - the line as typed is scanned, the call is refused
+            judge.scanner_failed(exc)
     whole = command  # the write scan below reads the program a quoted heredoc feeds to an interpreter, like `-c`/`-e`
     # The text of a quoted heredoc is never run; cut out first, so that a line of the command that
     # does not tokenize cannot push a scanner into reading the body as commands (`<id>` in a commit
@@ -2931,6 +3303,10 @@ def _shell_findings(judge: _Judge, tool: str, command: str, cwd: str, parse: Par
         # The inside of a shell arithmetic expression is no command line (PowerShell has none of that syntax).
         shell_text = command if powershell else _without_url_loop_words(_without_arithmetic(command))
         if not powershell:
+            try:
+                shell_text = _without_tr_operands(shell_text)
+            except Exception:  # noqa: BLE001 - the operands are judged then, as any word
+                pass
             try:
                 shell_text = _without_pattern_words_in_text_heredocs(shell_text)
             except Exception:  # noqa: BLE001 - the text is read whole then, as before
@@ -3015,6 +3391,17 @@ def _message(
     return f"{lead} {what}{more}{hint} {ways}"
 
 
+def _mnt_hint(found: list[_Finding]) -> str:
+    """For a refused `/mnt/<x>/...` word of a shell command on Windows: the allowed form. There it is a path below
+    `/mnt`; drive <X>: it is only inside wsl."""
+    if sys.platform != "win32" or not any(_WSL_MOUNT_RE.match(item.raw) for item in found):
+        return ""
+    return (
+        " `/mnt/<x>/...` is a Windows drive only inside WSL: write the path out as an argument of wsl "
+        "(`wsl <command> /mnt/<x>/...`)."
+    )
+
+
 def _unchecked_message(reasons: list[str], tool: str, found: list[_Finding]) -> str:
     if not found:
         named = ""
@@ -3065,6 +3452,8 @@ def check_outside_root(payload: dict) -> int:
     if not judge.found:
         return 0
     hint = _url_loop_hint(shell[1], judge.found) if shell is not None and tool != "PowerShell" else ""
+    if shell is not None:
+        hint += _mnt_hint(judge.found)
     message = _message(judge.found, tool, mode, hint, places)
     if mode == "warn":
         # the incident log counts a hit only when the call wrote (a read outside is a hint nobody needs to act on);

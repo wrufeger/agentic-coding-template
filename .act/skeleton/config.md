@@ -10,6 +10,7 @@ belong in the environment, which overrides this file for that run and never the 
 session start names every environment override that is active (names only, never values).
 
 ## Project
+<!-- act:section-project -->
 
 | Key | Value |
 | :--- | :--- |
@@ -55,6 +56,7 @@ without one. The IDs are `T<n>` (task), `B<n>` (backlog item), `Q<n>`
 (question) and `U<n>` (todo for you); a report or note has none.
 
 ## Scope
+<!-- act:section-scope -->
 
 | Key | Value |
 | :--- | :--- |
@@ -99,6 +101,7 @@ is left out. To undo it set `profile` to `full` and `exclude` to `none`: the nex
 copies and import lines back.
 
 ## Status line
+<!-- act:section-status-line -->
 
 Claude Code's status line (`statusLine` in `.claude/settings.json`) shows only what is new, for
 example `act · new: 1 question, 2 todos, /act-update · ctx 260k/250k`: every open question for you
@@ -132,6 +135,7 @@ is idle, `background_tasks` in the `Stop` hook gives `WAIT` or `IDLE`, and the `
 line as before and records nothing.
 
 ## Board
+<!-- act:section-board -->
 
 | Key | Value |
 | :--- | :--- |
@@ -150,6 +154,7 @@ section for tasks assigned to others (`for:` in the task header); with `shared` 
 committed boards. Empty means `on` with `mode: team`, `off` otherwise.
 
 ## Inbox
+<!-- act:section-inbox -->
 
 | Key | Value |
 | :--- | :--- |
@@ -187,6 +192,7 @@ and one whose open part names another open entry's id in backticks (it waits on 
 asks you once, for all of them, whether to keep, update, archive or ask about each.
 
 ## Output depth
+<!-- act:section-output-depth -->
 
 | Key | Value |
 | :--- | :--- |
@@ -212,6 +218,7 @@ means its text, and the prompt hook hands that text to the assistant with the me
 <abbreviation> = <text>`). The prefix keeps them apart from the settings on this page.
 
 ## Session length
+<!-- act:section-session-length -->
 
 | Key | Value |
 | :--- | :--- |
@@ -261,6 +268,7 @@ the task's `started:` time counts instead); or an open inbox todo or question na
 and notes do not count). A missing or malformed value counts as the default.
 
 ## Dependencies
+<!-- act:section-dependencies -->
 
 | Key | Value |
 | :--- | :--- |
@@ -272,6 +280,7 @@ run (a journal entry titled `act-deps: ...`) is older than 30 days; `once` inste
 inbox entry right after `init` asking to run `act-deps`, then only on request; `never` does neither — the skill itself still runs on explicit request either way.
 
 ## Docs audit
+<!-- act:section-docs-audit -->
 
 | Key | Value |
 | :--- | :--- |
@@ -287,6 +296,7 @@ inbox entry right after `init` asking to run `act-deps`, then only on request; `
 `**` for any depth) that `act-audit-docs` leaves out, such as folders of result data or generated files.
 
 ## Git hosting
+<!-- act:section-git-hosting -->
 
 | Key | Value |
 | :--- | :--- |
@@ -309,6 +319,7 @@ this keeps a global token from going to a foreign host. Without it reads run wit
 `http://` gets the same treatment until its address is `https://`.
 
 ## Formats
+<!-- act:section-formats -->
 
 | Key | Value |
 | :--- | :--- |
@@ -330,6 +341,7 @@ file; `act-release` keeps the notes in the tag and the release entry) \| `off`. 
 `with-toc` \| `minimal` (read by `init` when it writes the README, and by `act-audit-docs`).
 
 ## Checks
+<!-- act:section-checks -->
 
 Each check below runs before the action it names; `block` refuses the action, `warn` allows it
 with a note, `off` skips the check entirely. A check that only ever notes (marked "never
@@ -378,6 +390,7 @@ refuses") treats `block` as `warn`.
 | `own-rules-review` | warn | `act-doctor` and `act-update` only, never refuses: a local skill that overrides a template skill of the same name without `doctor.py --accept skill:<name>`, and after an update one bundled inbox question that sets the new and changed rules and skills of the update against the project's own rules, overrides and skills; `block` counts as `warn`, `off` skips both |
 
 ## Logging
+<!-- act:section-logging -->
 
 | Key | Value |
 | :--- | :--- |
@@ -389,6 +402,7 @@ project root (not versioned) — to follow along live, e.g. in a second terminal
 `log-level`: `DEBUG` \| `INFO` \| `WARN` \| `ERROR`. Details: `.act/rules/topics/logging.md`.
 
 ## Feedback
+<!-- act:section-feedback -->
 
 | Key | Value |
 | :--- | :--- |
@@ -407,6 +421,7 @@ local (`.act-local/feedback/sent/`, gitignored) — the journal gets one entry p
 random project id (a reply address only if you name one). Details: `.act/rules/topics/feedback.md`.
 
 ## Update
+<!-- act:section-update -->
 
 | Key | Value |
 | :--- | :--- |
@@ -468,6 +483,7 @@ merged, word for word, with a monthly overview `archive/YYYY-MM.md` of one line 
 missing or malformed value counts as `30d 300`; in team mode the note appears only on the default branch.
 
 ## Tips
+<!-- act:section-tips -->
 
 | Key | Value |
 | :--- | :--- |

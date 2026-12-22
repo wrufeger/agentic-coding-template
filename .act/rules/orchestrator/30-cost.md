@@ -81,7 +81,8 @@ summary: pathspec-only commits; tiered checks, full suite before a push, nothing
 Only accepted work gets committed, with no separate request, whatever the tool's default says. It is
 staged by pathspec — never `git add -A`, `git add .` or `git commit -a`. Checks run in tiers, each
 where the project has it set up and no rule suspends it: within a step the affected tests plus lint and typecheck;
-before each commit lint, typecheck and the test command; the full or E2E suite once before a push and after a
+before each commit lint, typecheck and the test command (a commit of documentation or records alone may skip
+them and says so, unless they check the docs; the secret check always runs); the full or E2E suite once before a push and after a
 framework or dependency update. A red test is re-run alone, never the whole suite; while one stays red, nothing is
 committed or pushed (`R-code-checks-intact`). The `reviewer` runs once per task before acceptance, not after every
 step, and ends with `ALLOW`, `CONDITIONAL` or `BLOCK` (`act-commit`); for a trivial change the orchestrator skips it

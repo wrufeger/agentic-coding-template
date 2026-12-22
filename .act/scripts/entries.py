@@ -285,13 +285,14 @@ STARTED_RE = re.compile(r"(?im)^started:\s*(\S+)\s*$")
 # A task's versioned "finished:" header field, written by `archive` once the task is accepted.
 FINISHED_RE = re.compile(r"(?im)^finished:")
 
-# Solo-mode id assignment (cmd_new) is guarded by a short-lived lock file under .act-local/, so two
-# processes started at the same instant never compute the same "next free id" from the same disk
-# snapshot. _LOCK_TIMEOUT is how long a waiter tries before giving up and proceeding anyway (a
+# Id assignment (new, assign) and whatever moves or removes entry files (archive, compact) are guarded
+# by a short-lived lock file under .act-local/, so two processes started at the same instant never
+# compute the same "next free id" from the same disk snapshot, nor from one that misses an entry
+# just being moved. _LOCK_TIMEOUT is how long a waiter tries before giving up and proceeding anyway (a
 # collision at that point is exceedingly unlikely — the critical section is a handful of file
 # reads plus one exclusive create — and entries.py check/doctor.py catch it either way, see
 # find_duplicate_ids()). _LOCK_STALE_AFTER reclaims a lock file left behind by a process that died
-# inside the critical section instead of blocking every future `new` forever.
+# inside the critical section instead of blocking every later run forever.
 _LOCK_PATH = Path(".act-local/entries.lock")
 _LOCK_TIMEOUT = 5.0
 _LOCK_STALE_AFTER = 30.0
@@ -749,8 +750,10 @@ def _create_unique(entry_dir: Path, filename: str, text: str) -> Path:
 
 class _EntriesLock:
     """A short-lived, cooperative lock at .act-local/entries.lock — wraps id assignment plus file
-    creation in cmd_new() so two `entries.py new` processes started at (nearly) the same instant
-    never read the same "highest id so far" and hand out the same number. Best-effort: on a
+    creation (create_entry(), cmd_assign()) so two processes started at (nearly) the same instant
+    never read the same "highest id so far" and hand out the same number, and the moves of
+    cmd_archive()/cmd_compact(), so that reading never misses an entry on its way. Not reentrant:
+    a holder must not call one of these. Best-effort: on a
     timeout it proceeds without the lock rather than hanging or failing outright — a collision at
     that point is still caught by check()/doctor.py, just not prevented."""
 
@@ -771,7 +774,8 @@ class _EntriesLock:
                 os.close(fd)
                 self._held = True
                 return self
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
+                # PermissionError: Windows answers so while the holder's unlink of the file is still pending
                 try:
                     if time.time() - self.path.stat().st_mtime > _LOCK_STALE_AFTER:
                         self.path.unlink(missing_ok=True)
@@ -1141,34 +1145,35 @@ def cmd_assign(root: Path) -> int:
 
     assigned: list[tuple[str, Path, Path]] = []
     unreadable: list[Path] = []
-    # "question" and "todo" share actlib.INBOX_DIR (task and backlog have a directory each), so a
-    # file there is only handed an id of its own kind (actlib.inbox_kind()) — a report or note never
-    # gets one, and a todo is never mistaken for a question.
-    for kind in KIND_PREFIX:
-        entry_dir = root / KIND_DIR[kind]
-        if not entry_dir.is_dir():
-            continue
-        candidates: list[tuple[str, str, Path]] = []
-        for path in sorted(entry_dir.glob("*.md")):
-            if path.name.lower() == "readme.md":
+    with _EntriesLock(root):
+        # "question" and "todo" share actlib.INBOX_DIR (task and backlog have a directory each), so a
+        # file there is only handed an id of its own kind (actlib.inbox_kind()) — a report or note never
+        # gets one, and a todo is never mistaken for a question.
+        for kind in KIND_PREFIX:
+            entry_dir = root / KIND_DIR[kind]
+            if not entry_dir.is_dir():
                 continue
-            text = _safe_read(path)
-            if text is None:
-                unreadable.append(path)
-                continue
-            if kind in actlib.INBOX_KINDS and actlib.inbox_kind(text) != kind:
-                continue
-            if _entry_id(text) is not None:
-                continue
-            created = board.CREATED_RE.search(actlib.header_block(text))
-            candidates.append((created.group(1).strip() if created else "", path.name, path))
-        # several entries awaiting a number get it in the order they were created, then by name
-        for _created, _name, path in sorted(candidates):
-            entry_id = _next_id(root, kind)
-            if not _insert_id(path, entry_id, actlib.writes_frontmatter(kind)):
-                continue
-            new_path = _rename_with_id(path, entry_id)
-            assigned.append((entry_id, path, new_path))
+            candidates: list[tuple[str, str, Path]] = []
+            for path in sorted(entry_dir.glob("*.md")):
+                if path.name.lower() == "readme.md":
+                    continue
+                text = _safe_read(path)
+                if text is None:
+                    unreadable.append(path)
+                    continue
+                if kind in actlib.INBOX_KINDS and actlib.inbox_kind(text) != kind:
+                    continue
+                if _entry_id(text) is not None:
+                    continue
+                created = board.CREATED_RE.search(actlib.header_block(text))
+                candidates.append((created.group(1).strip() if created else "", path.name, path))
+            # several entries awaiting a number get it in the order they were created, then by name
+            for _created, _name, path in sorted(candidates):
+                entry_id = _next_id(root, kind)
+                if not _insert_id(path, entry_id, actlib.writes_frontmatter(kind)):
+                    continue
+                new_path = _rename_with_id(path, entry_id)
+                assigned.append((entry_id, path, new_path))
 
     for path in unreadable:
         print(f"entries: cannot read {_rel(path, root)} (not valid UTF-8) — skipped", file=sys.stderr)
@@ -1864,6 +1869,14 @@ def _open_entries_naming_task(root: Path, task_id: str) -> list[tuple[str, str]]
 
 
 def cmd_archive(root: Path, ref: str) -> int:
+    # Held from finding the entry until it has left its place and the links to it are rewritten: a `new`
+    # in between would miss the entry and hand out its number again, and another `archive` would write
+    # into a file this one has planned from.
+    with _EntriesLock(root):
+        return _archive_locked(root, ref)
+
+
+def _archive_locked(root: Path, ref: str) -> int:
     try:
         entry = _find_archivable(root, ref)
         plan = plan_archive(root, entry)
@@ -2381,6 +2394,13 @@ def _targets_of(items: list[CompactItem]) -> dict[str, tuple[str, str]]:
 
 
 def cmd_compact(root: Path, plan_only: bool, today: Optional[date] = None) -> int:
+    if plan_only:  # writes nothing
+        return _compact(root, plan_only, today)
+    with _EntriesLock(root):
+        return _compact(root, plan_only, today)
+
+
+def _compact(root: Path, plan_only: bool, today: Optional[date]) -> int:
     today = today or date.today()
     candidates, notes, kept = plan_compact(root, today)
     archive = root / ARCHIVE_DIR

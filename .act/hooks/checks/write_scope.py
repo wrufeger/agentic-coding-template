@@ -28,6 +28,16 @@
 # for what happens then (it is fail-closed only when scoping is demonstrably in use nearby, not
 # unconditionally).
 #
+# Where those files are (_worker_files_folder, _worker_files_folders; every reader of them uses these): normally
+# <transcript_path-without-".jsonl">/subagents/. That place is looked at first. After a resumed session (reported
+# for a remote-control one) the transcript the payload names may lie in a subfolder of the session folder, and the
+# files elsewhere below it. Only when nothing is at the first place: the session folder is the nearest folder above
+# the transcript that is named like the session (payload session_id, else the transcript's name), else the folder of
+# that name beside the transcript; a `subagents` folder at most _SEARCH_DEPTH levels below it that holds this agent's
+# files is taken when exactly one does. No link is followed, nothing outside the session folder is read, and the
+# search is bounded (_SEARCH_ENTRIES, _SEARCH_SECONDS); a spent limit or an unreadable folder leaves the worker
+# unbound, as two hits or none do.
+#
 # Copilot writes none of those files and puts no transcript path into the payload of a worker's call (only
 # `agent_id`, `agent_type` and `session_id`). There a start also stores its role and host (_registration_scope),
 # and the first call of the worker claims the one open entry of its session that names its role and has no
@@ -85,11 +95,13 @@ import glob
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import actlib
 
@@ -120,7 +132,7 @@ __all__ = [
     "_scope_via_meta", "_scope_via_transcript", "_resolve_worker_scope", "_tool_use_id_via_meta",
     "_claim_worker_entry", "_registration_scope", "_OVERLAP_ENTRY_TTL", "_start_role",
     "_WORKFLOW_TASK_RE", "_WORKFLOW_SCAN_LINES", "_record_content", "_workflow_task_text",
-    "_agent_assignment_text",
+    "_agent_assignment_text", "_worker_files_folder", "_worker_files_folders",
     "_normalize_candidate_path", "_within_scratchpad", "_names_throwaway_place", "_throwaway_way_out", "_offending_hint", "_matches_scope", "_live_glob_pattern", "_shell_expansion_escapes",
     "_write_scope_message", "_INLINE_DYNAMIC_RE", "_inline_target_offends", "_inline_hint",
     "check_worker_write_scope",
@@ -1036,25 +1048,155 @@ def _recent_restricted_scope_registered(root: Path) -> bool:
     return False
 
 
-def _tool_use_id_via_meta(transcript_path: object, agent_id: str) -> Optional[str]:
-    """The tool_use_id of this worker's start, from <session>/subagents/agent-<id>.meta.json's "toolUseId"
-    (see this module's docstring); shared with worker_cap.py. None if the meta.json is missing/unreadable or has no
-    usable "toolUseId"."""
+_SEARCH_DEPTH = 3           # folder levels below the session folder a `subagents` folder may lie in
+_SEARCH_ENTRIES = 20_000    # directory entries one search lists at most
+_SEARCH_SECONDS = 2.0       # and its time limit: it runs inside a hook
+
+
+def _session_folder(transcript: Path, session_id: object) -> Optional[tuple[Path, bool]]:
+    """(the session folder of `transcript`, True when the transcript lies below it): the nearest folder above the
+    transcript named like the session (`session_id`, else the transcript's stem), else the folder of that name beside
+    it. None when neither name is a session id."""
+    for session in (session_id, transcript.stem):
+        if isinstance(session, str) and _SAFE_ID_RE.match(session):
+            break
+    else:
+        return None
+    wanted = os.path.normcase(session)
+    for folder in transcript.parents:
+        if os.path.normcase(folder.name) == wanted:
+            return folder, True
+    return transcript.parent / session, False
+
+
+def _search_subagents_folders(session_folder: Path) -> tuple[list[Path], bool]:
+    """(the `subagents` folders at most _SEARCH_DEPTH levels below `session_folder`, True when all of it was looked
+    at). No link or junction is entered (the session folder itself neither), a `subagents` folder is not searched
+    further. A folder that cannot be listed or a spent limit makes the result incomplete; a missing folder holds
+    nothing."""
+    try:
+        info = os.lstat(session_folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return [], True
+    except OSError:
+        return [], False
+    if actlib.is_redirect(info) or not stat.S_ISDIR(info.st_mode):
+        return [], True
+    deadline = time.monotonic() + _SEARCH_SECONDS
+    found: list[Path] = []
+    level, listed, complete = [session_folder], 0, True
+    for _depth in range(_SEARCH_DEPTH):
+        below: list[Path] = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        listed += 1
+                        if listed > _SEARCH_ENTRIES or time.monotonic() > deadline:
+                            return found, False
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except FileNotFoundError:  # gone since the listing: the rest of the folder still counts
+                            continue
+                        if actlib.is_redirect(info) or not stat.S_ISDIR(info.st_mode):
+                            continue
+                        is_target = os.path.normcase(entry.name) == "subagents"
+                        (found if is_target else below).append(Path(entry.path))
+            except FileNotFoundError:
+                continue
+            except OSError:
+                complete = False
+        level = below
+    return found, complete
+
+
+def _is_plain(path: Path, kind: Callable[[int], bool]) -> bool:
+    """True when `path` itself (no link) is of `kind` (stat.S_ISREG, stat.S_ISDIR); False when it is not there.
+    Any other OSError is raised: it cannot be told."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return kind(info.st_mode) and not actlib.is_redirect(info)
+
+
+def _holds_agent(subagents: Path, agent_id: str) -> bool:
+    """Whether a searched `subagents` folder holds files of this agent: agent-<id>.meta.json or .jsonl, directly or
+    in a workflow run folder (workflows/<run>/). A link counts for nothing. OSError: it cannot be told."""
+    folders = [subagents]
+    workflows = subagents / "workflows"
+    if _is_plain(workflows, stat.S_ISDIR):
+        with os.scandir(workflows) as runs:
+            for listed, run in enumerate(runs):
+                if listed >= _SEARCH_ENTRIES:
+                    raise OSError("too many workflow runs")
+                if _is_plain(Path(run.path), stat.S_ISDIR):
+                    folders.append(Path(run.path))
+    names = (f"agent-{agent_id}.meta.json", f"agent-{agent_id}.jsonl")
+    return any(_is_plain(folder / name, stat.S_ISREG) for folder in folders for name in names)
+
+
+def _worker_files_folder(transcript_path: object, session_id: object, agent_id: str) -> Optional[Path]:
+    """The `subagents` folder that holds the files of the worker `agent_id` of the session whose transcript is
+    `transcript_path` (see this module's header): the one beside the transcript when it holds any of them, else the
+    only one below the session folder that does. None when none does, several do or the search could not finish. An
+    agent id that is no safe file name is never searched for."""
     if not isinstance(transcript_path, str) or not transcript_path:
         return None
-    meta_path = Path(transcript_path).with_suffix("") / "subagents" / f"agent-{agent_id}.meta.json"
-    meta = _read_json_object(meta_path)
+    transcript = Path(transcript_path)
+    first = transcript.with_suffix("") / "subagents"
+    if not isinstance(agent_id, str) or not _SAFE_ID_RE.match(agent_id):
+        return first
+    if any(os.path.isfile(first / f"agent-{agent_id}{suffix}") for suffix in (".meta.json", ".jsonl")) \
+            or glob.glob(os.path.join(glob.escape(str(first / "workflows")), "*", f"agent-{agent_id}.jsonl")):
+        return first
+    session = _session_folder(transcript, session_id)
+    if session is None:
+        return None
+    folders, complete = _search_subagents_folders(session[0])
+    try:
+        hits = [folder for folder in folders if _holds_agent(folder, agent_id)]
+    except OSError:
+        return None
+    return hits[0] if complete and len(hits) == 1 else None
+
+
+def _worker_files_folders(transcript: Path, session_id: object, first: Path,
+                          search: bool = False) -> tuple[list[Path], bool]:
+    """(the `subagents` folders of one session, True when none can have been missed) for a reader that looks at every
+    worker of it; `first` is the folder where it looks first. `first` alone when it is there and the transcript lies
+    beside the session folder (the normal layout: nothing is searched, unless `search` asks for it), else `first` (when there) and every one found
+    below the session folder."""
+    session = _session_folder(transcript, session_id)
+    present = os.path.lexists(first)
+    if session is None or (present and not session[1] and not search):
+        return ([first] if present else []), True
+    folders, complete = _search_subagents_folders(session[0])
+    if present:
+        wanted = os.path.normcase(str(first))
+        folders = [first] + [folder for folder in folders if os.path.normcase(str(folder)) != wanted]
+    return folders, complete
+
+
+def _tool_use_id_via_meta(transcript_path: object, agent_id: str, session_id: object = None) -> Optional[str]:
+    """The tool_use_id of this worker's start, from its agent-<id>.meta.json's "toolUseId" (see this module's
+    docstring; the folder: _worker_files_folder); shared with worker_cap.py and worker_run_watch.py. None if the
+    meta.json is missing/unreadable or has no usable "toolUseId"."""
+    folder = _worker_files_folder(transcript_path, session_id, agent_id)
+    if folder is None:
+        return None
+    meta = _read_json_object(folder / f"agent-{agent_id}.meta.json")
     if not meta:
         return None
     tool_use_id = meta.get("toolUseId")
     return tool_use_id if isinstance(tool_use_id, str) and tool_use_id else None
 
 
-def _scope_via_meta(root: Path, transcript_path: object, agent_id: str) -> Optional[dict]:
+def _scope_via_meta(root: Path, transcript_path: object, agent_id: str, session_id: object = None) -> Optional[dict]:
     """Look up the scope recorded for this worker via <session>/subagents/agent-<id>.meta.json's
     "toolUseId" (see this module's docstring). None if the meta.json is missing/unreadable, has
     no usable "toolUseId", or nothing was ever recorded under that id."""
-    tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id)
+    tool_use_id = _tool_use_id_via_meta(transcript_path, agent_id, session_id)
     return _read_worker_scope_entry(root, tool_use_id) if tool_use_id else None
 
 
@@ -1150,17 +1292,17 @@ def _workflow_task_text(agent_transcript: Path) -> Optional[str]:
     return None
 
 
-def _agent_assignment_text(transcript_path: object, agent_id: str) -> Optional[str]:
+def _agent_assignment_text(transcript_path: object, agent_id: str, session_id: object = None) -> Optional[str]:
     """The assignment text of one worker, read from its own transcript. A worker started by an
     Agent/Task call: message.content of the first record of <session>/subagents/agent-<id>.jsonl.
     An agent started by a workflow script (no Agent/Task call, so nothing recorded at start):
     <session>/subagents/workflows/<run>/agent-<id>.jsonl, the "computed task" record only
     (_workflow_task_text) -- found only when exactly one run holds that agent_id and the id is a
-    safe filename (_SAFE_ID_RE), since it goes into a glob. None if there is no usable
-    transcript or text."""
-    if not isinstance(transcript_path, str) or not transcript_path:
+    safe filename (_SAFE_ID_RE), since it goes into a glob. The folder: _worker_files_folder. None if there is no
+    usable transcript or text."""
+    subagents = _worker_files_folder(transcript_path, session_id, agent_id)
+    if subagents is None:
         return None
-    subagents = Path(transcript_path).with_suffix("") / "subagents"
     agent_transcript = subagents / f"agent-{agent_id}.jsonl"
     if agent_transcript.is_file():
         try:
@@ -1180,11 +1322,12 @@ def _agent_assignment_text(transcript_path: object, agent_id: str) -> Optional[s
     return _workflow_task_text(found[0])
 
 
-def _scope_via_transcript(transcript_path: object, agent_id: str, root: Path) -> Optional[dict]:
+def _scope_via_transcript(transcript_path: object, agent_id: str, root: Path,
+                          session_id: object = None) -> Optional[dict]:
     """Fallback for _scope_via_meta: read the assignment prompt straight out of the worker's own
     transcript (_agent_assignment_text) and parse a `Write scope:` line out of it directly -- no
     tool_use_id round-trip needed. None if there is no usable transcript or text."""
-    content = _agent_assignment_text(transcript_path, agent_id)
+    content = _agent_assignment_text(transcript_path, agent_id, session_id)
     if content is None:
         return None
     return _parse_write_scope(content, root) or {"mode": "unrestricted"}
@@ -1198,15 +1341,15 @@ def _resolve_worker_scope(root: Path, payload: dict) -> Optional[dict]:
     agent_id = payload.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id:
         return None
-    transcript_path = payload.get("transcript_path")
+    transcript_path, session_id = payload.get("transcript_path"), payload.get("session_id")
     try:
-        entry = _scope_via_meta(root, transcript_path, agent_id)
+        entry = _scope_via_meta(root, transcript_path, agent_id, session_id)
     except Exception:
         entry = None
     if entry is not None:
         return entry
     try:
-        entry = _scope_via_transcript(transcript_path, agent_id, root)
+        entry = _scope_via_transcript(transcript_path, agent_id, root, session_id)
     except Exception:
         entry = None
     if entry is not None:

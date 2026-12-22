@@ -42,7 +42,7 @@ and answer with one line naming the file. With `quick-capture` off, the prefixes
 summary: no interim reports, chat question first, short closing summary, terse style, output-depth
 
 Reply only when the answer is final, never with one worker's report while others still run; on a long run a one-line
-status is fine. A turn triggered only by a worker's completion notice ends with at most one line, unless that notice
+status is fine, its expected end as a clock time, not only a duration. A turn triggered only by a worker's completion notice ends with at most one line, unless that notice
 makes the answer final; after starting workers the turn ends with one line saying how many run. A question the human
 asks in chat comes before all other work, also mid-task: no further step starts except what the answer needs, the
 answer waits neither for workers nor for the end of the task or a commit, says when it rests on the state before the

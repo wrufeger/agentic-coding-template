@@ -10,11 +10,29 @@ removes this file (step 8, recognized by the marker on its first line, like the 
 
 ## [Unreleased]
 
-A session keeps the project's name after `/clear`.
+Commits of many files pass their checks in time, workers keep their scope after a resumed session, and a session keeps the project's name after `/clear`.
+
+### Highlights
+- **Commits of many files:** the secret, danger and dependency scans ask git once per group of paths, so a commit of hundreds of paths is no longer refused for lack of time.
+- **Workers after a resumed session:** they keep write scope and cap when Remote Control keeps the transcript in a subfolder of the session folder; `worker_scopes.py --free` finds it too.
+- **Tidying keeps what you use:** `act-local-tidy` no longer removes unknown env files, or entries directly under `.act-local/` that a document in `docs/` or the project root names, and lists why.
+- **Session name:** a session without a title, such as after `/clear`, gets its name with the first message; a title set with `/rename` or `claude -n` stays, and `auto` still leaves naming to Claude Code.
 
 ### Changed
-- `session-name`: a session without a title, such as after `/clear`, gets its name with the first message; a title set with `/rename` or `claude -n` stays, and `auto` still leaves naming to Claude Code.
 - `session-name`: the docs now say that a title set by the hook does not reach Remote Control or `ListAgents` (Claude Code 2.1.354); start with `claude -n` and the title for those.
+- `R-code-commit`: a commit of documentation or records alone may skip lint, typecheck and tests, named in the commit report; the secret check always runs.
+- `R-human-chat`: a run or wait still going is given with its expected end as a clock time, not only a duration.
+- `act-commit` goes on only when `git add` succeeded and the index holds exactly this commit's paths; a path already staged as deleted stays out of `git add`.
+- `act-local-tidy --folder` also takes `<task-id>-<slug>`, and the session-start line names the unknown entries it removes.
+- The board says how many lines under "Own rules" are not read as rules, instead of only "none".
+- `outside-root`: `curl -F name=<path` counts as reading the path.
+- `CR-nuxt5-server`: a handler that returns a file stream answers `HEAD` itself, since h3 v2 drops the stream unread and leaves the file open.
+
+### Fixed
+- `config-scaffold`: a section under a translated heading is no longer reported as simply missing; rows and mark go into the existing section, never into a second one.
+- `outside-root`: `tr` operands and a `/mnt/<x>/` variable used only in `wsl` calls are no longer refused; a refused `/mnt/` word names the allowed form.
+- `git-discard`: restoring a single file after `git rm` is no longer refused.
+- `entries.py` archive, assign and compact take the same lock as `new`, so running them at the same time no longer hands out an id twice.
 
 ## [2.9.2] - 2026-12-18
 

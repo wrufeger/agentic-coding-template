@@ -3961,6 +3961,9 @@ def _plan_config_scaffold_line(root: Path, act_dir: Path) -> Optional[str]:
             items.append(f"## {gap.heading}" + (f" ({keys})" if keys else ""))
         else:
             items.extend(f"`{key}` (## {gap.heading})" for key, _ in gap.keys)
+    if any(gap.maybe_present for gap in gaps):
+        items.append("a section listed with its keys may already be there under the same or a translated heading: "
+                     "then only its rows and mark line are added, never a second section")
     return ("[act]   [8/10] config.md lacks scaffold settings: " + "; ".join(items)
             + " -- the assistant adds them in language-docs after the update")
 

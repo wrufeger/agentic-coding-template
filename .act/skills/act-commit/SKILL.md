@@ -16,7 +16,8 @@ secures the result.
 
 1. **Check the evidence.** A test run, an outside call, or a commit hash — nothing gets accepted
    without one. The project's required checks (`docs/ai/config.md` § commands: lint, typecheck,
-   test) must be green; they run once here (via `quick-check`), not again from builder and reviewer.
+   test) must be green; they run once here (via `quick-check`), not again from builder and reviewer. A commit of
+   documentation or records alone may skip them and says so (`topics/code-checks.md` § Committing).
    A fourth entry there (full or E2E suite) runs once before a push, not before each commit. File each
    backlog case the `reviewer` listed (with its input) with `entries.py new backlog <title>`. If
    the `reviewer` returned `CONDITIONAL` (a named condition this step cannot check), file the
@@ -60,8 +61,10 @@ secures the result.
    `python .act/scripts/board.py --shared` and add `docs/ai/board-<identity>.md` to the pathspec of
    this same commit (only `--shared` writes that versioned file; a plain run never does).
    `git add <path …>` — never a catch-all. This commit's paths are the task's files plus every path steps 2–3
-   and this step stage. `git mv` and `git rm` stage at once, so the index can hold more than that: before
-   committing, compare `git diff --cached --name-status -M` with this commit's paths; anything staged outside
+   and this step stage. `git mv` and `git rm` stage at once: leave a path already staged as deleted out of
+   `git add`, it would fail there and stage nothing. Go on only when `git add` ended with exit 0, never with both
+   commands in one unchecked chain. The index can also hold more than this commit: before committing, compare
+   `git diff --cached --name-status -M` with this commit's paths. One missing → stage it first; anything staged outside
    them → stop, show it, ask the human, and never unstage it yourself. Then commit with
    `git commit … -- <paths>`, naming both the old and the new path of a rename; it takes the working-tree
    content of those paths, so partly staged hunks go in whole. What gets committed is accepted work, not a

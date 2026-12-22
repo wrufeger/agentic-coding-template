@@ -17,7 +17,8 @@
 #   2. The entry `.act-local/worker-scopes/<id>.json` exists, is readable and is not marked ended.
 #   3. The entry's `session` is the session in CLAUDE_CODE_SESSION_ID.
 #   4. The entry's `transcript_path` is `<session>.jsonl` in this project's folder under ~/.claude/projects/ (~ is
-#      %USERPROFILE% on Windows), an existing file.
+#      %USERPROFILE% on Windows) or anywhere below that folder's `<session>/` (a resumed session), links resolved, an
+#      existing file.
 #   5. That transcript proves the worker's end, one of two shapes (anything else, a start receipt included, proves
 #      nothing):
 #        - a `tool_result` of the Agent/Task call <id> whose sibling `toolUseResult` is an object with the status
@@ -26,8 +27,9 @@
 #          <id> in its `tool-use-id` and one of the statuses `completed`, `failed`, `stopped` ahead of the notification's
 #          summary and result (a background worker's end).
 #      The latest such line counts, and only when it is not older than the entry's start time and the worker's own
-#      transcript (`<session>/subagents/agent-<agent id of that line>.jsonl`) exists and did not change after it: a
-#      message resumes a worker that has ended, and it then writes there.
+#      transcript (`<session>/subagents/agent-<agent id of that line>.jsonl`, found as the hooks find it,
+#      write_scope._worker_files_folder) exists and no copy of it changed after it: a message resumes a worker that has
+#      ended, and it then writes there.
 #   6. The entry is only marked ended (the mark the hook's own end events set); nothing is deleted, and the output names
 #      the entry and the proof with its timestamp.
 #   7. The transcript is read within limits: at most 300 MB and 30 seconds. A spent limit refuses, with that message.
@@ -88,6 +90,8 @@ class Helpers:
     scope_file: Callable[..., Any]
     scopes_dir: Callable[..., Any]
     mark: Callable[..., Any]
+    files_folder: Callable[..., Any]
+    files_folders: Callable[..., Any]
 
 
 def _load_helpers(root: Path) -> Helpers:
@@ -104,6 +108,8 @@ def _load_helpers(root: Path) -> Helpers:
             _SAFE_ID_RE,
             _entry_has_ended,
             _read_json_object,
+            _worker_files_folder,
+            _worker_files_folders,
             _worker_scope_file,
             _worker_scopes_dir,
         )
@@ -113,7 +119,7 @@ def _load_helpers(root: Path) -> Helpers:
         if added:
             sys.path.remove(hooks_path)
     return Helpers(_SAFE_ID_RE, _entry_has_ended, _read_json_object, _worker_scope_file, _worker_scopes_dir,
-                   _mark_worker_scope)
+                   _mark_worker_scope, _worker_files_folder, _worker_files_folders)
 
 
 def _own_session(helpers: Helpers) -> str:
@@ -131,9 +137,19 @@ def _project_transcript_folders(root: Path) -> list[Path]:
     return [projects / name for name in sorted(names)]
 
 
+def _lies_for_session(resolved: Path, folder: Path, session: str) -> bool:
+    """Whether a resolved transcript path lies directly in the project's transcript `folder`, or is a
+    `<session>.jsonl` anywhere below `<folder>/<session>/` (not resolved: a link there that leads out does not pass)."""
+    if os.path.normcase(str(resolved.parent)) == os.path.normcase(str(folder)):
+        return True
+    below = os.path.normcase(str(folder / session)) + os.sep
+    return (os.path.normcase(str(resolved)).startswith(below)
+            and os.path.normcase(resolved.name) == os.path.normcase(f"{session}.jsonl"))
+
+
 def _entry_transcript(entry: dict, session: str, root: Path) -> Path:
     """The transcript an entry names, when it is `<session>.jsonl` in this project's folder under
-    ~/.claude/projects/ and exists; else a Refusal naming what is wrong."""
+    ~/.claude/projects/ or below that folder's `<session>/` and exists; else a Refusal naming what is wrong."""
     stored = entry.get("transcript_path")
     if not isinstance(stored, str) or not stored:
         raise Refusal("the entry stores no transcript path: its worker's end cannot be looked up")
@@ -145,7 +161,7 @@ def _entry_transcript(entry: dict, session: str, root: Path) -> Path:
         folders = [folder.resolve() for folder in _project_transcript_folders(root) if folder.is_dir()]
     except OSError as exc:
         raise Refusal(f"the entry's transcript path cannot be resolved ({type(exc).__name__})") from exc
-    if not any(os.path.normcase(str(resolved.parent)) == os.path.normcase(str(folder)) for folder in folders):
+    if not any(_lies_for_session(resolved, folder, session) for folder in folders):
         raise Refusal("the entry's transcript lies outside this project's folder under ~/.claude/projects/")
     if not resolved.is_file():
         raise Refusal(f"the entry's transcript {resolved.name} does not exist")
@@ -204,19 +220,33 @@ def _when(stamp: object) -> Optional[datetime]:
     return when.replace(tzinfo=timezone.utc) if when is not None and when.tzinfo is None else when
 
 
-def _stayed_quiet(transcript: Path, proof: Proof) -> bool:
-    """Whether the worker's own transcript exists and did not change after the line that reports its end."""
+def _stayed_quiet(transcript: Path, proof: Proof, helpers: Helpers) -> bool:
+    """Whether the worker's own transcript exists and no copy of it below the session folder changed after the line
+    that reports its end. A search that could not finish proves nothing."""
     ended = _when(proof.timestamp)
     if ended is None or not re.fullmatch(r"[A-Za-z0-9_-]+", proof.agent):
         return False
     try:
-        changed = (transcript.with_suffix("") / "subagents" / f"agent-{proof.agent}.jsonl").stat().st_mtime
+        folder = helpers.files_folder(str(transcript), transcript.stem, proof.agent)
+        if folder is None:
+            return False
+        name = f"agent-{proof.agent}.jsonl"
+        changed = (folder / name).stat().st_mtime
+        folders, complete = helpers.files_folders(transcript, transcript.stem, folder, search=True)
+        if not complete:
+            return False
+        for other in folders:
+            try:
+                changed = max(changed, (other / name).stat().st_mtime)
+            except FileNotFoundError:
+                continue
     except OSError:
         return False
     return changed <= ended.timestamp() + _QUIET_SLACK_SECONDS
 
 
-def find_end_proofs(transcript: Path, started: dict[str, object]) -> dict[str, Proof]:
+def find_end_proofs(transcript: Path, started: dict[str, object],
+                    helpers: Helpers) -> dict[str, Proof]:
     """The end proof of each id in `started` (id -> the entry's `ts`) that `transcript` shows: the latest one, not
     older than that time, of a worker that wrote nothing after it. A truncated or unparsable line is skipped. Refusal when the file is larger than MAX_TRANSCRIPT_BYTES or the reading takes longer than MAX_READ_SECONDS."""
     try:
@@ -257,7 +287,8 @@ def find_end_proofs(transcript: Path, started: dict[str, object]) -> dict[str, P
                         proofs[tool_use_id] = proof
     except OSError as exc:
         raise Refusal(f"the transcript cannot be read ({type(exc).__name__}: {transcript.name})") from exc
-    return {tool_use_id: proof for tool_use_id, proof in proofs.items() if _stayed_quiet(transcript, proof)}
+    return {tool_use_id: proof for tool_use_id, proof in proofs.items()
+            if _stayed_quiet(transcript, proof, helpers)}
 
 
 def _describe_entry(entry: dict) -> str:
@@ -308,7 +339,7 @@ def _list(root: Path, helpers: Helpers) -> int:
         by_transcript.setdefault(transcript, {})[tool_use_id] = entry.get("ts")
     proofs: dict[str, Proof] = {}
     for transcript, started in by_transcript.items():
-        proofs.update(find_end_proofs(transcript, started))
+        proofs.update(find_end_proofs(transcript, started, helpers))
     for start, tool_use_id, _name, entry in rows:
         proof = proofs.get(tool_use_id)
         if proof is not None:
@@ -359,7 +390,7 @@ def _free(root: Path, helpers: Helpers, tool_use_id: str) -> int:
         raise Refusal(f"the entry for {tool_use_id} belongs to another session: it keeps its time limit "
                       "(and, in a later session, the rule that its worker's transcript must be quiet)")
     transcript = _entry_transcript(entry, session, root)
-    proof = find_end_proofs(transcript, {tool_use_id: entry.get("ts")}).get(tool_use_id)
+    proof = find_end_proofs(transcript, {tool_use_id: entry.get("ts")}, helpers).get(tool_use_id)
     if proof is None:
         raise Refusal(f"the end of the worker {tool_use_id} is not proven in {transcript.name}: no result of the "
                       "call and no task notification with an end status since it started (a start receipt is no end), or "

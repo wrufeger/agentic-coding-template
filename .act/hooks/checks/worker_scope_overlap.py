@@ -39,7 +39,8 @@
 #
 # "Still running" = an entry exists, the observer has not marked it ended, and it is younger than
 # _OVERLAP_ENTRY_TTL. The harness reports a stop only with an agent_id; the entry is found through
-# <session>/subagents/agent-<id>.meta.json ("toolUseId"), as write_scope does. The harness also fires
+# <session>/subagents/agent-<id>.meta.json ("toolUseId"), as write_scope does (where that folder is, also after a
+# resumed session: write_scope._worker_files_folder and _worker_files_folders). The harness also fires
 # SubagentStop for its own helper agents, which never had an entry — those are passed over silently (see
 # checks/event_log.py). These events reach observe():
 #   - SubagentStop, and PostToolUse of the orchestrator's TaskStop (its tool_input.task_id is the agent id;
@@ -143,6 +144,9 @@ from .write_scope import (
     _store_worker_scope_entry,
     _target_forms,
     _unrecordable_scope_message,
+    _session_folder,
+    _worker_files_folder,
+    _worker_files_folders,
     _worker_scope_file,
     _worker_scopes_dir,
 )
@@ -317,38 +321,61 @@ def _worker_transcript_state(entry: dict, tool_use_id: str, payload: dict) -> tu
     if when is not None and now - when <= _OTHER_SESSION_QUIET:
         return "running", "young"
     project_dir = Path(transcript).parent
-    folder = project_dir / stored / "subagents"
-    try:
-        names = sorted(name for name in os.listdir(folder) if name.startswith("agent-") and name.endswith(".meta.json"))
-    except FileNotFoundError:
+    first = project_dir / stored / "subagents"
+    folders, complete = _worker_files_folders(Path(transcript), stored, first)
+    damaged = ""
+    listed = matched = False
+    latest: Optional[datetime] = None  # the newest transcript of this worker (a resumed session may hold two)
+    pending = list(folders)
+    searched = folders != [first]
+    while pending or not (matched or searched):
+        if not pending:  # not in the usual folder: the binding looks below the session folder then, so does this
+            searched = True
+            folders, complete = _worker_files_folders(Path(transcript), stored, first, search=True)
+            pending = [folder for folder in folders if folder != first]
+            continue
+        folder = pending.pop(0)
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.startswith("agent-") and n.endswith(".meta.json"))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            return "unreadable", f"{folder}: {type(exc).__name__}"
+        listed = True
+        for name in names:
+            try:
+                with open(folder / name, "r", encoding="utf-8") as handle:
+                    meta = json.load(handle)
+            except (ValueError, UnicodeDecodeError):
+                damaged = damaged or f"{folder / name}: not valid JSON"  # may be this worker's own: not "ended"
+                continue
+            except OSError as exc:
+                return "unreadable", f"{folder / name}: {type(exc).__name__}"
+            if not isinstance(meta, dict) or meta.get("toolUseId") != tool_use_id:
+                continue
+            matched = True
+            agent_file = folder / (name[: -len(".meta.json")] + ".jsonl")
+            try:
+                modified = datetime.fromtimestamp(agent_file.stat().st_mtime, timezone.utc)
+            except FileNotFoundError:
+                continue
+            except (OSError, OverflowError, ValueError) as exc:
+                return "unreadable", f"{agent_file}: {type(exc).__name__}"
+            latest = modified if latest is None else max(latest, modified)
+    if latest is not None:
+        if when is not None:
+            latest = max(latest, when)
+        if now - latest <= _OTHER_SESSION_QUIET:
+            return "running", "other"
+    if not complete:  # a copy that is still written may be where the search did not get
+        session = _session_folder(Path(transcript), stored)
+        return "unreadable", f"{session[0] if session else first}: not all of the session folder could be searched"
+    if matched:
+        return "ended", ""
+    if not listed:
         # the session folder may be missing for a session that never had workers on disk: ended only if the
         # session itself is known in this project folder
         return ("ended", "") if (project_dir / f"{stored}.jsonl").is_file() else ("running", "")
-    except OSError as exc:
-        return "unreadable", f"{folder}: {type(exc).__name__}"
-    damaged = ""
-    for name in names:
-        try:
-            with open(folder / name, "r", encoding="utf-8") as handle:
-                meta = json.load(handle)
-        except (ValueError, UnicodeDecodeError):
-            damaged = damaged or f"{folder / name}: not valid JSON"  # may be this worker's own: not "ended"
-            continue
-        except OSError as exc:
-            return "unreadable", f"{folder / name}: {type(exc).__name__}"
-        if not isinstance(meta, dict) or meta.get("toolUseId") != tool_use_id:
-            continue
-        agent_file = folder / (name[: -len(".meta.json")] + ".jsonl")
-        try:
-            modified = datetime.fromtimestamp(agent_file.stat().st_mtime, timezone.utc)
-        except FileNotFoundError:
-            return "ended", ""
-        except (OSError, OverflowError, ValueError) as exc:
-            return "unreadable", f"{agent_file}: {type(exc).__name__}"
-        if when is not None:
-            modified = max(modified, when)
-        quiet = now - modified
-        return ("ended", "") if quiet > _OTHER_SESSION_QUIET else ("running", "other")
     if damaged:
         return "unreadable", damaged
     return "ended", ""
@@ -934,7 +961,7 @@ def _mark_worker_scope(root: Path, tool_use_id: str, ended: bool, agent_id: obje
 
 def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
     """Find the entry of the worker `agent_id` through its meta.json ("toolUseId") in the session's
-    subagents folder (payload transcript_path) or next to the worker's own transcript
+    subagents folder (payload transcript_path, _worker_files_folder) or next to the worker's own transcript
     (agent_transcript_path) and mark it (_mark_worker_scope). An id that is not a safe filename, a meta.json
     that is missing or has no toolUseId: nothing happens. True when a meta.json named a toolUseId (the entry is
     marked if there is one), False when nothing was found that way."""
@@ -942,8 +969,9 @@ def _mark_agent_scope(payload: dict, agent_id: object, ended: bool) -> bool:
         return False
     metas: list[Path] = []
     transcript = payload.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        metas.append(Path(transcript).with_suffix("") / "subagents" / f"agent-{agent_id}.meta.json")
+    folder = _worker_files_folder(transcript, payload.get("session_id"), agent_id)
+    if folder is not None:
+        metas.append(folder / f"agent-{agent_id}.meta.json")
     agent_transcript = payload.get("agent_transcript_path")
     if isinstance(agent_transcript, str) and agent_transcript:
         metas.append(Path(agent_transcript).with_suffix(".meta.json"))
@@ -1008,12 +1036,13 @@ def _end_foreground_worker(payload: dict) -> None:
     has finished, which the harness shows in the worker's meta.json and nowhere in the hook payload (a background
     start gets the same PostToolUse right at its start, with a response that looks alike). Only this positive
     pattern frees the entry: an entry for exactly this tool_use_id exists and is not ended, it stored the
-    transcript path of the session that started it, and in that session's `subagents/` folder a meta.json has
-    "toolUseId" equal to this tool_use_id, "requestShape" exactly "foreground" and "finished" exactly true.
-    Anything else keeps the entry: no stored path, no or unreadable folder or meta.json, a background worker, a
-    meta.json without "finished" or with another value, another "toolUseId", an empty response. The look-up is
-    bounded: at most _FOREGROUND_LISTING_LIMIT names listed and the _FOREGROUND_META_LIMIT newest meta.json files
-    read (each of at most _FOREGROUND_META_BYTES), so a session with very many workers costs a bounded time."""
+    transcript path of the session that started it, and in that session's `subagents/` folder (after a resumed
+    session there may be several: _worker_files_folders) a meta.json has "toolUseId" equal to this tool_use_id,
+    "requestShape" exactly "foreground" and "finished" exactly true. Anything else keeps the entry: no stored path,
+    no or unreadable folder or meta.json, a background worker, a meta.json without "finished" or with another value,
+    another "toolUseId", an empty response. The look-up is bounded (the folder search by its own limits): at most
+    _FOREGROUND_LISTING_LIMIT names listed and the _FOREGROUND_META_LIMIT newest meta.json files read (each of at
+    most _FOREGROUND_META_BYTES), so a session with very many workers costs a bounded time."""
     tool_use_id = payload.get("tool_use_id")
     if not isinstance(tool_use_id, str) or not tool_use_id or payload.get("agent_id"):
         return
@@ -1025,22 +1054,29 @@ def _end_foreground_worker(payload: dict) -> None:
     stored = entry.get("transcript_path")
     if not isinstance(stored, str) or not stored:
         return
-    folder = Path(stored).with_suffix("") / "subagents"
-    found: list[tuple[float, str]] = []
-    with os.scandir(folder) as listing:
-        for listed, item in enumerate(listing):
-            if listed >= _FOREGROUND_LISTING_LIMIT:  # every name counts, whatever its kind
-                break
-            if item.name.startswith("agent-") and item.name.endswith(".meta.json"):
-                try:
-                    info = item.stat()
-                except OSError:
-                    continue
-                if info.st_size <= _FOREGROUND_META_BYTES:
-                    found.append((info.st_mtime, item.name))
-    for _modified, name in sorted(found, reverse=True)[:_FOREGROUND_META_LIMIT]:
+    folders, _complete = _worker_files_folders(Path(stored), entry.get("session"),
+                                               Path(stored).with_suffix("") / "subagents")
+    found: list[tuple[float, str, str]] = []
+    listed = 0
+    for folder in folders:
         try:
-            with open(folder / name, "r", encoding="utf-8") as handle:
+            with os.scandir(folder) as listing:
+                for item in listing:
+                    if listed >= _FOREGROUND_LISTING_LIMIT:  # every name counts, whatever its kind
+                        break
+                    listed += 1
+                    if item.name.startswith("agent-") and item.name.endswith(".meta.json"):
+                        try:
+                            info = item.stat()
+                        except OSError:
+                            continue
+                        if info.st_size <= _FOREGROUND_META_BYTES:
+                            found.append((info.st_mtime, item.name, item.path))
+        except OSError:
+            continue  # a missing or unreadable folder frees nothing
+    for _modified, _name, meta_path in sorted(found, reverse=True)[:_FOREGROUND_META_LIMIT]:
+        try:
+            with open(meta_path, "r", encoding="utf-8") as handle:
                 meta = json.load(handle)
         except (OSError, ValueError):
             continue

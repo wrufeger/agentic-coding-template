@@ -260,8 +260,11 @@ def _rules_lines(root: Path) -> list[str]:
                 if rules.classify(gid, group, by_id) == "-" and f"`{gid}`" not in off:
                     off.append(f"`{gid}`")
     sets = [Path(pset.path).stem for pset in (coding_project.sets if coding_project else []) if pset.enabled]
+    unread = project.unread_lines if project else 0
+    not_read = f" - {unread} line(s) not read as rules, write each as a '- ' bullet" if unread else ""
     return [
         f"- Own rules ({len(own)}): " + (_capped([f"**{title}**" for title in own], OWN_RULES_SHOWN) if own else "none")
+        + not_read
         + f" · Switched off: {_capped(off, OWN_RULES_SHOWN)}"
         + f" · Replaced: {_capped([f'`{rid}`' for rid in replaced], OWN_RULES_SHOWN)}",
         f"- Coding rule sets: {', '.join(sets) if sets else 'none'}",

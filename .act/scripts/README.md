@@ -82,25 +82,22 @@ One row per script under `.act/scripts/`; the per-script sections below are each
 Call: direct (session start runs it daily in the background; `--task` is a step of skill `act-commit`)
 
 ```text
-usage: act_local_tidy.py [-h] [--list | --apply | --task ID | --folder <YYYYMMDD>-<slug>]
+usage: act_local_tidy.py [-h] [--list | --apply | --task ID | --folder NAME]
 
 Keep .act-local/ small: removes tmp/ entries older than 7 days that belong to no open task, all
 but the newest 5 backups, and unknown old entries. Without an option the plan is listed and
 nothing is written.
 
 options:
-  -h, --help            show this help message and exit
-  --list                list what would be removed (default); writes nothing
-  --apply               remove per the plan, honouring `act-local-tidy` (block|warn|off) in
-                        docs/ai/config.md and the report-first rule (removal only on a calendar
-                        day after a report-only result was shown; a hand run that only reports
-                        counts as shown)
-  --task ID             stop the registered test servers of task <ID> and every expired one, then
-                        remove .act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-
-                        commit step)
-  --folder <YYYYMMDD>-<slug>
-                        remove exactly .act-local/tmp/<name> of any age (a skill's dated folder
-                        once it is done)
+  -h, --help     show this help message and exit
+  --list         list what would be removed (default); writes nothing
+  --apply        remove per the plan, honouring `act-local-tidy` (block|warn|off) in
+                 docs/ai/config.md and the report-first rule (removal only on a calendar day after
+                 a report-only result was shown; a hand run that only reports counts as shown)
+  --task ID      stop the registered test servers of task <ID> and every expired one, then remove
+                 .act-local/tmp/<ID> and .act-local/tmp/<ID>-* of any age (the act-commit step)
+  --folder NAME  remove exactly .act-local/tmp/<NAME> of any age; <YYYYMMDD>-<slug> or <task-
+                 id>-<slug> (a folder its maker no longer needs)
 ```
 
 ## `adopt.py`

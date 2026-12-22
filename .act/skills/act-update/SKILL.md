@@ -86,6 +86,8 @@ already past the newest release keeps its state.
    marks (`<!-- act:... -->`) unchanged. Show the diff, complete the task (`entries.py archive <path>`) and commit the
    config.md change as its own commit right after the update's commit, its
    message naming the update. A gap that is only a missing mark gets only the mark under the existing heading.
+   A section named as a whole may already stand under the same or a translated heading: look for it first, and then add only the
+   rows and the mark line under that heading, never a second section.
    Each row of the task names the value that applies now; a row without `scaffold:` goes in as it stands, a row marked
    `scaffold: <value>` goes in with the value that applies now (behavior unchanged) and all of them get one bundled
    inbox question, per key: keep the value that applies now (recommended) · take the scaffold's value.
