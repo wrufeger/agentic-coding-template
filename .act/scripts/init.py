@@ -173,7 +173,9 @@ def skeleton_files(skeleton_dir: Path) -> list[tuple[str, str]]:
 
 def _git(args: list[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
     # In --plan mode the target directory may not exist yet; run git from the nearest existing
-    # parent instead of crashing with NotADirectoryError.
+    # parent instead of crashing with NotADirectoryError. A real run never climbs: there the folder has vanished.
+    if not cwd.is_dir():
+        actlib.check_pinned_root()
     while not cwd.is_dir() and cwd != cwd.parent:
         cwd = cwd.parent
     result = actlib.git_run(cwd, args)  # replacement characters: a name that is not UTF-8 never equals a known path
@@ -866,7 +868,7 @@ def step_git_in_place(root: Path, plan: bool) -> GitInPlaceResult:
             # "main", but "master" or a custom default are common too) — point it at "main"
             # explicitly so the outcome does not depend on that setting. Safe before the first
             # commit: it only moves the unborn HEAD, nothing is renamed or rewritten.
-            _git(["symbolic-ref", "HEAD", "refs/heads/main"], cwd=root)
+            _git(["--git-dir=.git", "symbolic-ref", "HEAD", "refs/heads/main"], cwd=root)  # never a repository further up
             return GitInPlaceResult("no repository found -> ran 'git init' (branch 'main')", "", "", False, "", False, "", "")
         return GitInPlaceResult("no repository found -> would run 'git init' (branch 'main')", "", "", False, "", False, "", "")
 
@@ -1011,7 +1013,7 @@ def step_git_target(root: Path, plan: bool, source_act: Path) -> tuple[str, str,
     if plan:
         return "would run 'git init' in target (branch 'main')" + suffix, template_source, template_commit
     _git(["init"], cwd=root)
-    _git(["symbolic-ref", "HEAD", "refs/heads/main"], cwd=root)
+    _git(["--git-dir=.git", "symbolic-ref", "HEAD", "refs/heads/main"], cwd=root)  # never a repository further up
     return "ran 'git init' in target (branch 'main')" + suffix, template_source, template_commit
 
 
@@ -4147,6 +4149,7 @@ def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path],
         # Returns before any `git add`, so nothing is staged either -- say so plainly instead of
         # the previous, inaccurate "staged/unstaged".
         return "would leave uncommitted (--no-commit, nothing staged)" if plan else "left uncommitted (--no-commit, nothing staged)"
+    actlib.check_pinned_root()
     named = {str(p.relative_to(root)).replace(os.sep, "/"): p for p in paths if p.exists()}
     candidates = sorted(set(named) | (removed or set()))
     if not candidates:
@@ -4593,6 +4596,7 @@ def _enter_target(args: argparse.Namespace, plan: bool, source_act: Path) -> Pat
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
     if not plan:
         os.chdir(root)
+        actlib.pin_root(root)
     # A plan run against a target that doesn't exist yet: nothing on disk to resolve against, so
     # later steps only report what they would do with the given config.
     return root
@@ -4605,6 +4609,7 @@ def _enter_in_place(args: argparse.Namespace, plan: bool) -> tuple[Path, Optiona
     root = actlib.repo_root()
     if not plan:
         os.chdir(root)
+        actlib.pin_root(root)
 
     # Refuse before asking anything -- when this checkout is the template's own
     # development checkout, never a project to build in place, this has to be caught before
@@ -4852,6 +4857,10 @@ def _step_own_files_in_place(root: Path, plan: bool, interactive: bool, cfg: Pro
 
 
 def main(argv: list[str]) -> int:
+    return actlib.run_pinned("init.py", lambda: _run(argv))
+
+
+def _run(argv: list[str]) -> int:
     # Step output can carry an em dash (e.g. the coding-rules summary in step 6); on Windows,
     # stdout/stderr otherwise default to the console's legacy code page instead of UTF-8, which
     # would corrupt it. Same fix as .act/scripts/rules.py.
@@ -4881,6 +4890,9 @@ def main(argv: list[str]) -> int:
 
     cfg = _step_config_report(root, plan, interactive, notes, args, methods_given, source_act)
     git = _step_git(root, plan, is_target, source_act, notes)
+    if not plan:
+        actlib.pin_root(root, own_git=True)  # step 2 leaves every project with a .git of its own
+        actlib.check_pinned_root()
     _print_step(3, step_identity(root, plan, interactive, notes))
     _print_step(4, f"{step_workspace_identity(root, plan, cfg['owner'])}; {step_import_folder(root, plan)}")
     selected_bridges, thin_summary = step_thin_bridges(cfg["tools"])

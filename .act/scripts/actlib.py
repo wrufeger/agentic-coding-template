@@ -33,10 +33,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import unicodedata
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Iterator, NamedTuple, Optional, Sequence
 
 
 # Pauses between the replace attempts below, in seconds: about 0.35 s in all, so a hook stays fast.
@@ -362,20 +363,111 @@ def end_process_tree(proc: "subprocess.Popen[str]") -> None:
 # Root and path resolution
 # ---------------------------------------------------------------------------
 
+class ProjectGoneError(RuntimeError):
+    """The project a run works on lost its .act/ (or its own .git) while the run was going."""
+
+
+# Set by pin_root() for this process and every script it starts: the search for a project stops at this folder.
+_ROOT_CEILING_ENV = "ACT_ROOT_CEILING"
+_GIT_CEILING_ENV = "GIT_CEILING_DIRECTORIES"
+
+# The project a writing run (update.py, init.py) fixed at its start: (root, whether it has a .git of its own),
+# and the environment values pin_root() replaced.
+_pinned_root: Optional[tuple[Path, bool]] = None
+_env_before_pin: dict[str, Optional[str]] = {}
+
+
+def pin_root(root: Optional[Path], own_git: Optional[bool] = None) -> None:
+    """Fix the project for the rest of this run, so that one that vanishes meanwhile cannot redirect a write into
+    a project further up: repo_root() stops at `root`, and so does git once `root` has a .git of its own (without
+    one, the repository around it is the right one). Both limits are environment variables, so the scripts this
+    run starts, and a second copy of this module, keep to them too. `own_git` says whether the project must have
+    a .git of its own (default: whether it has one now); a run that has just created it calls this again with
+    True. `root` None takes the pin back."""
+    global _pinned_root
+    for name, value in _env_before_pin.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    _env_before_pin.clear()
+    _pinned_root = None
+    if root is None:
+        return
+    root = root.resolve()
+    has_git = (root / ".git").exists() if own_git is None else own_git
+    _env_before_pin.update({name: os.environ.get(name) for name in (_ROOT_CEILING_ENV, _GIT_CEILING_ENV)})
+    os.environ[_ROOT_CEILING_ENV] = str(root)
+    if has_git:
+        kept = os.environ.get(_GIT_CEILING_ENV)
+        os.environ[_GIT_CEILING_ENV] = os.pathsep.join([str(root.parent), *([kept] if kept else [])])
+    _pinned_root = (root, has_git)
+
+
+def _gone_message(root: Path, missing: str) -> str:
+    return (f"the project folder {root} has no {missing} any more (removed while this run was going?); "
+            "stopped here, a project further up is not touched")
+
+
+def pinned_root_problem() -> str:
+    """What the pinned project lost since pin_root(): a sentence, or "" when it is whole or nothing is pinned."""
+    if _pinned_root is None:
+        return ""
+    root, had_git = _pinned_root
+    if not (root / ".act").is_dir():
+        return _gone_message(root, ".act")
+    git = root / ".git"  # a file in a worktree; a folder without HEAD is no repository for git
+    if had_git and not (git.is_file() or os.path.lexists(git / "HEAD")):
+        return _gone_message(root, ".git")
+    return ""
+
+
+def check_pinned_root() -> None:
+    """Raise ProjectGoneError when the pinned project is no longer whole; does nothing when nothing is pinned."""
+    problem = pinned_root_problem()
+    if problem:
+        raise ProjectGoneError(problem)
+
+
+def run_pinned(script: str, run: "Callable[[], int]") -> int:
+    """Exit code of `run()`, the body of `script`, which pins its root itself. When the pinned project is gone at
+    the end, or after an error, one message on stderr and exit code 1 (an error of another type with its
+    traceback before it); any other error passes unchanged."""
+    try:
+        code = run()
+        check_pinned_root()
+        return code
+    except Exception as exc:
+        problem = pinned_root_problem()
+        if not problem:
+            raise
+        if not isinstance(exc, ProjectGoneError):
+            traceback.print_exc()
+        print(f"{script}: {problem}", file=sys.stderr)
+        return 1
+    finally:
+        pin_root(None)
+
+
 def repo_root(start: Optional[Path] = None) -> Path:
     """
     Find the project root by walking upward from `start` (default: the current working
     directory) until a directory containing a `.act` subdirectory is found.
 
     Works regardless of the working directory the caller was invoked from, as long as it is
-    somewhere inside the project tree.
+    somewhere inside the project tree. Never goes above a root fixed with pin_root(), here or in the
+    script that started this one.
 
-    Raises RuntimeError if no `.act` directory is found up to the filesystem root.
+    Raises RuntimeError if no `.act` directory is found up to the filesystem root, ProjectGoneError (a
+    RuntimeError) if the search reaches a pinned root that has none any more.
     """
     current = (start or Path.cwd()).resolve()
+    ceiling = os.environ.get(_ROOT_CEILING_ENV)
     for candidate in (current, *current.parents):
         if (candidate / ".act").is_dir():
             return candidate
+        if ceiling and candidate == Path(ceiling):
+            raise ProjectGoneError(_gone_message(candidate, ".act"))
     raise RuntimeError(
         "repo_root: no '.act' directory found in any parent of "
         f"'{current}' — is this run inside a template-managed project?"

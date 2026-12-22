@@ -1539,6 +1539,7 @@ def step_show_diff(root: Path, new_act_dir: Path) -> tuple[str, bool]:
 def step_replace(root: Path, new_act_dir: Path, plan: bool) -> str:
     if plan:
         return "would remove and replace .act/ with the fetched template, then rebuild MANIFEST.json"
+    actlib.check_pinned_root()  # copytree below would make a vanished project folder anew
     act_dir = root / ".act"
     if act_dir.exists():
         shutil.rmtree(act_dir)
@@ -4503,6 +4504,7 @@ def step_commit(root: Path, plan: bool, no_commit: bool, paths: list[Path],
     `plan` only reads (`ls-files`, `check-ignore`) and counts and names the same."""
     if no_commit:
         return "--no-commit: left staged/unstaged for the caller"
+    actlib.check_pinned_root()
     all_rels = {str(p.relative_to(root)).replace("\\", "/"): p for p in paths}
     # What git tracks at or under the named paths (an index query, chunked for the command line).
     tracked_names: set[str] = set()
@@ -5314,6 +5316,10 @@ def _run_catch_up(root: Path, plan: bool, interactive: bool, args, source: str, 
 # ---------------------------------------------------------------------------
 
 def main(argv: list[str]) -> int:
+    return actlib.run_pinned("update.py", lambda: _run(argv))
+
+
+def _run(argv: list[str]) -> int:
     # Same Windows console-encoding fix as every other script here (em dash in messages below).
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -5355,8 +5361,11 @@ def main(argv: list[str]) -> int:
     ))
     args = parser.parse_args(argv)
 
+    # Fixed once for the whole run: a project that vanishes meanwhile must not send a write further up.
+    root = actlib.repo_root()
+    actlib.pin_root(root)
+
     if args.versions:
-        root = actlib.repo_root()
         channel, origin, problem = _resolve_channel(root, args.channel)
         source = args.source or _default_source(root)
         # only the project's own channel and source say whether it is behind
@@ -5380,15 +5389,15 @@ def main(argv: list[str]) -> int:
     # The guard counts for --catch-up alone; in any other mode it opens nothing. Note: the first update to a version
     # that has this check runs under the old update.py, which has none, so that one update is unprotected.
     if not args.plan and not (args.catch_up and os.environ.get(_SELF_RELAUNCH_GUARD_ENV) == "1"):
-        blocked = worker_block.refusal(actlib.repo_root(), "update.py")
+        blocked = worker_block.refusal(root, "update.py")
         if blocked:
             print(blocked, file=sys.stderr)
             return 1
 
     if args.plan:  # a --plan that fails must leave no plan behind
-        _drop_plan(actlib.repo_root())
+        _drop_plan(root)
 
-    too_old = _too_old_message(actlib.repo_root())
+    too_old = _too_old_message(root)
     if too_old:
         print(f"update.py: {too_old}", file=sys.stderr)
         return 1
@@ -5401,7 +5410,6 @@ def main(argv: list[str]) -> int:
             return 1
 
     plan = args.plan
-    root = actlib.repo_root()
     lock_problem = _lock_unreadable(root)
     if lock_problem:
         changed = ("nothing was changed" if os.environ.get(_SELF_RELAUNCH_GUARD_ENV) != "1" else

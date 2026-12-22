@@ -34,6 +34,7 @@ Commits of many files pass their checks in time, workers keep their scope after 
 - `outside-root`: `tr` operands and a `/mnt/<x>/` variable used only in `wsl` calls are no longer refused; a refused `/mnt/` word names the allowed form.
 - `secret-scan` and `danger-scan` read a conflict resolution that is not staged yet (`git add <file> && git commit` in a merge), so a secret in it is found.
 - `git-discard`: restoring a single file after `git rm` is no longer refused.
+- `update.py` and `init.py` fix the project folder at the start; if it vanishes while they run, they stop with a message instead of writing the lock or a commit into a project further up.
 - `entries.py` archive, assign and compact take the same lock as `new`, so running them at the same time no longer hands out an id twice.
 
 ## [2.9.2] - 2026-12-18
